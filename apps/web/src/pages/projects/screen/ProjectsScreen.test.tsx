@@ -91,13 +91,21 @@ async function fakeServer(request: Request): Promise<Response> {
   }
   const read = reads[path];
   if (!read) throw new Error(`No fake for ${path}`);
-  return Response.json({ json: await read(input) });
+  const answered = await read(input);
+  return answered instanceof Response ? answered : Response.json({ json: answered });
 }
+
+const refusal = (message: string) =>
+  Response.json(
+    { json: { defined: false, code: "BAD_REQUEST", status: 400, message } },
+    { status: 400 },
+  );
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let queryClient: QueryClient;
 let address = "";
+let otherTabs: ReturnType<typeof createRoot>[];
 
 async function settle() {
   for (let i = 0; i < 8; i += 1) {
@@ -168,7 +176,8 @@ beforeEach(() => {
     return { plan, grant };
   });
 
-  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient = newPage();
+  otherTabs = [];
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -176,6 +185,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  for (const tab of otherTabs) await act(async () => tab.unmount());
   queryClient.clear();
   document.body.innerHTML = "";
 });
@@ -185,25 +195,51 @@ function Address() {
   return null;
 }
 
+const newPage = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+function Page({ client, at, tracked }: { client: QueryClient; at: string; tracked: boolean }) {
+  return (
+    <I18nProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[at]}>
+          {tracked ? <Address /> : null}
+          <Routes>
+            <Route path="/app" element={<p>Chats home</p>} />
+            <Route path="/app/projects" element={<ProjectsScreen />} />
+            <Route path="/app/projects/:projectId" element={<ProjectsScreen />} />
+            <Route path="/app/projects/:projectId/tasks/:taskId" element={<ProjectsScreen />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </I18nProvider>
+  );
+}
+
 async function open(at = "/app/projects/proj-1/tasks/task-1") {
-  await act(async () => {
-    root.render(
-      <I18nProvider i18n={i18n}>
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={[at]}>
-            <Address />
-            <Routes>
-              <Route path="/app" element={<p>Chats home</p>} />
-              <Route path="/app/projects" element={<ProjectsScreen />} />
-              <Route path="/app/projects/:projectId" element={<ProjectsScreen />} />
-              <Route path="/app/projects/:projectId/tasks/:taskId" element={<ProjectsScreen />} />
-            </Routes>
-          </MemoryRouter>
-        </QueryClientProvider>
-      </I18nProvider>,
-    );
-  });
+  await act(async () => root.render(<Page client={queryClient} at={at} tracked />));
   await settle();
+}
+
+/** Another tab: the same storage, its own page memory and address. */
+async function openTab(at: string) {
+  const tabHost = document.createElement("div");
+  document.body.append(tabHost);
+  let tab = createRoot(tabHost);
+  const show = async () => {
+    otherTabs.push(tab);
+    await act(async () => tab.render(<Page client={newPage()} at={at} tracked={false} />));
+    await settle();
+  };
+  await show();
+  return {
+    host: tabHost,
+    reload: async () => {
+      await act(async () => tab.unmount());
+      otherTabs = otherTabs.filter((item) => item !== tab);
+      tab = createRoot(tabHost);
+      await show();
+    },
+  };
 }
 
 async function rereadEverything() {
@@ -273,12 +309,19 @@ const composer = () => field("textarea[aria-label^='Message for']");
 
 const shown = (element: Element) => !element.closest("[hidden]");
 
-const describeBox = () =>
-  all<HTMLTextAreaElement>("textarea[aria-label^='What should change in']").find(shown) ?? null;
+const describeBox = (within: ParentNode = host) =>
+  all<HTMLTextAreaElement>("textarea[aria-label^='What should change in']", within).find(shown) ??
+  null;
 
-const describeChange = (text: string) => typeInto(describeBox(), text, "description box");
+const describeChange = (text: string, within?: ParentNode) =>
+  typeInto(describeBox(within), text, "description box");
 
-const send = () => click("Send message", describeBox()?.closest("form") ?? undefined);
+const sendButton = (within?: ParentNode) =>
+  control("Send message", describeBox(within)?.closest("form") ?? undefined) as
+    | HTMLButtonElement
+    | undefined;
+
+const send = (within?: ParentNode) => press(sendButton(within), "Send message");
 
 const choice = (label: string) => {
   const found = all<HTMLLabelElement>("label").find(
@@ -291,6 +334,11 @@ async function reopen(at: string) {
   await act(async () => root.unmount());
   root = createRoot(host);
   await open(at);
+}
+
+async function reload(at: string) {
+  queryClient = newPage();
+  await reopen(at);
 }
 
 async function choose(label: string, option: string) {
@@ -613,6 +661,18 @@ describe("The Projects frame", () => {
     });
   }
 
+  /** A fake create that makes one task per key, as the server does, and keeps what each was sent. */
+  function serveCreatePerKey(hold: (input: Input) => Promise<void> | void = () => {}) {
+    const made = new Map<string, string>();
+    answer("devWorkspace/tasks/create", async (input: Input) => {
+      const key = String(input.clientNonce);
+      if (!made.has(key)) made.set(key, String(input.initialPrompt));
+      await hold(input);
+      return startedTask({ id: `task-${[...made.keys()].indexOf(key) + 10}` });
+    });
+    return made;
+  }
+
   it("sends a described change as a task, titled by its first line, in the repository it names", async () => {
     answer("devWorkspace/projects/list", [sampleProject, secondProject]);
     serveCreate(startedTask({ projectId: "proj-2" }));
@@ -763,6 +823,67 @@ describe("The Projects frame", () => {
 
     const [first, second] = sentTo("devWorkspace/tasks/create");
     expect(second?.clientNonce).not.toBe(first?.clientNonce);
+  });
+
+  it("sends different words from two tabs as two tasks, and keeps the other tab's words over a send and a reload", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const releaseA = deferred<void>();
+    const made = serveCreatePerKey(async (input) => {
+      if (input.initialPrompt === "Format counts") await releaseA.promise;
+    });
+    dropNext("devWorkspace/tasks/create");
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    const tabB = await openTab("/app/projects/proj-1");
+    expect(describeBox(tabB.host)?.value).toBe("Format counts");
+    await describeChange("Fix rounding in receipts", tabB.host);
+    await send();
+    await tabB.reload();
+    expect(describeBox(tabB.host)?.value).toBe("Fix rounding in receipts");
+
+    await send(tabB.host);
+    await act(async () => releaseA.resolve());
+    await settle();
+    expect([...made.values()]).toEqual(["Format counts", "Fix rounding in receipts"]);
+  });
+
+  it("shows a refusal that came while you were away once you are back, with your words", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<Response>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await press(
+      all("a").find((link) => link.textContent?.includes("Back to chats")),
+      "link back to the chats",
+    );
+    await act(async () => answered.resolve(refusal("This repository is busy. Try again soon.")));
+    await settle();
+    expect(address).toBe("/app");
+
+    await reopen("/app/projects/proj-1");
+    expect(describeBox()?.value).toBe("Format counts");
+    expect(host.textContent).toContain("This repository is busy. Try again soon.");
+  });
+
+  it("makes one task when the same words are sent again after a reload cut the first send off", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const made = serveCreatePerKey(() =>
+      sentTo("devWorkspace/tasks/create").length === 1 ? new Promise<void>(() => {}) : undefined,
+    );
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await reload("/app/projects/proj-1");
+    expect(describeBox()?.value).toBe("Format counts");
+    await send();
+    expect(sentTo("devWorkspace/tasks/create")).toHaveLength(2);
+    expect([...made.values()]).toEqual(["Format counts"]);
   });
 
   it("puts the cursor in the message box of the repository you pick", async () => {

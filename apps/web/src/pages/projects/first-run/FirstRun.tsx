@@ -40,6 +40,7 @@ export function FirstRun({
   return (
     <div hidden={hiddenToKeepSend} className="m-auto w-full max-w-2xl space-y-3 p-4">
       {start.botsError ? <Notice tone="error">{start.botsError}</Notice> : null}
+      {start.refused ? <Notice tone="error">{start.refused}</Notice> : null}
       {start.noBot ? (
         <Notice tone="warning">{t`Create a bot in Chats first to assign it to a task.`}</Notice>
       ) : null}

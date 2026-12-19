@@ -19,6 +19,7 @@ import { Notice } from "../../../components/Notice";
 import { useSave, useSpaceQueries } from "../../../lib/query/query";
 import { errorText } from "../../../lib/query/user-error";
 import { FirstRun } from "../first-run/FirstRun";
+import { draftKeyOf, useSendsInFlight } from "../first-run/submission";
 import { ProjectPreferences } from "../rail/ProjectPreferences";
 import { ProjectsRail } from "../rail/ProjectsRail";
 import type { RailRepository } from "../rail/rail-model";
@@ -118,6 +119,7 @@ export function ProjectsScreen() {
     if (fallback) move(fallback, { by: "default" });
   }, [fallback, move]);
   const target = taskId ? undefined : here;
+  const inFlight = useSendsInFlight();
   const preferencesProject = projects.find((item) => item.id === preferencesProjectId);
 
   const lastMade = tasks.reduce<DevTaskSummary | null>(
@@ -206,7 +208,10 @@ export function ProjectsScreen() {
     }
     if (!taskId) {
       if (!target) return <NoRepository />;
-      return repositories.map((repository) => (
+      const sending = repositories.filter(
+        (item) => item.key !== target.key && inFlight.has(draftKeyOf(item.key)),
+      );
+      return [target, ...sending].map((repository) => (
         <FirstRun
           key={repository.key}
           repository={repository}
