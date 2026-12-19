@@ -263,6 +263,7 @@ const sampleTaskSummary: DevTaskSummary = {
   hasPendingApproval: false,
   latestCheckStatus: "passed",
   changedFileCount: 1,
+  acceptedRef: null,
   archivedAt: null,
   createdAt: now,
   updatedAt: now,
@@ -310,6 +311,9 @@ const sampleCandidate = {
   summary: "Add PB branch",
   operationKey: "op-1",
   artifactId: null,
+  acceptedRef: null,
+  acceptedCommit: null,
+  acceptedAt: null,
   createdAt: now,
 };
 
