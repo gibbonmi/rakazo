@@ -61,7 +61,7 @@ export function TaskComposer({
               send();
             }
           }}
-          className="min-w-0 flex-1 resize-none"
+          className="max-h-64 min-w-0 flex-1 resize-none overflow-y-auto"
         />
         {pending ? (
           <Spinner className="m-2" />
