@@ -237,7 +237,7 @@ function onlyCommittedFiles(build) {
       : []),
     ...(untracked.length
       ? [
-          `the checkout ${checkout} has files Git does not track, and the build may read them: ${untracked.join(", ")}. Move them out of the checkout. See them: git -C ${at} status --short`,
+          `the checkout ${checkout} has files Git does not track, and the build may read them: ${untracked.join(", ")}. Move them out of the checkout. See them: git -C ${at} status --short --untracked-files=all`,
         ]
       : []),
     ...(hidden.length

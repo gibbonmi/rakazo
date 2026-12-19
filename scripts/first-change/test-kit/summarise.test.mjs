@@ -314,7 +314,7 @@ test("time the clock was paused does not count toward the cap or the seconds to 
   assert.match(output, /seconds to the agent's unaided fix: P1 690/);
   assert.throws(
     () => summarise(sheet(fullSheet(late)), stalls([])),
-    /accepted 10:12:30 is 750 s of working time after start, past the 720 s cap/,
+    /accepted 10:12:30 is after 10:12:00, where the 720 s of working time end/,
   );
   assert.match(
     summarise(sheet(fullSheet()), stalls([]), {
@@ -437,7 +437,7 @@ test("times outside the session or running backwards are refused", () => {
     assert.throws(() => summarise(sheet(fullSheet({ "P1 new": fields })), stalls([])), message);
   refused(
     { accepted: "10:12:01" },
-    /accepted 10:12:01 is 721 s of working time after start, past the 720 s cap/,
+    /accepted 10:12:01 is after 10:12:00, where the 720 s of working time end/,
   );
   refused({ accepted: "09:59:59" }, /accepted 09:59:59 is before start 10:00:00/);
   refused(
@@ -466,7 +466,7 @@ test("times outside the session or running backwards are refused", () => {
         sheet(fullSheet({ "P1 new": { stalls_over_30s: "1" } })),
         stalls([stall("P1", "new", { start: "10:11:00", seconds: 61 })]),
       ),
-    /stalls row 2 \(P1\): the stall ends 721 s of working time after start, past the 720 s cap/,
+    /stalls row 2 \(P1\): the stall ends at \d\d:\d\d:\d\d, after 10:12:00, where the 720 s of working time end/,
   );
 });
 
@@ -646,6 +646,22 @@ test("review 6, high 2 and medium 5: a pause after the cap and a check before th
     "P2 t3": { made_by: "hand", checks_seen: "10:00:50", first_message_sent: "10:01:00" },
   });
   assert.match(summarise(sheet(checkedFirst), stalls([])), /^15 sessions/);
+});
+
+test("review 7: a pause that starts at or after the deadline does not move it", () => {
+  const atDeadline = pause("P1", "new", "10:12:00", "10:12:10");
+  const justAfter = pause("P1", "new", "10:12:01", "10:12:10");
+  const withCommitAt = (accepted, row) =>
+    summarise(sheet(fullSheet({ "P1 new": { accepted } })), stalls([]), { pauses: pauses([row]) });
+  for (const row of [atDeadline, justAfter]) {
+    assert.match(withCommitAt("10:12:00", row), /seconds to the agent's unaided fix: P1 720/);
+    assert.throws(
+      () => withCommitAt("10:12:05", row),
+      /sheet row 2 \(P1\): accepted 10:12:05 is after 10:12:00, where the 720 s of working time end\. A commit after that moment does not count/,
+    );
+  }
+  const earlier = pause("P1", "new", "10:11:59", "10:12:10");
+  assert.match(withCommitAt("10:12:05", earlier), /seconds to the agent's unaided fix: P1 719/);
 });
 
 test("review 5, high 5: a stall of 120 s or more with no assist is listed as a script deviation, and the summary still exits 0", () => {

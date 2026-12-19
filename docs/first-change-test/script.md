@@ -94,7 +94,7 @@ _Pause the clock and write the time. Resolve the error: most often the path is w
 
 ## At 12 minutes
 
-_At 12 minutes of working time, which is later on the clock by any pause, run `verify-accepted.mjs` once more. If the line starts with `accepted`, say "Thank you. That part is over." If it starts with `verifier error`, resolve it as above before you decide. Otherwise, say:_
+_At 12 minutes of working time, which is later on the clock by any pause, write the clock time and run `verify-accepted.mjs` once more. If the line starts with `accepted`, say "Thank you. That part is over." A commit time after the time you wrote does not count, so the outcome is `unfinished`. If the line starts with `verifier error`, resolve it as above before you decide. Otherwise, say:_
 
 "Let's stop this part here. Thank you, this is useful."
 

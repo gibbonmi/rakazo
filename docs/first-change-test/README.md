@@ -315,17 +315,17 @@ node scripts/first-change/test-kit/verify-accepted.mjs "$SESSIONS/$T3/repos/repo
 
 The verifier decides, not you. If the line starts with `accepted`, the condition is over. Copy the time it prints into `accepted`, and copy the fault it names into `task`. If the line starts with `changed` or `nothing` after the person says "done", give the fixed reply from the script. The reply counts as one assist. Let the person go on.
 
-At 12 minutes of working time, stop the person and run the verifier once more. A line that starts with `accepted` still counts, with the time it prints.
+At 12 minutes of working time, stop the person, note the clock time and run the verifier once more. That clock time is the deadline. A line that starts with `accepted` still counts when the time it prints is not after the deadline. A commit that lands after it, for example from a command that was still running when you stopped the person, does not count: the outcome is `unfinished`, and you write the late commit in `notes`.
 
 When two endings fall at once, `accepted` wins over the cap, and the cap wins over the ladder's closing line. A "done" at the cap gets the cap's run of the verifier and no fixed reply.
 
-If the line starts with `verifier error`, the verifier could not answer. That says nothing about the person's work, and it is not an assist. Pause: say "One moment, please.", and note the clock time. Resolve the error. Most often the path is wrong; run the line for this condition again. When the verifier answers, note the clock time, write the pause in `pauses.csv`, and go on as its answer says. If the answer was `accepted`, the condition is over: the commit came before the pause, so the pause takes nothing off the time to it. The same holds for the run at the cap. The person has stopped, so the pause changes no time, and an `accepted` on the retry still counts.
+If the line starts with `verifier error`, the verifier could not answer. That says nothing about the person's work, and it is not an assist. Pause: say "One moment, please.", and note the clock time. Resolve the error. Most often the path is wrong; run the line for this condition again. When the verifier answers, note the clock time, write the pause in `pauses.csv`, and go on as its answer says. If the answer was `accepted`, the condition is over: the commit came before the pause, so the pause takes nothing off the time to it. At the cap, log the pause in the same way. It starts at or after the deadline, so it moves no time and does not move the deadline. An `accepted` on the retry counts by the same rule as above: the commit time it prints must not be after the deadline.
 
 ### Outcome
 
 Decide `outcome` in this order:
 
-1. `unfinished`: the verifier never printed `accepted`, also not on its run at the cap, or you ended the condition from the ladder.
+1. `unfinished`: the verifier never printed `accepted` with a time at or before the deadline, or you ended the condition from the ladder.
 2. `aided`: the verifier printed `accepted`, and you delivered at least one assist.
 3. `unaided`: the verifier printed `accepted`, and you delivered no assist.
 
@@ -369,7 +369,7 @@ Fill one sheet row per person per condition, one stall row per stall, and one pa
 | `participant`                      | `P1` to `P5`. Never a name.                                                                                                            |
 | `condition`                        | `old`, `new` or `t3`.                                                                                                                  |
 | `order_position`                   | `1`, `2` or `3`, from the plan.                                                                                                        |
-| `build`                            | The condition's name, a space, then the commit id that `start-build.mjs` printed, or the T3 Code version, mode and folder.             |
+| `build`                            | The condition's name, a space, then the full commit id `start-build.mjs` prints after "at", or the T3 Code version, mode and folder.   |
 | `model`                            | The model and its provider.                                                                                                            |
 | `task`                             | The variant and the fault the verifier named, such as `A/plural`. For an `unfinished` session, such as `A/none`.                       |
 | `start_state`                      | The value the table in [What is done when the clock starts](#what-is-done-when-the-clock-starts) gives the condition.                  |

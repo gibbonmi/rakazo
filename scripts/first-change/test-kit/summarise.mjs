@@ -139,6 +139,19 @@ function seconds(clock) {
   return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
 }
 
+function clock(at) {
+  return [Math.floor(at / 3600), Math.floor(at / 60) % 60, at % 60]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
+}
+
+function deadlineOf(start, pauses) {
+  let deadline = start + CAP_SECONDS;
+  for (const [from, to] of pauses.toSorted((a, b) => a[0] - b[0]))
+    if (from < deadline) deadline += to - from;
+  return deadline;
+}
+
 function working(from, to, pauses) {
   const paused = pauses.reduce(
     (sum, [start, end]) => sum + Math.max(0, Math.min(to, end) - Math.max(from, start)),
@@ -249,13 +262,15 @@ function checkSession(row, label) {
 function checkWorkingTime(row, label) {
   const fail = (problem) => refuse(label, row, problem);
   const { at } = row;
+  row.deadline = deadlineOf(at.start, row.pauses);
+  const ends = `${clock(row.deadline)}, where the ${CAP_SECONDS} s of working time end`;
   for (const column of MILESTONES) {
-    if (at[column] === undefined) continue;
-    const { seconds: elapsed, paused } = working(at.start, at[column], row.pauses);
-    if (elapsed > CAP_SECONDS)
-      fail(
-        `${column} ${row[column]} is ${elapsed} s of working time after start${pausedPart(paused)}, past the ${CAP_SECONDS} s cap`,
-      );
+    if (at[column] === undefined || at[column] <= row.deadline) continue;
+    fail(
+      column === "accepted"
+        ? `accepted ${row.accepted} is after ${ends}. A commit after that moment does not count, whenever the verifier reported it. Record the session as unfinished and write the late commit in notes`
+        : `${column} ${row[column]} is after ${ends}. Leave it empty`,
+    );
   }
   if (row.outcome === "unfinished") return;
   const { seconds: elapsed, paused } = working(at.start, at.accepted, row.pauses);
@@ -294,7 +309,7 @@ export function readSheet(text, label = "sheet") {
       refuse(
         label,
         row,
-        `${row.condition} is ${first.build} in row ${first.line} but ${row.build} here; every session of a Rakazo condition runs one commit`,
+        `${row.condition} is ${first.build} in row ${first.line} but ${row.build} here; every session of a Rakazo condition runs one commit. Copy the full id that start-build.mjs prints after "at" in its first line`,
       );
     if (!first) names.set(row.condition, row);
   }
@@ -346,10 +361,9 @@ export function readStalls(text, sessions, label = "stalls") {
     const fail = (problem) => refuse(label, row, problem);
     const { session } = row;
     const [start, end] = row.span;
-    const fromStart = working(session.at.start, end, session.pauses).seconds;
-    if (fromStart > CAP_SECONDS)
+    if (end > session.deadline)
       fail(
-        `the stall ends ${fromStart} s of working time after start, past the ${CAP_SECONDS} s cap`,
+        `the stall ends at ${row.end}, after ${clock(session.deadline)}, where the ${CAP_SECONDS} s of working time end. End it there`,
       );
     const { seconds: length, paused } = working(start, end, session.pauses);
     row.duration = length;
