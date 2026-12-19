@@ -287,7 +287,6 @@ const choice = (label: string) => {
   return found ? document.getElementById(found.htmlFor) : null;
 };
 
-/** Leaves the screen and opens it again, as a reload would. */
 async function reopen(at: string) {
   await act(async () => root.unmount());
   root = createRoot(host);
@@ -732,7 +731,6 @@ describe("The Projects frame", () => {
 
   it("offers a bot only when there are two, starting with the newest task's", async () => {
     const reviewer = { ...sampleBot, id: "bot-2", name: "Reviewer" };
-    // The server lists the task changed last first; the newer one was made with the first bot.
     answer("devWorkspace/tasks/list", [
       {
         ...sampleTaskSummary,

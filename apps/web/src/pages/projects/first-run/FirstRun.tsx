@@ -9,7 +9,6 @@ import type { RailRepository } from "../rail/rail-model";
 import { useStartTask } from "../screen/use-start-task";
 import { TaskComposer } from "../task/TaskComposer";
 
-/** Each repository keeps its own message box, so a send in one never holds or moves another. */
 export function FirstRun({
   repository,
   shown,
@@ -19,7 +18,6 @@ export function FirstRun({
 }: {
   repository: RailRepository;
   shown: boolean;
-  /** Changes each time the person asks for this box, so it takes focus again. */
   focusRequest: number;
   defaultBotId: string | null;
   onStarted: (task: DevTaskDetail) => void;
@@ -27,7 +25,6 @@ export function FirstRun({
   const { t } = useLingui();
   const start = useStartTask({ repository, defaultBotId, onStarted });
   const input = useRef<HTMLTextAreaElement>(null);
-  // Runs once the box is on screen, so focus lands on a field that can take it.
   useEffect(() => {
     if (shown) input.current?.focus();
   }, [shown, focusRequest]);

@@ -74,8 +74,6 @@ export function ProjectsScreen() {
   const project = projects.find((item) => item.id === projectId);
   const summary = tasks.find((item) => item.id === taskId && item.projectId === projectId);
 
-  // A bare address opens the task the server lists first, once per visit, so a later read of the
-  // list never takes the person out of the message box.
   const landing = !projectId && !taskId && data.tasks.isSuccess && landedAt !== location.key;
   const landOn = landing ? tasks[0] : undefined;
   useEffect(() => {

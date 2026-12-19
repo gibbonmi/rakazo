@@ -44,21 +44,15 @@ type Submission = {
   thinking?: string;
 };
 
-/** Opens a repository: the one way both its row and a first message do it. */
 export const openProject = (client: RpcClient, repository: RailRepository) =>
   client.devWorkspace.projects.create(projectToCreate(repository));
 
-/**
- * The message box of one repository: its unsent words, what can be chosen for the change, and the
- * send that opens the repository if needed and creates the task from the message.
- */
 export function useStartTask({
   repository,
   defaultBotId,
   onStarted,
 }: {
   repository: RailRepository;
-  /** The bot of the task made last, so a person who has settled on one is not asked again. */
   defaultBotId: string | null;
   onStarted: (task: DevTaskDetail) => void;
 }) {
@@ -74,7 +68,6 @@ export function useStartTask({
   const [modelKey, setModelKey] = useState("");
   const [thinking, setThinking] = useState("");
 
-  // A send follows its new task only from the address it was sent at.
   const location = useLocation().key;
   const here = useRef(location);
   const sentFrom = useRef<string | null>(null);
@@ -99,16 +92,13 @@ export function useStartTask({
 
   const connected = connectedModelOptions(credentials, catalog);
   const modelOptions = lockedModel ? [] : offeredModels(connected, bot);
-  // A pick that is no longer offered is neither shown nor sent.
   const model = modelOptions.find((option) => option.key === modelKey) ?? null;
   const ownKey =
     bot?.modelProvider && bot.modelId ? modelOptionKey(bot.modelProvider, bot.modelId) : null;
   const botModel = connected.find((option) => option.key === ownKey) ?? null;
   const entryOf = (option: { provider: string; modelId: string }) =>
     catalog.find((entry) => entry.provider === option.provider && entry.id === option.modelId);
-  // A model the catalog does not list has only its id to show, so it goes unnamed.
   const botEntry = botModel ? entryOf(botModel) : undefined;
-  // Thinking applies to the model the task runs on: the one picked, or else the bot's own.
   const runsOn = lockedModel ? null : (model ?? botModel);
   const credential = runsOn
     ? credentialForModel(credentials, runsOn.provider, runsOn.modelId)
@@ -124,7 +114,6 @@ export function useStartTask({
     save: async (submission: Submission, client) => {
       const { draftKey: key, text: message, retryKey } = submission;
       const sending = beginComposerDraftSubmission(key, message);
-      // Kept beside the draft until the answer, so a send repeated from a reopened box is this one.
       writeComposerRetryNonce(key, retryKey);
       const picked = submission.model ? parseModelOptionKey(submission.model) : null;
       let created: DevTaskDetail;
@@ -179,7 +168,6 @@ export function useStartTask({
     botId: bot?.id ?? null,
     setBotId,
     botsError: botsQuery.error ? errorText(botsQuery.error, t`Could not load bots`) : null,
-    /** Whether the server has answered that there is no bot to do the work. */
     noBot: botsQuery.isSuccess && bots.length === 0,
     modelOptions,
     modelKey: model?.key ?? "",

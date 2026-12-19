@@ -18,10 +18,8 @@ export function TaskComposer({
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
-  /** Also the box's accessible name. */
   placeholder: string;
   pending: boolean;
-  /** Nothing can be sent yet, though the person may already write. */
   disabled: boolean;
   chips: ReactNode;
   footer: ReactNode;
