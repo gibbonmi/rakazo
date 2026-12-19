@@ -13,10 +13,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  acceptedBranchNames,
   buildAcceptedCommit,
   configHooksOffEnv,
-  createAcceptedBranch,
   deleteAcceptedBranch,
+  placeAcceptedBranch,
 } from "./workspace-accept-git.js";
 import { captureWorkspaceSnapshot, ensureTaskWorktree } from "./workspace-git.js";
 import { commitFixture } from "./workspace-git.test-support.js";
@@ -84,21 +85,30 @@ async function setup(edit?: (worktree: string) => void) {
     treeId: snapshot.treeId,
     title: "Add a thing",
     botName: "Engineer",
-    createdAt: new Date("2026-01-02T03:04:05.678Z"),
+    date: new Date("2026-01-02T03:04:05.678Z"),
   };
   return { root, repoPath, worktree, head, candidate };
 }
 
-async function accept(candidate: Parameters<typeof buildAcceptedCommit>[0]) {
-  const commit = await buildAcceptedCommit(candidate);
-  const ref = await createAcceptedBranch({
+/** Accept's Git steps; `pending` is an acceptance already recorded, as a retry finds it. */
+async function accept(
+  candidate: Parameters<typeof buildAcceptedCommit>[0],
+  pending?: { ref: string; commit: string },
+) {
+  const commit = pending?.commit ?? (await buildAcceptedCommit(candidate));
+  const recorded: string[] = [];
+  const ref = await placeAcceptedBranch({
     repoPath: candidate.repoPath,
-    slug: SLUG,
+    names: acceptedBranchNames(SLUG),
+    ref: pending?.ref ?? null,
     commit,
     candidateId: CANDIDATE_ID,
     botName: candidate.botName,
+    record: async (name) => {
+      recorded.push(name);
+    },
   });
-  return { commit, ref };
+  return { commit, ref, recorded };
 }
 
 const refs = (repoPath: string) =>
@@ -142,12 +152,29 @@ describe("accepting a task change into the person's repository", () => {
     );
   });
 
-  it("gives the same commit and branch when repeated", async () => {
+  it("finishes a recorded acceptance instead of starting another", async () => {
     const { repoPath, candidate } = await setup();
     const first = await accept(candidate);
+    expect(first.recorded).toEqual([BRANCH]);
     const after = refs(repoPath);
-    expect(await accept(candidate)).toEqual(first);
+    expect(await accept(candidate, first)).toEqual({ ...first, recorded: [] });
     expect(refs(repoPath)).toBe(after);
+
+    // Recorded, but the person took the name before the branch was made.
+    const later = await buildAcceptedCommit({ ...candidate, date: new Date("2026-02-03Z") });
+    expect(later).not.toBe(first.commit);
+    git(repoPath, ["branch", `rakazo/${SLUG}-2`, later]);
+    const retried = await accept(candidate, { ref: `${BRANCH}-2`, commit: later });
+    expect(retried).toEqual({ commit: later, ref: `${BRANCH}-3`, recorded: [`${BRANCH}-3`] });
+    expect(git(repoPath, ["reflog", "show", "--format=%gs", `${BRANCH}-2`])).toMatch(/^branch:/);
+  });
+
+  it("makes the same commit whatever the repository's commit encoding", async () => {
+    const { repoPath, candidate } = await setup();
+    const plain = await buildAcceptedCommit(candidate);
+    git(repoPath, ["config", "i18n.commitEncoding", "ISO-8859-1"]);
+    expect(await buildAcceptedCommit(candidate)).toBe(plain);
+    expect(git(repoPath, ["cat-file", "commit", plain])).not.toMatch(/^encoding /m);
   });
 
   it("leaves an occupied branch name alone, takes the next suffix and adopts it on retry", async () => {
@@ -161,7 +188,7 @@ describe("accepting a task change into the person's repository", () => {
     expect(git(repoPath, ["rev-parse", "main"])).toBe(head);
 
     git(repoPath, ["update-ref", "-d", BRANCH]);
-    expect((await accept(candidate)).ref).toBe(`${BRANCH}-3`);
+    expect(await accept(candidate, first)).toEqual({ ...first, recorded: [] });
   });
 
   it("takes no name that a branch or checkout could share on any file system", async () => {
@@ -179,7 +206,9 @@ describe("accepting a task change into the person's repository", () => {
     const { ref } = await accept(candidate);
     expect(ref).toBe(`${BRANCH}-5`);
     expect(git(repoPath, ["symbolic-ref", `${BRANCH}-2`])).toBe("refs/heads/unborn");
-    expect(git(sibling, ["status", "--porcelain", "-b"])).toBe(`## No commits yet on rakazo/${SLUG}-4`);
+    expect(git(sibling, ["status", "--porcelain", "-b"])).toBe(
+      `## No commits yet on rakazo/${SLUG}-4`,
+    );
     expect(refs(repoPath)).toBe(
       [...before.split("\n"), `${ref} ${git(repoPath, ["rev-parse", ref])}`].sort().join("\n"),
     );

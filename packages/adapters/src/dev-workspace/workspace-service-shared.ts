@@ -329,8 +329,9 @@ export function mapCandidate(row: {
     summary: row.summary,
     operationKey: row.operationKey,
     artifactId: row.artifactId,
-    acceptedRef: row.acceptedRef,
-    acceptedCommit: row.acceptedCommit,
+    // An acceptance without a time is still pending: its branch may not exist yet.
+    acceptedRef: row.acceptedAt ? row.acceptedRef : null,
+    acceptedCommit: row.acceptedAt ? row.acceptedCommit : null,
     acceptedAt: row.acceptedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   };

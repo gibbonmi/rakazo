@@ -24,6 +24,7 @@ import { safeGitArgs, safeGitEnv } from "./workspace-security.js";
 const execFileAsync = promisify(execFile);
 
 const BRANCH_NAMESPACE = "refs/heads/rakazo";
+export const ACCEPTED_BRANCH_PREFIX = `${BRANCH_NAMESPACE}/`;
 const MAX_BRANCH_NAMES = 20;
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
 
@@ -105,7 +106,7 @@ async function digestTree(repoPath: string, baseCommit: string, tree: string): P
 
 /**
  * One commit on the candidate's base holding the candidate's tree, rebuilt from its saved diff.
- * The same input always gives the same commit id.
+ * Dated `date`, the time of acceptance, so each acceptance makes a commit of its own.
  */
 export async function buildAcceptedCommit(input: {
   repoPath: string;
@@ -116,7 +117,7 @@ export async function buildAcceptedCommit(input: {
   treeId: string | null;
   title: string;
   botName: string;
-  createdAt: Date;
+  date: Date;
 }): Promise<string> {
   if (!input.patchText) {
     throw new ClientError(
@@ -155,11 +156,22 @@ export async function buildAcceptedCommit(input: {
     }
 
     const identity = acceptedCommitIdentity(input.botName);
-    const date = `@${Math.floor(input.createdAt.getTime() / 1000)} +0000`;
+    const date = `@${Math.floor(input.date.getTime() / 1000)} +0000`;
     const subject = input.title.replace(/\s+/g, " ").trim();
     const { stdout: commit } = await execGit(
       input.repoPath,
-      ["commit-tree", "--no-gpg-sign", tree, "-p", input.baseCommit, "-m", subject],
+      [
+        // The repository's own i18n.commitEncoding would otherwise change the commit.
+        "-c",
+        "i18n.commitEncoding=UTF-8",
+        "commit-tree",
+        "--no-gpg-sign",
+        tree,
+        "-p",
+        input.baseCommit,
+        "-m",
+        subject,
+      ],
       {
         extraEnv: {
           GIT_AUTHOR_NAME: identity.name,
@@ -175,6 +187,35 @@ export async function buildAcceptedCommit(input: {
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+function assertAcceptedBranchName(ref: string): void {
+  if (!ref.startsWith(ACCEPTED_BRANCH_PREFIX)) {
+    throw new Error(`Accept only writes branches under rakazo/, not "${ref}".`);
+  }
+}
+
+/** Whether `commit` is still there as a commit of exactly `treeId` on `baseCommit` alone. */
+export async function isAcceptedCommitIntact(input: {
+  repoPath: string;
+  commit: string;
+  treeId: string | null;
+  baseCommit: string;
+}): Promise<boolean> {
+  let text: string;
+  try {
+    text = (await execGit(input.repoPath, ["cat-file", "commit", input.commit])).stdout;
+  } catch (error) {
+    if (gitRefused(error)) return false;
+    throw error;
+  }
+  const header = text.slice(0, text.indexOf("\n\n")).split("\n");
+  const parents = header.filter((line) => line.startsWith("parent "));
+  return (
+    header[0] === `tree ${input.treeId}` &&
+    parents.length === 1 &&
+    parents[0] === `parent ${input.baseCommit}`
+  );
 }
 
 /** The reflog message an accepted branch is created with, naming the candidate it holds. */
@@ -355,6 +396,7 @@ async function createBranch(input: {
   candidateId: string;
   botName: string;
 }): Promise<boolean> {
+  assertAcceptedBranchName(input.ref);
   // The reflog records a committer, which would otherwise be guessed from the machine.
   const identity = acceptedCommitIdentity(input.botName);
   const extraEnv = {
@@ -386,45 +428,64 @@ async function createBranch(input: {
   }
 }
 
-/** Points a new rakazo/ branch at `commit`, or adopts the one this candidate's accept made. */
-export async function createAcceptedBranch(input: {
-  repoPath: string;
-  slug: string;
-  commit: string;
-  candidateId: string;
-  botName: string;
-}): Promise<string> {
-  const first = `${BRANCH_NAMESPACE}/${input.slug}`;
-  const names = Array.from({ length: MAX_BRANCH_NAMES }, (_, index) =>
+/** The names an accepted branch may take, in order: rakazo/<slug>, then -2 up to -20. */
+export function acceptedBranchNames(slug: string): string[] {
+  const first = `${BRANCH_NAMESPACE}/${slug}`;
+  return Array.from({ length: MAX_BRANCH_NAMES }, (_, index) =>
     index === 0 ? first : `${first}-${index + 1}`,
   );
-  const branches = new Set((await readBranches(input.repoPath)).map((branch) => branch.name));
-  for (const name of names) {
-    // A retry after a crash finds the branch made but never recorded.
-    if (branches.has(name) && (await inspectAcceptedBranch({ ...input, ref: name })) === "ours") {
-      return name;
-    }
-  }
-  const tried = new Set<string>();
-  for (;;) {
-    const name = await firstFreeBranchName(
-      input.repoPath,
-      names.filter((candidate) => !tried.has(candidate)),
-    );
-    if (!name) break;
-    if (await createBranch({ ...input, ref: name })) return name;
-    // Taken since it was found free: try the next one.
-    tried.add(name);
-  }
+}
+
+async function noFreeBranchName(repoPath: string): Promise<ClientError> {
   const blocked =
-    [...branches].some((name) => foldRefName(name) === foldRefName(BRANCH_NAMESPACE)) ||
-    (await refExists(input.repoPath, BRANCH_NAMESPACE));
-  throw new ClientError(
+    (await readBranches(repoPath)).some(
+      (branch) => foldRefName(branch.name) === foldRefName(BRANCH_NAMESPACE),
+    ) || (await refExists(repoPath, BRANCH_NAMESPACE));
+  return new ClientError(
     "CONFLICT",
     blocked
       ? 'A branch named "rakazo" stops new rakazo/ branches. Rename it, then accept again.'
       : "Could not create a rakazo/ branch for this change. Delete or rename old rakazo/ branches, then accept again.",
   );
+}
+
+/**
+ * Makes sure this acceptance's branch exists at `commit` and returns its name. Keeps `ref`, the
+ * name already recorded, while that branch is provably ours or the name is still free; otherwise
+ * takes the next free name from `names`, handing it to `record` before creating it.
+ * Never overwrites or adopts a branch it cannot prove this candidate's accept made.
+ */
+export async function placeAcceptedBranch(input: {
+  repoPath: string;
+  names: readonly string[];
+  ref: string | null;
+  commit: string;
+  candidateId: string;
+  botName: string;
+  record: (ref: string) => Promise<void>;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const tried = new Set<string>();
+  let ref = input.ref;
+  for (;;) {
+    if (ref) {
+      const state = await inspectAcceptedBranch({ ...input, ref });
+      if (state === "ours") return ref;
+      if (state === "gone" && (await firstFreeBranchName(input.repoPath, [ref])) === ref) {
+        input.signal?.throwIfAborted();
+        if (await createBranch({ ...input, ref })) return ref;
+      }
+      tried.add(ref);
+    }
+    const next = await firstFreeBranchName(
+      input.repoPath,
+      input.names.filter((name) => !tried.has(name)),
+    );
+    if (!next) throw await noFreeBranchName(input.repoPath);
+    input.signal?.throwIfAborted();
+    await input.record(next);
+    ref = next;
+  }
 }
 
 /** Deletes `ref` only while it is provably the branch this candidate's accept made and unused. */
@@ -434,6 +495,7 @@ export async function deleteAcceptedBranch(input: {
   commit: string;
   candidateId: string;
 }): Promise<void> {
+  assertAcceptedBranchName(input.ref);
   const branch = input.ref.replace("refs/heads/", "");
   const moved = () =>
     new ClientError(

@@ -1774,5 +1774,127 @@ describePostgres(
       expect(git("rev-parse", "HEAD")).toBe(head);
       expect(git("status", "--porcelain")).toBe("");
     });
+
+    /** A task with one reviewed change in a fresh repository, for the accept failure tests. */
+    async function acceptFixture(name: string) {
+      const { ownerActor, bot } = await seedSpaceAndBot();
+      const { repoPath, head } = createTempRepo(rootTmp, name);
+      const client = makeClient(ownerActor, { workspaceRoots: [repoPath] });
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: repoPath, env: gitEnv, encoding: "utf8" }).trim();
+      const [repository] = (await client.devWorkspace.capabilities()).authorizedRepositories;
+      const project = await client.devWorkspace.projects.create({
+        name,
+        repositoryKey: repository!.repositoryKey,
+      });
+      const task = await client.devWorkspace.tasks.create({
+        projectId: project.id,
+        botId: bot.id,
+        title: "Add petabyte formatting",
+      });
+      await client.devWorkspace.plans.save({
+        taskId: task.id,
+        summary: "Format petabytes",
+        planSteps: [{ id: "s1", title: "Update the formatter" }],
+        writeScope: ["src/"],
+        namedChecks: [],
+      });
+      await client.devWorkspace.plans.approve({
+        taskId: task.id,
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operation: "workspace.write",
+        operationKey: "approve",
+      });
+      const candidate = await client.devWorkspace.workspace.applyEdit({
+        taskId: task.id,
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operationKey: "edit",
+        path: "src/formatter.mjs",
+        content: `export const formatSize = (bytes) => \`\${bytes} PB\`;\n`,
+      });
+      const operation = (operationKey: string) => ({
+        taskId: task.id,
+        candidateId: candidate.id,
+        operationKey,
+      });
+      return {
+        client,
+        git,
+        head,
+        bot,
+        project,
+        task,
+        candidate,
+        accept: (key: string) => client.devWorkspace.candidates.accept(operation(key)),
+        undo: (key: string) => client.devWorkspace.candidates.undoAccept(operation(key)),
+        branches: () => git("for-each-ref", "--format=%(refname)", "refs/heads/rakazo"),
+      };
+    }
+
+    /** Makes every write of this candidate's row fail unless `allowed` holds, until restored. */
+    async function failCandidateWrites(candidateId: string, allowed: string) {
+      expect(candidateId).toMatch(/^[a-z0-9]+$/);
+      const owner = createDb(process.env.DATABASE_MIGRATION_URL!);
+      await owner.pool.query(
+        `ALTER TABLE "dev_task_candidates" ADD CONSTRAINT "accept_test_write_fails" CHECK ("id" <> '${candidateId}' OR (${allowed})) NOT VALID`,
+      );
+      return async () => {
+        await owner.pool.query(
+          'ALTER TABLE "dev_task_candidates" DROP CONSTRAINT "accept_test_write_fails"',
+        );
+        await owner.pool.end();
+      };
+    }
+
+    it("finishes an interrupted accept on the branch and commit it recorded", async () => {
+      const fixture = await acceptFixture("accept-interrupted");
+      const { client, git, project, task, candidate, branches } = fixture;
+      const branch = "refs/heads/rakazo/add-petabyte-formatting";
+
+      const restore = await failCandidateWrites(candidate.id, '"acceptedAt" IS NULL');
+      await expect(fixture.accept("accept-1")).rejects.toThrow();
+      await restore();
+      const commit = git("rev-parse", branch);
+      // The branch exists, but nothing reports the change as accepted before accept finishes.
+      const pending = await client.devWorkspace.tasks.get({ taskId: task.id });
+      expect(pending.acceptedRef).toBeNull();
+      expect(pending.activeCandidate).toMatchObject({
+        acceptedRef: null,
+        acceptedCommit: null,
+        acceptedAt: null,
+      });
+      expect(
+        (await client.devWorkspace.tasks.list({ projectId: project.id }))[0]!.acceptedRef,
+      ).toBeNull();
+
+      // Renaming the task or the bot cannot make a second branch or another commit.
+      await client.devWorkspace.tasks.update({ taskId: task.id, title: "Revised task name" });
+      await runAsSystem("rename the bot", () =>
+        system.bot.update({ where: { id: fixture.bot.id }, data: { name: "Renamed bot" } }),
+      );
+      const accepted = await fixture.accept("accept-2");
+      expect(accepted.activeCandidate).toMatchObject({
+        acceptedRef: branch,
+        acceptedCommit: commit,
+      });
+      expect(branches()).toBe(branch);
+
+      // A recorded commit that Git no longer has is built again from the start.
+      await fixture.undo("undo-1");
+      await runAsSystem("lose the pending commit", () =>
+        system.devTaskCandidate.update({
+          where: { id: candidate.id },
+          data: { acceptedRef: branch, acceptedCommit: "1".repeat(40), acceptedAt: null },
+        }),
+      );
+      const rebuilt = await fixture.accept("accept-3");
+      expect(rebuilt.activeCandidate?.acceptedRef).toBe("refs/heads/rakazo/revised-task-name");
+      expect(rebuilt.activeCandidate?.acceptedCommit).toBe(
+        git("rev-parse", "refs/heads/rakazo/revised-task-name"),
+      );
+      expect(branches()).toBe("refs/heads/rakazo/revised-task-name");
+    });
   },
 );
