@@ -1,7 +1,8 @@
 import type { DevTaskCandidate } from "@rakazo/contracts";
 import type { HeldLease } from "@rakazo/db";
 import { assertLeaseHeld } from "@rakazo/db";
-import { readAcceptedRefState } from "./workspace-accept-git.js";
+import type { Branches } from "./workspace-accept-git.js";
+import { readAcceptedBranch, readBranches } from "./workspace-accept-git.js";
 import type { AuthorizedDevTask, DevWorkspaceDeps } from "./workspace-service-shared.js";
 import { ifTaskWriterFree } from "./workspace-service-shared.js";
 
@@ -10,9 +11,9 @@ import { ifTaskWriterFree } from "./workspace-service-shared.js";
 const PENDING = { acceptedAt: null, acceptedRef: { not: null }, acceptedCommit: { not: null } };
 
 /**
- * Finishes each pending acceptance of the task whose branch is provably there, and clears one
- * whose branch is absent once its candidate is no longer current: only accept makes branches,
- * and it refuses such a candidate. A branch that is there unproven or moved stays recorded.
+ * Records the time on each pending acceptance whose branch is there as this candidate's, proven or
+ * not. One whose branch is absent stays pending: its name belongs to no other change, and a write
+ * that lands later shows on the next read.
  */
 export async function settlePendingAcceptances(
   deps: DevWorkspaceDeps,
@@ -24,29 +25,25 @@ export async function settlePendingAcceptances(
     select: { id: true, acceptedRef: true, acceptedCommit: true },
   });
   if (pending.length === 0) return;
-  const { activeCandidateId } = await deps.prisma.devTask.findUniqueOrThrow({
-    where: { id: task.id },
-    select: { activeCandidateId: true },
-  });
+  const repoPath = task.project.repositoryPath;
+  const branches = await readBranches(repoPath);
   let changed = false;
   for (const row of pending) {
-    const state = await readAcceptedRefState({
-      repoPath: task.project.repositoryPath,
+    const state = await readAcceptedBranch({
+      repoPath,
+      branches,
       ref: row.acceptedRef!,
       commit: row.acceptedCommit!,
       candidateId: row.id,
     });
-    const data =
-      state === "present"
-        ? { acceptedAt: new Date() }
-        : state === "gone" && row.id !== activeCandidateId
-          ? { acceptedRef: null, acceptedCommit: null }
-          : null;
-    if (!data) continue;
+    if (state === "gone" || state === "foreign") continue;
     lease.signal.throwIfAborted();
     await deps.prisma.$transaction(async (tx) => {
       await assertLeaseHeld(tx, lease);
-      await tx.devTaskCandidate.update({ where: { id: row.id }, data });
+      await tx.devTaskCandidate.updateMany({
+        where: { id: row.id, acceptedAt: null },
+        data: { acceptedAt: new Date() },
+      });
     });
     changed = true;
   }
@@ -67,6 +64,7 @@ export async function settlePendingAcceptancesIfIdle(
 /** A candidate's acceptance as the task detail reports it; a pending one once its branch exists. */
 export async function readCandidateAcceptance(
   repoPath: string,
+  branches: Branches,
   row: {
     id: string;
     acceptedRef: string | null;
@@ -83,13 +81,14 @@ export async function readCandidateAcceptance(
     acceptedRefState: null,
   };
   if (!row.acceptedRef || !row.acceptedCommit) return none;
-  const state = await readAcceptedRefState({
+  const state = await readAcceptedBranch({
     repoPath,
+    branches,
     ref: row.acceptedRef,
     commit: row.acceptedCommit,
     candidateId: row.id,
   });
-  if (!row.acceptedAt && state === "gone") return none;
+  if (state === "foreign" || (state === "gone" && !row.acceptedAt)) return none;
   return {
     acceptedRef: row.acceptedRef,
     acceptedCommit: row.acceptedCommit,

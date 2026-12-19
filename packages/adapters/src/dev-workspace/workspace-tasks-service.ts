@@ -16,6 +16,7 @@ import {
 import { ClientError } from "@rakazo/core";
 import { assertLeaseHeld, canViewBot, IsolationError, isUniqueViolation } from "@rakazo/db";
 import * as z from "zod";
+import { readBranches } from "./workspace-accept-git.js";
 import {
   readCandidateAcceptance,
   settlePendingAcceptances,
@@ -377,10 +378,12 @@ export async function getDevTaskDetail(
       }),
       resolveEffectiveModelForTask(deps, task),
     ]);
+  const repoPath = task.project.repositoryPath;
+  const branches = candidates.some((row) => row.acceptedRef) ? await readBranches(repoPath) : [];
   const mappedCandidates = await Promise.all(
     candidates.map(async (row) => ({
       ...mapCandidate(row),
-      ...(await readCandidateAcceptance(task.project.repositoryPath, row)),
+      ...(await readCandidateAcceptance(repoPath, branches, row)),
     })),
   );
   const activeCandidate = freshTask.activeCandidateId

@@ -15,12 +15,12 @@ import type { DevTaskCandidate, HeldLease } from "@rakazo/db";
 import { assertLeaseHeld, IsolationError } from "@rakazo/db";
 import * as z from "zod";
 import {
-  ACCEPTED_BRANCH_PREFIX,
-  acceptedBranchNames,
+  acceptedBranchName,
   buildAcceptedCommit,
   deleteAcceptedBranch,
   isAcceptedCommitIntact,
   placeAcceptedBranch,
+  readBranches,
 } from "./workspace-accept-git.js";
 import { settlePendingAcceptances } from "./workspace-accept-records.js";
 import { taskStateDirectory } from "./workspace-git.js";
@@ -86,14 +86,13 @@ function writeAcceptReceipt(filePath: string, operationKey: string, receipt: Acc
   }
 }
 
+type Acceptance = Pick<DevTaskCandidate, "acceptedRef" | "acceptedCommit" | "acceptedAt">;
+
 interface AcceptanceChange {
   task: AuthorizedDevTask;
   candidate: DevTaskCandidate;
-  save: (data: {
-    acceptedRef: string | null;
-    acceptedCommit: string | null;
-    acceptedAt: Date | null;
-  }) => Promise<void>;
+  /** Writes the record while it still holds `expected`, under the task's lease. */
+  save: (data: Partial<Acceptance>, expected: Partial<Acceptance>) => Promise<void>;
   lease: HeldLease;
 }
 
@@ -126,11 +125,15 @@ async function changeAcceptance(
     }
     // Bound before anything is decided, so a refused call is not acted on when replayed either.
     writeAcceptReceipt(receiptsPath, input.operationKey, { candidateId: candidate.id, action });
-    const save: AcceptanceChange["save"] = async (data) => {
+    const save: AcceptanceChange["save"] = async (data, expected) => {
       lease.signal.throwIfAborted();
       await deps.prisma.$transaction(async (tx) => {
         await assertLeaseHeld(tx, lease);
-        await tx.devTaskCandidate.update({ where: { id: candidate.id }, data });
+        const { count } = await tx.devTaskCandidate.updateMany({
+          where: { id: candidate.id, ...expected },
+          data,
+        });
+        if (count !== 1) throw new Error("The acceptance record changed under the task's lease.");
       });
     };
     return change({ task, candidate, save, lease });
@@ -140,8 +143,8 @@ async function changeAcceptance(
 }
 
 /**
- * The commit and branch name are recorded as pending before the branch is created, so a retry
- * while this change is still the task's current one reuses them instead of starting another.
+ * The branch name and commit are recorded before the branch is written, and never cleared: a
+ * write that lands after this call lost the task lands on a name the record already holds.
  */
 export async function acceptDevTaskCandidate(
   deps: DevWorkspaceDeps,
@@ -172,28 +175,22 @@ export async function acceptDevTaskCandidate(
       );
     }
     const repoPath = task.project.repositoryPath;
-    let ref = candidate.acceptedRef;
+    const ref =
+      candidate.acceptedRef ?? acceptedBranchName(taskTitleSlug(task.title), candidate.id);
+    const branches = await readBranches(repoPath);
     let commit = candidate.acceptedCommit;
+    // Replaced only while its object is gone and its branch absent: Git refuses a late write of it.
     if (
-      ref &&
-      commit &&
-      !(await isAcceptedCommitIntact({
-        repoPath,
-        commit,
-        treeId: candidate.treeId,
-        baseCommit: candidate.baseCommit,
-      }))
+      !commit ||
+      (!branches.some((branch) => branch.name === ref) &&
+        !(await isAcceptedCommitIntact({
+          repoPath,
+          commit,
+          treeId: candidate.treeId,
+          baseCommit: candidate.baseCommit,
+        })))
     ) {
-      await save({ acceptedRef: null, acceptedCommit: null, acceptedAt: null });
-      ref = null;
-      commit = null;
-    }
-    const names = ref
-      ? acceptedBranchNames(ref.slice(ACCEPTED_BRANCH_PREFIX.length))
-      : acceptedBranchNames(taskTitleSlug(task.title).replace(/-+$/, "") || "task");
-    const acceptedCommit =
-      commit ??
-      (await buildAcceptedCommit({
+      const built = await buildAcceptedCommit({
         repoPath,
         baseCommit: candidate.baseCommit,
         patchText: candidate.patchText,
@@ -202,18 +199,23 @@ export async function acceptDevTaskCandidate(
         title: task.title,
         botName: task.bot.name,
         date: new Date(),
-      }));
-    const placed = await placeAcceptedBranch({
+      });
+      await save(
+        { acceptedRef: ref, acceptedCommit: built },
+        { acceptedRef: candidate.acceptedRef, acceptedCommit: commit, acceptedAt: null },
+      );
+      commit = built;
+    }
+    await placeAcceptedBranch({
       repoPath,
-      names,
+      branches,
       ref,
-      commit: acceptedCommit,
+      commit,
       candidateId: candidate.id,
       botName: task.bot.name,
-      record: (pending) => save({ acceptedRef: pending, acceptedCommit, acceptedAt: null }),
       signal: lease.signal,
     });
-    await save({ acceptedRef: placed, acceptedCommit, acceptedAt: new Date() });
+    await save({ acceptedAt: new Date() }, { acceptedRef: ref, acceptedCommit: commit });
     return true;
   });
 }
@@ -225,15 +227,17 @@ export async function undoDevTaskAccept(
 ): Promise<DevTaskDetail> {
   return changeAcceptance(deps, actor, input, "undo", async (context) => {
     const { task, candidate, save, lease } = context;
-    if (!candidate.acceptedRef || !candidate.acceptedCommit) return false;
+    const { acceptedRef: ref, acceptedCommit: commit } = candidate;
+    // Still pending once settled: no branch of this candidate's is there to delete.
+    if (!candidate.acceptedAt || !ref || !commit) return false;
     lease.signal.throwIfAborted();
     await deleteAcceptedBranch({
       repoPath: task.project.repositoryPath,
-      ref: candidate.acceptedRef,
-      commit: candidate.acceptedCommit,
+      ref,
+      commit,
       candidateId: candidate.id,
     });
-    await save({ acceptedRef: null, acceptedCommit: null, acceptedAt: null });
+    await save({ acceptedAt: null }, { acceptedRef: ref, acceptedCommit: commit });
     return true;
   });
 }
