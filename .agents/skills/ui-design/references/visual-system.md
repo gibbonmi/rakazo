@@ -12,8 +12,15 @@ One TypeScript file, `packages/ui-tokens/src/index.ts`, defines every palette:
 | --------------------------------------- | ---------------------------------------------------------------------------- |
 | `darkTokens`, `lightTokens`             | Mobile (iOS system values)                                                   |
 | `webDarkOverrides`, `webLightOverrides` | Merged over the mobile palettes to make `webDarkTokens` and `webLightTokens` |
-| `botColors`, `botEyeColor`              | Bot identity, every surface                                                  |
+| `botColors`                             | Bot identity on mobile                                                       |
+| `botEyeColor`                           | Bot avatar eyes, every surface                                               |
 | `pageKitPalette`                        | Bot-built pages only, never app chrome                                       |
+
+Web and desktop bot colours come from `BOT_COLOR_LIST` in `packages/contracts/src/bots/bot-avatar.ts`.
+
+The purple and the grays are web and desktop colours, so they go in `webDarkOverrides` and
+`webLightOverrides` only. Mobile and Exact read `darkTokens` and `lightTokens`, which stay as
+they are.
 
 `pnpm --filter @rakazo/ui-tokens generate` renders `tokens.css`. `packages/ui-web/src/styles.css`
 exposes each token as a Tailwind colour (`bg-card`, `text-muted-foreground`, `border-input`).
@@ -24,8 +31,9 @@ variant matches `[data-theme="dark"]`.
 
 ### Surfaces
 
-Surfaces are opaque. Text, borders, hover and selection are ink at an opacity, so they read
-the same on any surface.
+Surfaces are opaque. Text, borders and hover are ink at an opacity, so they read the same on
+any surface. In dark the surfaces are three steps of medium-dark gray: one below the page, the
+page, and one above it.
 
 | Token                        | Role                                                                  |
 | ---------------------------- | --------------------------------------------------------------------- |
@@ -41,7 +49,7 @@ the same on any surface.
 
 |       | Darkest → lightest                                                 |
 | ----- | ------------------------------------------------------------------ |
-| Dark  | `background` = `sidebar` → `dialog` → `card` = `muted` = `popover` |
+| Dark  | `sidebar` → `background` → `dialog` = `card` = `muted` = `popover` |
 | Light | `card` = `muted` → `sidebar` → `background` = `dialog` = `popover` |
 
 So `bg-background` on a `bg-muted` track looks raised in light mode and sunken in dark mode.
@@ -64,10 +72,24 @@ Shared Tabs does the same with `dark:data-active:bg-input/30` and a border.
 | Disabled                            | `opacity-50`, or `primary-disabled` for the primary button             |
 | Invalid                             | `destructive` border and ring                                          |
 
+Selection may move to purple: [DESIGN.md](../../../../DESIGN.md#purple) holds that measurement.
+
 ### Ink
 
-`foreground` → `muted-foreground` → `faint-foreground`, strongest to quietest. Links use `link`.
+`foreground` → `muted-foreground` → `faint-foreground`, strongest to quietest. Even
+`faint-foreground` reaches 4.5:1 on every surface it can sit on, in both themes. Measure it where
+it is weakest: on the lightest surface in dark and the darkest in light. Links use `link`.
 Unread and working states use `unread` and `status-working`.
+
+[DESIGN.md](../../../../DESIGN.md#purple) gives purple's role and what it means for `link`,
+`ring`, `unread` and `status-working`. As a
+[working assumption](../../../../docs/context/first-change.md#working-assumptions), the light
+theme stays and uses a deeper step of the same purple for purple text, such as links. A label on a
+purple fill is dark in both themes. Purple stays distinct from the status colours and from the
+default bot violet `#A97EFE`, under colour-blindness simulation too.
+
+Status inks (`destructive`, `success`, `warning`) always come with an icon or a label, never
+colour alone.
 
 ## Typography
 
@@ -158,7 +180,8 @@ AI moments (loading, shimmer, success) reuse `apps/web/src/components/ai/`.
 
 Lucide (`lucide-react`). Default size `size-4`, `strokeWidth={1.75}` in navigation. Mirror
 directional icons in RTL (`rtl:rotate-180`). An icon-only control needs an accessible name and
-usually an `IconTooltip`.
+usually an `IconTooltip`. Reuse symbols engineers know from their editor and Git host before
+inventing one.
 
 - An icon-only button in a row or card uses `size="icon"` (32px, the height of an input), not
   `icon-sm` or `icon-xs`, so its hit area matches the controls beside it.
