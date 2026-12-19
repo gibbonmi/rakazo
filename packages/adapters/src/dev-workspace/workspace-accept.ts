@@ -49,10 +49,7 @@ const AcceptReceiptSchema = z.object({
 type AcceptReceipt = z.infer<typeof AcceptReceiptSchema>;
 const AcceptReceiptsSchema = z.record(z.string(), AcceptReceiptSchema);
 
-/**
- * The operation keys accept and undo have acted on, beside the task's recovery receipts. A file
- * of their own, so a previous release reading those never meets an action it does not know.
- */
+// Apart from the recovery receipts, so a previous release never meets an action it does not know.
 function acceptReceiptsPath(stateDir: string, spaceId: string, taskId: string): string {
   return path.join(taskStateDirectory(stateDir, spaceId, taskId), ".accept-ops.json");
 }
@@ -91,7 +88,6 @@ type Acceptance = Pick<DevTaskCandidate, "acceptedRef" | "acceptedCommit" | "acc
 interface AcceptanceChange {
   task: AuthorizedDevTask;
   candidate: DevTaskCandidate;
-  /** Writes the record while it still holds `expected`, under the task's lease. */
   save: (data: Partial<Acceptance>, expected: Partial<Acceptance>) => Promise<void>;
   lease: HeldLease;
 }
@@ -229,7 +225,6 @@ export async function undoDevTaskAccept(
   return changeAcceptance(deps, actor, input, "undo", async (context) => {
     const { task, candidate, save, lease } = context;
     const { acceptedRef: ref, acceptedCommit: commit } = candidate;
-    // Still pending once settled: no branch of this candidate's is there to delete.
     if (!candidate.acceptedAt || !ref || !commit) return false;
     lease.signal.throwIfAborted();
     await deleteAcceptedBranch({

@@ -1733,7 +1733,6 @@ describePostgres(
       const row = await runAsSystem("find the task worktree", () =>
         system.devTask.findUniqueOrThrow({ where: { id: task.id } }),
       );
-      // Nothing has read the task since this edit, so accept has to notice the drift itself.
       writeFileSync(path.join(row.workspacePath!, "src/extra.mjs"), "export {};\n");
       await expect(
         client.devWorkspace.candidates.accept(call(third.id, "accept-third")),
@@ -1794,13 +1793,11 @@ describePostgres(
     });
 
     const ACCEPT_RECEIPT = "rakazo: accepted candidate ";
-    /** The one name a candidate owns: its title's slug at first accept and a token of its id. */
     const acceptedBranch = (slug: string, candidateId: string) =>
       `refs/heads/rakazo/${slug}-${createHash("sha256").update(candidateId).digest("hex").slice(0, 8)}`;
     const lines = (text: string) => text.split("\n").filter(Boolean);
     const firstLine = (error: unknown) => String((error as Error).message).split("\n")[0] ?? "";
 
-    /** A task with an approved plan and one edit, the candidate accept starts from. */
     async function startAcceptTask(
       client: ReturnType<typeof makeClient>,
       projectId: string,
@@ -1834,13 +1831,6 @@ describePostgres(
       return { task, candidate };
     }
 
-    /**
-     * Accept's invariants over one repository, after one settled read of every task in it.
-     * I1 nothing hidden: a rakazo/ branch whose oldest log entry is a candidate's receipt is
-     * reported on that candidate, and not as gone. I2 nothing shared: no two candidates report one
-     * branch. I3 nothing renamed: a candidate that reported a branch never reports another.
-     * I4 is checked around each step by `withoutLoss`.
-     */
     function acceptInvariants(git: (...args: string[]) => string) {
       const firstNames = new Map<string, string>();
       return (details: DevTaskDetail[]): string[] => {
@@ -1883,7 +1873,6 @@ describePostgres(
       };
     }
 
-    /** Whether Git itself would refuse `git branch -D`, asked of a copy of the repository. */
     function gitRefusesDelete(repoPath: string, ref: string): boolean {
       const copy = path.join(mkdtempSync(path.join(rootTmp, "delete-probe-")), "repo");
       cpSync(repoPath, copy, { recursive: true, verbatimSymlinks: true });
@@ -1901,7 +1890,6 @@ describePostgres(
       }
     }
 
-    /** The proof undo may delete on, read independently: one receipt that created the branch. */
     function provenAccept(
       git: (...args: string[]) => string,
       ref: string,
@@ -1924,11 +1912,6 @@ describePostgres(
       );
     }
 
-    /**
-     * I4 nothing lost: runs one step and fails if it removed or moved any branch, except an undo
-     * removing its own branch while that held the recorded commit and the proof, and Git itself
-     * would have deleted it.
-     */
     async function withoutLoss(
       repoPath: string,
       git: (...args: string[]) => string,
@@ -1962,7 +1945,6 @@ describePostgres(
       return outcome;
     }
 
-    /** The branch write accept makes, made outside any lease, as a writer that lost its lease makes it. */
     function lateWrite(repoPath: string, ref: string, commit: string, candidateId: string) {
       try {
         execFileSync(
@@ -1993,10 +1975,6 @@ describePostgres(
       }
     }
 
-    /**
-     * Puts a Git first on PATH that stops accept's branch write: "fail" makes the check just
-     * before it fail, after accept recorded its intent; "pause" holds the write until released.
-     */
     function gateBranchWrite(mode: "fail" | "pause") {
       const dir = mkdtempSync(path.join(rootTmp, "git-gate-"));
       const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
@@ -2090,23 +2068,15 @@ describePostgres(
         undo: (key: string, candidateId?: string, taskId?: string) =>
           client.devWorkspace.candidates.undoAccept(operation(key, candidateId, taskId)),
         branches: () => git("for-each-ref", "--format=%(refname)", "refs/heads/rakazo"),
-        /** Another task in the same project and repository. */
         addTask: async (title: string, content: string) => {
           const added = await startAcceptTask(client, project.id, bot.id, title, content);
           taskIds.push(added.task.id);
           return added;
         },
-        /** The invariants after a settled read of every task, as the person reads them. */
         check: async (step: string) => held(step, invariants(await readTasks(false))),
-        /**
-         * The invariants after reads that hold each task's lease, so they settle nothing and leave
-         * the sequence under test as it was.
-         */
         observe: async (step: string) => held(step, invariants(await readTasks(true))),
         violations: async (settled: boolean) => invariants(await readTasks(!settled)),
-        /** Every branch state the reads have reported. */
         seenStates,
-        /** Undo through `withoutLoss`, returning what happened instead of throwing. */
         checkedUndo: async (key: string, candidateId = candidate.id, taskId = task.id) => {
           const recorded = await row(candidateId);
           return withoutLoss(
@@ -2118,7 +2088,6 @@ describePostgres(
               : undefined,
           );
         },
-        /** The name and commit a writer of this candidate holds once its record has them. */
         heldWrite: async (candidateId = candidate.id) => {
           const { acceptedRef, acceptedCommit } = await row(candidateId);
           return () =>
@@ -2129,10 +2098,6 @@ describePostgres(
       };
     }
 
-    /**
-     * Fails each write of this candidate's row that `allowed` rejects, until restored, so accept or
-     * undo can be stopped after its Git change and before its record of it.
-     */
     async function failCandidateWrites(candidateId: string, allowed: string) {
       expect(candidateId).toMatch(/^[a-z0-9]+$/);
       const owner = createDb(process.env.DATABASE_MIGRATION_URL!);
@@ -2631,7 +2596,6 @@ describePostgres(
       it(`holds the accept invariants over a seeded walk of two tasks with one title (seed ${seed})`, async () => {
         const total = Number(process.env.ACCEPT_WALK_STEPS ?? 300);
         let state = seed >>> 0;
-        // mulberry32: small, seedable and the same on every machine.
         const random = () => {
           state = (state + 0x6d2b79f5) >>> 0;
           let t = state;
@@ -2705,7 +2669,6 @@ describePostgres(
         const replay = (action: "accept" | "undo") => {
           if (!used.length) return null;
           const earlier = pick(used);
-          // Mostly the same call again; otherwise the key reused for another action or change.
           return random() < 0.75 ? earlier : { ...earlier, action };
         };
         const faultyAccept = async (taskId: string, allowed: string) => {
@@ -2768,7 +2731,6 @@ describePostgres(
                   where: { taskId, version: before.activePlanVersion ?? 0 },
                 }),
               );
-              // A reset moves the task to a new workspace generation, which needs a plan of its own.
               if (plan?.workspaceGeneration !== before.workspaceGeneration) {
                 await client.devWorkspace.plans
                   .save({
@@ -2923,7 +2885,6 @@ describePostgres(
         ];
         const weights = steps.reduce((sum, [weight]) => sum + weight, 0);
         const history: string[] = [];
-        // The first break of each rule, with the steps that led to it; the walk goes on to the end.
         const firstBreaks = new Map<string, string>();
         const record = (step: number, violations: string[]) => {
           for (const violation of violations) {
@@ -2960,7 +2921,6 @@ describePostgres(
             `Seed ${seed}, ${total} steps, broke ${[...firstBreaks.keys()].join(", ")}\n\n${[...firstBreaks.values()].join("\n\n")}`,
           );
         }
-        // A walk that never reached a state proves nothing about it.
         expect([...fixture.seenStates].sort()).toEqual(["gone", "moved", "present", "unproven"]);
       }, 1_800_000);
     }

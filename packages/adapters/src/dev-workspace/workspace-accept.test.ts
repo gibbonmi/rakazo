@@ -112,7 +112,6 @@ const stateOf = async (repoPath: string, commit: string, candidateId = CANDIDATE
     candidateId,
   });
 
-/** The receipt accept writes, written by hand so a test can forge or misplace one. */
 const receipt = (candidateId: string) => `rakazo: accepted candidate ${candidateId}`;
 
 const refs = (repoPath: string) =>
@@ -381,7 +380,6 @@ describe("accepting a task change into the person's repository", () => {
     const bin = path.join(root, "bin");
     mkdirSync(bin);
     const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-    // A Git that moves the branch back to the base just before undo's delete runs.
     writeFileSync(
       path.join(bin, "git"),
       `#!/bin/sh\ncase " $* " in *" update-ref --no-deref -d ${BRANCH} "*) '${real}' -C '${repoPath}' update-ref ${BRANCH} ${head} ;; esac\nexec '${real}' "$@"\n`,
@@ -554,8 +552,7 @@ describe("accepting a task change into the person's repository", () => {
     git(repoPath, ["config", "hook.Planted guard.v2.command", `echo config >> '${marker}' #`]);
     git(repoPath, ["config", "hook.Planted guard.v2.event", "reference-transaction"]);
     git(repoPath, ["config", "--add", "hook.Planted guard.v2.event", "post-index-change"]);
-    // At least one of these hooks fires for an ordinary Git command, so an absent marker below is
-    // not for want of a working hook. It does not show that each one fires.
+    // Control: at least one planted hook fires, though not necessarily each.
     git(repoPath, ["update-ref", "refs/heads/probe", "HEAD"]);
     expect(existsSync(marker)).toBe(true);
     rmSync(marker);

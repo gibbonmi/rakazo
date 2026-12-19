@@ -17,7 +17,6 @@ const execFileAsync = promisify(execFile);
 const BRANCH_NAMESPACE = "refs/heads/rakazo";
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
 
-/** The reserved domain keeps an email address out of history; the bot's name still goes in. */
 function acceptedCommitIdentity(botName: string): { name: string; email: string } {
   // Stricter than Git, which refuses a name that is empty or only spaces, angle brackets and such.
   const name = /[\p{L}\p{N}]/u.test(botName) ? botName : "Rakazo agent";
@@ -31,7 +30,6 @@ function notReproducible(): ClientError {
   );
 }
 
-/** buildTempIndexSnapshot's digest, read from the blobs of `tree` instead of worktree files. */
 async function digestTree(repoPath: string, baseCommit: string, tree: string): Promise<string> {
   const { stdout } = await execGit(repoPath, [
     "diff-tree",
@@ -74,7 +72,6 @@ export async function buildAcceptedCommit(input: {
   baseCommit: string;
   patchText: string;
   treeDigest: string;
-  /** The tree captured from the workspace that was reviewed; null for older candidates. */
   treeId: string | null;
   title: string;
   botName: string;
@@ -101,7 +98,6 @@ export async function buildAcceptedCommit(input: {
     await execGit(input.repoPath, ["apply", "--cached", "--whitespace=nowarn", patchFile], {
       extraEnv,
     }).catch((error: { code?: unknown }) => {
-      // A numeric code is Git's own refusal; anything else is a fault to report as one.
       throw typeof error.code === "number" ? notReproducible() : error;
     });
     const { stdout: treeOutput } = await execGit(input.repoPath, ["write-tree"], { extraEnv });
@@ -153,10 +149,7 @@ function assertAcceptedBranchName(ref: string): void {
   }
 }
 
-/**
- * The one branch a candidate owns: the task title at its first accept and a token of its id. Two
- * candidates whose tokens clash get one name; the second is refused as another change's branch.
- */
+/** Candidates whose tokens clash get one name; the second is refused as another change's branch. */
 export function acceptedBranchName(titleSlug: string, candidateId: string): string {
   const token = createHash("sha256").update(candidateId).digest("hex").slice(0, 8);
   return `${BRANCH_NAMESPACE}/${titleSlug.replace(/-+$/, "") || "task"}-${token}`;
@@ -204,7 +197,7 @@ async function gitSucceeds(repoPath: string, args: string[]): Promise<boolean> {
 
 export type Branches = Array<{ name: string; commit: string; symbolic: boolean }>;
 
-/** Every branch, packed ones included. Broken and dangling refs are not listed. */
+/** Broken and dangling refs are not listed. */
 export async function readBranches(repoPath: string): Promise<Branches> {
   const { stdout } = await execGit(repoPath, [
     "for-each-ref",
@@ -249,7 +242,6 @@ function refNamesCollide(a: string, b: string): boolean {
   return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 }
 
-/** Branches some checkout has as HEAD, unborn ones included. */
 async function checkedOutBranches(repoPath: string): Promise<string[]> {
   const { stdout } = await execGit(repoPath, ["worktree", "list", "--porcelain", "-z"]);
   return stdout
@@ -290,10 +282,8 @@ async function rebaseOrBisectInProgress(repoPath: string): Promise<boolean> {
 }
 
 /**
- * What the candidate's name holds, judged first by its oldest log entry, where accept writes its
- * receipt. "present": a direct ref at `commit` whose only entry is this candidate's receipt,
- * creating it. "foreign": another candidate's receipt. "unproven": no receipt, at `commit`.
- * "moved": anything else listed. "gone": not listed. The log is taken as the repository keeps it.
+ * Judged first by the oldest reflog entry, where accept writes its receipt. "present" needs that
+ * receipt as the only entry, creating a direct ref at `commit`; "foreign" is another candidate's.
  */
 export async function readAcceptedBranch(input: {
   repoPath: string;
@@ -318,7 +308,6 @@ export async function readAcceptedBranch(input: {
     : "present";
 }
 
-/** Refuses when a name this one could share a file with, or a checkout of it, is in the way. */
 async function assertNameFree(repoPath: string, branches: Branches, ref: string): Promise<void> {
   const blocking =
     [...branches.map((branch) => branch.name), ...(await checkedOutBranches(repoPath))].find(
@@ -371,7 +360,6 @@ async function createBranch(input: {
   }
 }
 
-/** Creates the branch when its name is free, else nothing; says what the name holds after. */
 export async function placeAcceptedBranch(input: {
   repoPath: string;
   branches: Branches;
@@ -422,7 +410,6 @@ export async function deleteAcceptedBranch(input: {
     );
   }
 
-  // A checkout or a rebase could still start between this look and the delete.
   const checkedOut = await checkedOutBranches(input.repoPath);
   if (
     checkedOut.some((name) => refNamesCollide(name, input.ref)) ||

@@ -437,7 +437,6 @@ describe("dev-workspace security and real git operations", () => {
       git(repoPath, "config", "includeIf.gitdir:**/worktrees/**.path", included);
     }
 
-    // Git 2.54 and later run these hooks for an ordinary command; older Git ignores the keys.
     git(repoPath, "worktree", "add", "-q", "--detach", path.join(stateDir, "probe"), head);
     const fired = existsSync(marker) ? readFileSync(marker, "utf8") : "";
     expect(fired.includes("Planted guard.v2")).toBe(gitAtLeast(2, 54));

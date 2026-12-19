@@ -112,7 +112,6 @@ export async function withTaskWriterLease<T>(
   }
 }
 
-/** Runs `work` under the task's writer lease, or returns undefined while another writer has it. */
 export async function ifTaskWriterFree<T>(
   deps: DevWorkspaceDeps,
   taskId: string,
@@ -348,7 +347,6 @@ export function mapCandidate(row: {
     summary: row.summary,
     operationKey: row.operationKey,
     artifactId: row.artifactId,
-    // Without a time the change is not accepted: its branch may not exist yet, or was undone.
     acceptedRef: row.acceptedAt ? row.acceptedRef : null,
     acceptedCommit: row.acceptedAt ? row.acceptedCommit : null,
     acceptedAt: row.acceptedAt?.toISOString() ?? null,

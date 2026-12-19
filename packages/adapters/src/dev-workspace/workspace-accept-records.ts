@@ -6,14 +6,12 @@ import { readAcceptedBranch, readBranches } from "./workspace-accept-git.js";
 import type { AuthorizedDevTask, DevWorkspaceDeps } from "./workspace-service-shared.js";
 import { ifTaskWriterFree } from "./workspace-service-shared.js";
 
-// An acceptance is pending while its record names a branch and commit but has no time: accept
-// stopped somewhere between recording them and finishing, so the branch may or may not exist.
+// Accept stopped between recording the branch and finishing: the branch may or may not exist.
 const PENDING = { acceptedAt: null, acceptedRef: { not: null }, acceptedCommit: { not: null } };
 
 /**
- * Records the time on each pending acceptance whose branch is there as this candidate's, proven or
- * not. One whose branch is absent stays pending: its name belongs to no other change, and a write
- * that lands later shows on the next read.
+ * One whose branch is absent stays pending: its name belongs to no other change, and a write that
+ * lands later shows on the next read.
  */
 export async function settlePendingAcceptances(
   deps: DevWorkspaceDeps,
@@ -50,7 +48,6 @@ export async function settlePendingAcceptances(
   if (changed) await deps.events?.publishSpaceChange?.(task.spaceId, "projects");
 }
 
-/** For a task read: settles only while no writer holds the task, else leaves it to a later read. */
 export async function settlePendingAcceptancesIfIdle(
   deps: DevWorkspaceDeps,
   task: AuthorizedDevTask,
@@ -61,7 +58,6 @@ export async function settlePendingAcceptancesIfIdle(
   await ifTaskWriterFree(deps, task.id, (lease) => settlePendingAcceptances(deps, task, lease));
 }
 
-/** A candidate's acceptance as the task detail reports it; a pending one once its branch exists. */
 export async function readCandidateAcceptance(
   repoPath: string,
   branches: Branches,
