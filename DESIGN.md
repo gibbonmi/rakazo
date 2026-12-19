@@ -70,20 +70,10 @@ These need a decision from maintainers rather than a code change:
 - Light-theme `card` and `muted` are darker than `background`, the opposite of dark, where they
   are lighter. Worth a deliberate decision rather than a per-component fix.
 
-These are code that does not yet meet the roles above:
-
-- The web palettes still hold ink on near-black with a blue `link` and `ring`. The target values
-  are in the [first-change map](docs/context/first-change.md#colour).
-- Light `faint-foreground` falls below 4.5:1 on every light surface, and the light `success` and
-  `warning` inks fall below it on `card` and `sidebar`. On the target dark grays,
-  `faint-foreground`, the three status inks and `link` fall below 4.5:1 on the step above
-  background, and `destructive` also on background. The colour change darkens the failing light-theme
-  inks and lightens the failing dark-theme inks; it never drops a contrast pair from
-  `packages/ui-tokens/src/appearance.test.ts`.
-
 Tinted boxes that stay hand-built on purpose, because `Notice` (a message in a box) doesn't fit:
 
-- The account deletion container holds the final form, not just a message.
+- The account deletion container holds the final form, not just a message. It is outlined, not
+  tinted, so the delete button on it stays readable.
 - The MCP servers error wraps `ErrorNotice`, which adds a troubleshooting link.
 - The computer screen's send error is an edge-to-edge strip across the pane.
 - The composer error is an animated strip above the message box, with its own actions.

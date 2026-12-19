@@ -146,13 +146,16 @@ const DRAWN = [
 // so it is held to 3:1 against every surface and quiet fill it sits on or beside.
 const MARKS = [
   ["the purple fill on the page", "primary", ["background"]],
-  ["the purple fill on a card or a track", "primary", ["card"]],
+  ["the purple fill on a card", "primary", ["card"]],
+  ["a progress bar on its track", "primary", ["muted"]],
   ["the purple fill on the sidebar", "primary", ["sidebar"]],
   ["the purple fill on a selected sidebar row", "primary", ["sidebar", "sidebar-accent"]],
   ["a pressed button beside a quiet one", "primary", ["background", "secondary"]],
   ["a pressed button beside a quiet one on a card", "primary", ["card", "secondary"]],
   ["a hovered main button on the page", "primary-hover", ["background"]],
   ["a hovered main button on a card", "primary-hover", ["card"]],
+  ["a hovered pressed button beside a quiet one", "primary-hover", ["background", "secondary"]],
+  ["a hovered pressed button beside a quiet one on a card", "primary-hover", ["card", "secondary"]],
   ["the current find match beside the other matches", "foreground", ["card", "foreground/18"]],
 ];
 const PURPLES = ["primary", "link", "ring"];

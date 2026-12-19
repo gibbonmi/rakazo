@@ -105,12 +105,15 @@ test("the purple fill is held to 3:1 wherever it marks a state on its own", () =
   };
   assert.deepEqual(paletteFailures(failing, botViolet, "light"), [
     "primary on background, the purple fill on the page, is 1.91:1, needs 3:1",
-    "primary on card, the purple fill on a card or a track, is 1.71:1, needs 3:1",
+    "primary on card, the purple fill on a card, is 1.71:1, needs 3:1",
+    "primary on muted, a progress bar on its track, is 1.71:1, needs 3:1",
     "primary on sidebar, the purple fill on the sidebar, is 1.76:1, needs 3:1",
     "primary on sidebar-accent over sidebar, the purple fill on a selected sidebar row, is 1.51:1, needs 3:1",
     "primary on secondary over background, a pressed button beside a quiet one, is 1.71:1, needs 3:1",
     "primary on secondary over card, a pressed button beside a quiet one on a card, is 1.52:1, needs 3:1",
     "primary-hover on background, a hovered main button on the page, is 1.66:1, needs 3:1",
     "primary-hover on card, a hovered main button on a card, is 1.48:1, needs 3:1",
+    "primary-hover on secondary over background, a hovered pressed button beside a quiet one, is 1.48:1, needs 3:1",
+    "primary-hover on secondary over card, a hovered pressed button beside a quiet one on a card, is 1.32:1, needs 3:1",
   ]);
 });

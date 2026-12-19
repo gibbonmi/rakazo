@@ -345,8 +345,9 @@ export const webDarkOverrides = {
 } as const satisfies Partial<WebColorTokens>;
 
 export const webLightOverrides = {
-  // The main action's purple fill and the ink on it. A fill pale enough for a dark label reads
-  // under 2:1 on white, so it could not mark a pressed button or today's date; the deep step can.
+  // The main action's purple fill and the ink on it. No fill takes a dark label at 4.5:1 and also
+  // reads 3:1 beside a quiet button, so a pale fill could not mark a pressed button or today's
+  // date; the deep step can.
   primary: purpleRamp[800],
   primaryHover: purpleRamp[900],
   primaryDisabled: `${purpleRamp[800]}26`,
