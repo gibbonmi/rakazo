@@ -17,7 +17,7 @@ import {
   runDevTaskCheck,
   SpaceMemoryProviderResolver,
 } from "@rakazo/adapters";
-import type { Actor, DevTaskPhase } from "@rakazo/contracts";
+import type { Actor, DevRecoveryAction, DevTaskPhase } from "@rakazo/contracts";
 import { RunStatus } from "@rakazo/contracts";
 import {
   BACKGROUND_HELPER_TRIGGER,
@@ -920,6 +920,86 @@ describePostgres(
         ).rejects.toThrow(),
       );
       expect(sent).toEqual([["projects", "review"]]);
+    });
+
+    it.each<{
+      action: DevRecoveryAction;
+      before: string;
+      writes: (data: Record<string, unknown>) => boolean;
+    }>([
+      {
+        action: "capture_drift",
+        before: "drifted",
+        writes: (data) => typeof data.activeCandidateId === "string",
+      },
+      {
+        action: "clear_interruption",
+        before: "interrupted",
+        writes: (data) => data.activeOperationKey === null,
+      },
+      {
+        action: "reset_to_base",
+        before: "review",
+        writes: (data) => "workspaceGeneration" in data,
+      },
+    ])(
+      "does not tell task lists about a $action recovery that was rolled back",
+      async ({ action, before, writes }) => {
+        const { taskId, client, editOnDisk, ownerActor, signalsDuring, taskRow } =
+          await seedChangedTask();
+        if (action === "capture_drift") {
+          await editOnDisk(taskId);
+          await client.devWorkspace.tasks.get({ taskId });
+        }
+        if (action === "clear_interruption") {
+          await runAsSystem("an edit ended mid-write", () =>
+            system.devTask.update({ where: { id: taskId }, data: { status: "interrupted" } }),
+          );
+        }
+        let rolledBack = false;
+        const rollback = db.prisma.$extends({
+          query: {
+            devTask: {
+              async update({ args, query }) {
+                const result = await query(args);
+                if (!rolledBack && writes(args.data as Record<string, unknown>)) {
+                  rolledBack = true;
+                  throw new Error("The commit failed");
+                }
+                return result;
+              },
+            },
+          },
+        });
+        const failing = makeClient(ownerActor, { prisma: rollback });
+        const sent = await signalsDuring(taskId, () =>
+          expect(
+            failing.devWorkspace.workspace.recover({
+              taskId,
+              action,
+              operationKey: `${action}:${randomUUID()}`,
+            }),
+          ).rejects.toThrow("The commit failed"),
+        );
+        expect(rolledBack).toBe(true);
+        expect(sent).toEqual([]);
+        expect((await taskRow(taskId)).status).toBe(before);
+      },
+    );
+
+    it("does not tell task lists about a recovery refused for another Space's task", async () => {
+      const { taskId, signalsDuring } = await seedChangedTask();
+      const stranger = await seedTaskList();
+      const sent = await signalsDuring(taskId, () =>
+        expect(
+          stranger.client.devWorkspace.workspace.recover({
+            taskId,
+            action: "reset_to_base",
+            operationKey: `reset:${randomUUID()}`,
+          }),
+        ).rejects.toThrow(),
+      );
+      expect(sent).toEqual([]);
     });
 
     it("does not tell task lists about a check interruption that was rolled back", async (test) => {

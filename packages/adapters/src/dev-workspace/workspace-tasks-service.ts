@@ -642,6 +642,7 @@ export async function recoverTaskWorkspace(
     operationKey: string;
   },
 ): Promise<DevTaskDetail> {
+  let committed = false;
   await withTaskWriterLease(deps, input.taskId, async (lease) => {
     const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
@@ -682,6 +683,7 @@ export async function recoverTaskWorkspace(
             snapshot,
           });
         });
+        committed = true;
         writeRecoveryReceipt(deps.config.stateDir, task.spaceId, task.id, {
           operationKey: input.operationKey,
           action: "capture_drift",
@@ -746,6 +748,7 @@ export async function recoverTaskWorkspace(
           },
         });
       });
+      committed = true;
     } else if (input.action === "clear_interruption") {
       if (existingReceipt) return;
       const activeCandidate = task.activeCandidateId
@@ -784,6 +787,7 @@ export async function recoverTaskWorkspace(
           },
         });
       });
+      committed = true;
       writeRecoveryReceipt(deps.config.stateDir, task.spaceId, task.id, {
         operationKey: input.operationKey,
         action: "clear_interruption",
@@ -792,6 +796,8 @@ export async function recoverTaskWorkspace(
         completedAt: new Date().toISOString(),
       });
     }
-  }).finally(() => deps.events?.publishSpaceChange?.(actor.spaceId, "projects"));
+  }).finally(async () => {
+    if (committed) await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
+  });
   return getDevTaskDetail(deps, actor, input.taskId);
 }
