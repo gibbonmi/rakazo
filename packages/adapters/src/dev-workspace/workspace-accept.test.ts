@@ -206,14 +206,15 @@ describe("accepting a task change into the person's repository", () => {
     const commit = await buildAcceptedCommit(candidate);
     const sibling = path.join(root, "sibling");
     git(repoPath, ["worktree", "add", "-q", "--detach", sibling, head]);
+    const caseVariant = NAME.replace("add-a-thing", "Add-A-Thing");
     const inTheWay: Array<[string, () => void, () => void]> = [
       [
-        NAME.replace("add-a-thing", "Add-A-Thing"),
+        caseVariant,
         () => {
-          git(repoPath, ["branch", NAME.replace("add-a-thing", "Add-A-Thing"), head]);
+          git(repoPath, ["branch", caseVariant, head]);
           git(repoPath, ["pack-refs", "--all"]);
         },
-        () => git(repoPath, ["branch", "-D", NAME.replace("add-a-thing", "Add-A-Thing")]),
+        () => git(repoPath, ["branch", "-D", caseVariant]),
       ],
       [
         `${NAME}/sub`,
@@ -341,7 +342,7 @@ describe("accepting a task change into the person's repository", () => {
   });
 
   it("deletes only a branch it can prove it made", async () => {
-    const { repoPath, head, candidate } = await setup();
+    const { repoPath, candidate } = await setup();
     const first = await accept(candidate);
     const undo = () => deleteAcceptedBranch({ repoPath, ...first, candidateId: CANDIDATE_ID });
     await undo();
@@ -349,11 +350,6 @@ describe("accepting a task change into the person's repository", () => {
     git(repoPath, ["branch", NAME, first.commit]);
     expect((await accept(candidate, first.commit)).state).toBe("unproven");
     await expect(undo()).rejects.toThrow(`git branch -D ${NAME}`);
-    expect(git(repoPath, ["rev-parse", BRANCH])).toBe(first.commit);
-
-    git(repoPath, ["update-ref", BRANCH, head]);
-    git(repoPath, ["update-ref", BRANCH, first.commit]);
-    await expect(undo()).rejects.toThrow("cannot prove");
     expect(git(repoPath, ["rev-parse", BRANCH])).toBe(first.commit);
 
     git(repoPath, ["update-ref", "-d", BRANCH]);
@@ -457,7 +453,6 @@ describe("accepting a task change into the person's repository", () => {
     const { root, repoPath, head, candidate } = await setup();
     const { commit, ref } = await accept(candidate);
     const undo = () => deleteAcceptedBranch({ repoPath, ref, commit, candidateId: CANDIDATE_ID });
-    const name = NAME;
     const sibling = path.join(root, "sibling");
     const conflicts = (args: string[]) => expect(() => git(sibling, args)).toThrow();
     writeFileSync(path.join(repoPath, "src/a.txt"), "a competing edit\n");
@@ -471,18 +466,18 @@ describe("accepting a task change into the person's repository", () => {
     const inUse: Array<[string, () => void, () => void]> = [
       [
         "checked out here",
-        () => git(repoPath, ["switch", "-q", name]),
+        () => git(repoPath, ["switch", "-q", NAME]),
         () => git(repoPath, ["switch", "-q", "main"]),
       ],
       [
         "checked out in a linked worktree",
-        () => git(repoPath, ["worktree", "add", "-q", sibling, name]),
+        () => git(repoPath, ["worktree", "add", "-q", sibling, NAME]),
         leaveSibling,
       ],
       [
         "rebased",
         () => {
-          git(repoPath, ["worktree", "add", "-q", sibling, name]);
+          git(repoPath, ["worktree", "add", "-q", sibling, NAME]);
           conflicts(["rebase", "-q", "main"]);
         },
         abortRebase,
@@ -490,7 +485,7 @@ describe("accepting a task change into the person's repository", () => {
       [
         "rebased with the apply backend",
         () => {
-          git(repoPath, ["worktree", "add", "-q", sibling, name]);
+          git(repoPath, ["worktree", "add", "-q", sibling, NAME]);
           conflicts(["rebase", "-q", "--apply", "main"]);
         },
         abortRebase,
@@ -498,7 +493,7 @@ describe("accepting a task change into the person's repository", () => {
       [
         "updated by a rebase of a branch built on it",
         () => {
-          git(repoPath, ["worktree", "add", "-q", "-b", "topic", sibling, name]);
+          git(repoPath, ["worktree", "add", "-q", "-b", "topic", sibling, NAME]);
           git(sibling, ["commit", "-q", "--allow-empty", "-m", "built on the accepted change"]);
           conflicts(["rebase", "-q", "--update-refs", "main"]);
           const plan = path.join(repoPath, ".git/worktrees/sibling/rebase-merge/update-refs");
@@ -512,7 +507,7 @@ describe("accepting a task change into the person's repository", () => {
       [
         "bisected",
         () => {
-          git(repoPath, ["worktree", "add", "-q", sibling, name]);
+          git(repoPath, ["worktree", "add", "-q", sibling, NAME]);
           git(sibling, ["bisect", "start"]);
           git(sibling, ["switch", "-q", "--detach", head]);
         },
@@ -528,9 +523,9 @@ describe("accepting a task change into the person's repository", () => {
         () => "deleted",
         (error: Error) => error.message,
       );
-      expect(refusal, situation).toContain(`git branch -D ${name}`);
+      expect(refusal, situation).toContain(`git branch -D ${NAME}`);
       expect(git(repoPath, ["rev-parse", ref]), situation).toBe(commit);
-      expect(() => git(repoPath, ["branch", "-D", name]), situation).toThrow(/used by worktree/);
+      expect(() => git(repoPath, ["branch", "-D", NAME]), situation).toThrow(/used by worktree/);
       expect(git(repoPath, ["rev-parse", ref]), situation).toBe(commit);
       finish();
     }

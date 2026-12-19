@@ -2497,22 +2497,22 @@ describePostgres(
           await restore();
         }
         await observe("accept made the branch and failed to record it");
-        const [branch] = lines(fixture.branches());
+        const branch = lines(fixture.branches())[0]!;
         if (change === "commit on it") {
-          git("switch", "-q", branch!.slice("refs/heads/".length));
+          git("switch", "-q", branch.slice("refs/heads/".length));
           git("commit", "-q", "--allow-empty", "-m", "their follow-up");
           git("switch", "-q", "main");
         } else {
-          git("reflog", "expire", "--expire=all", branch!);
+          git("reflog", "expire", "--expire=all", branch);
         }
-        const theirs = git("rev-parse", branch!);
+        const theirs = git("rev-parse", branch);
         await observe(`the person's ${change}`);
         await check("a read of the task");
         await withoutLoss(fixture.repoPath, git, () => fixture.accept("accept-2"));
         await check("accept with a fresh key");
         await fixture.checkedUndo("undo-1");
         await check("undo");
-        expect(git("rev-parse", branch!)).toBe(theirs);
+        expect(git("rev-parse", branch)).toBe(theirs);
       });
     }
 

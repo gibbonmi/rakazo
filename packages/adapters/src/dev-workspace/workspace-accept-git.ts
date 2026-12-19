@@ -154,8 +154,8 @@ function assertAcceptedBranchName(ref: string): void {
 }
 
 /**
- * The one branch a candidate owns: the task title as it stood at the first accept, then the first
- * 8 hex characters of SHA-256 of the candidate id, so no two candidates share a name.
+ * The one branch a candidate owns: the task title at its first accept and a token of its id. Two
+ * candidates whose tokens clash get one name; the second is refused as another change's branch.
  */
 export function acceptedBranchName(titleSlug: string, candidateId: string): string {
   const token = createHash("sha256").update(candidateId).digest("hex").slice(0, 8);
