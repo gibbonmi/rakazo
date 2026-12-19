@@ -230,7 +230,7 @@ export function QuoteWells({
               aria-label={t`Jump to quoted message: ${excerpt.slice(0, 120)}`}
               onClick={() => onJump?.(quote.messageId)}
               // The excerpt is not this reply's own text, so it cannot be quoted from here.
-              className="block w-full truncate text-start text-body-sm opacity-80 select-none hover:underline"
+              className="block w-full truncate text-start text-body-sm opacity-90 select-none hover:underline"
               dir="auto"
             >
               {excerpt}

@@ -21,9 +21,11 @@ description: How Rakazo UI looks and how to check it. Use whenever you build or 
    live state does its job, and a screenshot shows it does. A word stays when nothing else does
    the job.
 5. **Purple on gray, on web and desktop.** Light purple on medium-dark gray.
-   [DESIGN.md](../../../DESIGN.md#purple) gives purple's role in the chrome. A label on a purple
-   fill is dark. As a [working assumption](../../../docs/context/first-change.md#working-assumptions),
-   the light theme stays and uses a deeper step of the same purple for purple text, such as links.
+   [DESIGN.md](../../../DESIGN.md#purple) gives purple's role in the chrome. The dark theme's
+   fill is light purple with a dark label. As a
+   [working assumption](../../../docs/context/first-change.md#working-assumptions), the light
+   theme stays and uses a deeper step of the same purple for the fill, with a white label, and for
+   purple text, such as links.
    Other hues mean status (destructive, success, warning) or identity (a bot), and a status colour
    always comes with an icon or a label. The target values are in the
    [first-change map](../../../docs/context/first-change.md#colour).

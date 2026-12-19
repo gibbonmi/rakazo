@@ -1,4 +1,4 @@
-import { pageKitPalette, webDarkTokens, webLightTokens } from "@rakazo/ui-tokens";
+import { pageDarkTokens, pageKitPalette, pageLightTokens } from "@rakazo/ui-tokens";
 import { useSyncExternalStore } from "react";
 import type { DiagramEdge, DiagramNode } from "./diagram.js";
 import { layoutDiagram } from "./diagram.js";
@@ -31,7 +31,7 @@ const FONT_TOKENS = {
 const SUBTLE_ALPHA = { dark: "2c", light: "17" };
 
 function themeFor(kind: Kind) {
-  const web = kind === "light" ? webLightTokens : webDarkTokens;
+  const web = kind === "light" ? pageLightTokens : pageDarkTokens;
   const tone = pageKitPalette[kind];
   const ink = web.foreground.slice(0, 7);
   const alpha = SUBTLE_ALPHA[kind];

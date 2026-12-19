@@ -29,15 +29,12 @@ export function TextArtifactPreview({ text, name }: { text: string; name: string
               <CodeBlockTitle>{file.path}</CodeBlockTitle>
               <span className="ms-auto flex shrink-0 items-center gap-1.5 font-mono text-caption">
                 {file.additions > 0 ? (
-                  <Badge variant="secondary" className="bg-success/10 font-mono text-success">
+                  <Badge variant="secondary" className="bg-transparent font-mono text-success">
                     +{file.additions}
                   </Badge>
                 ) : null}
                 {file.deletions > 0 ? (
-                  <Badge
-                    variant="secondary"
-                    className="bg-destructive/10 font-mono text-destructive"
-                  >
+                  <Badge variant="secondary" className="bg-transparent font-mono text-destructive">
                     −{file.deletions}
                   </Badge>
                 ) : null}

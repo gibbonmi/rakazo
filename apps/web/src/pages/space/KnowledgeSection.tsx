@@ -581,7 +581,9 @@ export function AgentSkills({
                   disabled={busy}
                   onClick={() => void remove(open)}
                   className={
-                    confirmingDelete ? "bg-destructive/10 text-destructive" : "text-destructive"
+                    confirmingDelete
+                      ? "bg-destructive-fill/10 text-destructive"
+                      : "text-destructive"
                   }
                 >
                   {confirmingDelete ? (

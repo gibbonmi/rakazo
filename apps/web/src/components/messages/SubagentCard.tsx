@@ -78,7 +78,7 @@ export function SubagentCard({
               variant="secondary"
               className={
                 failed
-                  ? "shrink-0 bg-destructive/15 text-destructive"
+                  ? "shrink-0 bg-destructive-fill/15 text-destructive"
                   : "shrink-0 bg-transparent px-0 font-normal text-muted-foreground"
               }
             >

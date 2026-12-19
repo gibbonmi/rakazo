@@ -408,7 +408,7 @@ function DiffReviewTab({
                         : "text-muted-foreground"
                 }`}
               >
-                <span className="w-8 shrink-0 select-none text-end text-faint-foreground">
+                <span className="w-8 shrink-0 select-none text-end text-muted-foreground">
                   {line.lineNumber}
                 </span>
                 <span className="whitespace-pre-wrap break-all">{line.raw}</span>

@@ -132,29 +132,29 @@ describe("window background", () => {
 
   it("opens in the background the page last painted while the system appearance is unchanged", () => {
     const saved = parseSavedBackground(
-      JSON.stringify({ color: "#0A0A0A", systemUsesDarkColors: false }),
+      JSON.stringify({ color: "#333237", systemUsesDarkColors: false }),
     );
-    expect(appWindowBackground(saved, false)).toBe("#0A0A0A");
+    expect(appWindowBackground(saved, false)).toBe("#333237");
   });
 
   it("follows the system once it switches, when the page was following it", () => {
     const saved = parseSavedBackground(
-      JSON.stringify({ color: "#0A0A0A", systemUsesDarkColors: true }),
+      JSON.stringify({ color: "#333237", systemUsesDarkColors: true }),
     );
     expect(appWindowBackground(saved, false)).toBe(appWindowBackground(null, false));
   });
 
   it("keeps an appearance picked in settings after the system switches", () => {
     const saved = parseSavedBackground(
-      JSON.stringify({ color: "#0A0A0A", systemUsesDarkColors: false }),
+      JSON.stringify({ color: "#333237", systemUsesDarkColors: false }),
     );
-    expect(appWindowBackground(saved, true)).toBe("#0A0A0A");
+    expect(appWindowBackground(saved, true)).toBe("#333237");
   });
 
   it("ignores a saved background when switching to a different server origin", () => {
     const saved = parseSavedBackground(
       JSON.stringify({
-        color: "#0A0A0A",
+        color: "#333237",
         systemUsesDarkColors: false,
         origin: "https://dark.example.com",
       }),
@@ -167,7 +167,7 @@ describe("window background", () => {
     expect(
       parseSavedBackground(JSON.stringify({ color: "oklch(0.2 0 0)", systemUsesDarkColors: true })),
     ).toBeNull();
-    expect(parseSavedBackground("#0A0A0A")).toBeNull();
+    expect(parseSavedBackground("#333237")).toBeNull();
   });
 
   it("keeps the always-dark setup page on the dark background", async () => {

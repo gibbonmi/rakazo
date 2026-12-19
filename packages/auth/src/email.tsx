@@ -1,7 +1,7 @@
 /** @jsxRuntime automatic */
 import type { TransactionalEmail } from "@rakazo/adapter-kit";
 import { displayName, matchUiLocale, textDirectionForLocale, translate } from "@rakazo/core";
-import { webLightTokens as lightTokens, webDarkTokens } from "@rakazo/ui-tokens";
+import { pageDarkTokens as darkTokens, pageLightTokens as lightTokens } from "@rakazo/ui-tokens";
 import type { ReactNode } from "react";
 import { Fragment } from "react";
 import {
@@ -121,11 +121,11 @@ export async function message(
         <meta name="color-scheme" content="light dark" />
         <meta name="supported-color-schemes" content="light dark" />
         <style>{`@media (prefers-color-scheme: dark) {
-          .email-body, .email-body > table > tbody > tr > td { background-color: ${webDarkTokens.background} !important; }
-          .email-card { background-color: ${webDarkTokens.dialog} !important; color: ${webDarkTokens.foreground} !important; border-color: ${webDarkTokens.border} !important; }
-          .email-card p, .email-card a { color: ${webDarkTokens.foreground} !important; }
-          .email-card p.email-muted, .email-card p.email-muted a { color: ${webDarkTokens.mutedForeground} !important; }
-          .email-card a.email-button { background-color: ${webDarkTokens.primary} !important; color: ${webDarkTokens.primaryForeground} !important; }
+          .email-body, .email-body > table > tbody > tr > td { background-color: ${darkTokens.background} !important; }
+          .email-card { background-color: ${darkTokens.dialog} !important; color: ${darkTokens.foreground} !important; border-color: ${darkTokens.border} !important; }
+          .email-card p, .email-card a { color: ${darkTokens.foreground} !important; }
+          .email-card p.email-muted, .email-card p.email-muted a { color: ${darkTokens.mutedForeground} !important; }
+          .email-card a.email-button { background-color: ${darkTokens.primary} !important; color: ${darkTokens.primaryForeground} !important; }
         }`}</style>
       </Head>
       <Body
