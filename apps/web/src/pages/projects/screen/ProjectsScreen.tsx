@@ -98,7 +98,6 @@ export function ProjectsScreen() {
     !blocked &&
     !loadError &&
     (data.projects.isPending || (data.tasks.isPending && !data.tasks.error));
-  // Only the command that lets a Space use workspaces needs to name it.
   const spaces = useQuery({
     ...queries.spaces.list.queryOptions(),
     enabled: capabilities?.spaceAllowed === false,
@@ -139,7 +138,6 @@ export function ProjectsScreen() {
     void navigate(projectPath(inProject));
   }
 
-  // A narrow screen offers only the columns that have something in them.
   const offered: Record<NarrowPane, boolean> = {
     tasks: repositories.length > 0 || setup.length > 0,
     chat: true,

@@ -649,7 +649,6 @@ export const SETUP_FIXTURES: Record<
   },
   "no-repository": { capabilities: noRepositories, projects: [] },
   "no-project": { capabilities: sampleCapabilities, projects: [] },
-  // One repository opened and another the server authorizes that is not opened yet.
   "no-tasks": {
     capabilities: {
       ...sampleCapabilities,

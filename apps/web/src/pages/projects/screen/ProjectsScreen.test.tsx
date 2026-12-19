@@ -27,9 +27,6 @@ import {
 import { clearComposerDrafts } from "../../../lib/composer/composer-draft";
 import { ProjectsScreen } from "./ProjectsScreen";
 
-// The real frame, rail, thread and inspector over a fake server. jsdom lacks matchMedia and
-// scrollIntoView, so those two are stubbed as well.
-
 type Input = Record<string, unknown>;
 type Read = (input: Input) => unknown;
 
@@ -53,7 +50,6 @@ const encoder = new TextEncoder();
 const streamed = (frame: unknown) =>
   encoder.encode(`event: message\ndata: ${JSON.stringify({ json: frame })}\n\n`);
 
-/** A live stream that sends what it has and then stays open. */
 function openStream(
   frames: readonly unknown[],
   opened?: (controller: ReadableStreamDefaultController<Uint8Array>) => void,

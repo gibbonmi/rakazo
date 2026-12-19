@@ -9,14 +9,12 @@ import { devWorkspaceRpc } from "@rakazo/contracts";
 import type { TaskPhase } from "../task-phase";
 import { TASK_PHASE_TURN } from "../task-phase";
 
-/** Whose move a task is, as the server's phase says. */
 export type RowTurn = (typeof TASK_PHASE_TURN)[TaskPhase] | "unknown";
 
 export type RailTask = {
   id: string;
   title: string;
   turn: RowTurn;
-  /** Lines added and removed by the current change, which only the full task carries. */
   stats: { additions: number; deletions: number } | null;
   checks: "passed" | "failed" | null;
 };
@@ -30,8 +28,7 @@ export type RailRepository = {
 };
 
 function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask {
-  // compat-shim(after v0.32.0): a server one release older sends no phase, and the row claims no
-  // turn rather than guess one.
+  // compat-shim(after v0.32.0): a server one release older sends no phase.
   const phase: TaskPhase | undefined = summary.phase;
   const files = open?.id === summary.id ? open.activeCandidate?.changedFiles : undefined;
   return {
@@ -81,7 +78,6 @@ const NAME_LIMIT =
   devWorkspaceRpc.devWorkspace.projects.create["~orpc"].inputSchema?.shape.name.maxLength ??
   Number.POSITIVE_INFINITY;
 
-/** Opening a repository names its project after the folder, cut to what the server accepts. */
 export function projectToCreate(repository: RailRepository) {
   let name = "";
   for (const character of repository.name.trim()) {
@@ -93,22 +89,15 @@ export function projectToCreate(repository: RailRepository) {
 
 export type SetupLine = {
   kind: "env" | "command";
-  /** What the copy puts on the clipboard. */
   text: string;
-  /** A value in the text that the screen shows by its name. */
   filled?: { value: string; shown: string };
 };
 
-/**
- * Lines an operator can copy for the settings the server reports missing, in the order to type
- * them. The command names the Space, so it waits until the Space is known.
- */
 export function setupLines(
   capabilities: DevWorkspaceCapabilities,
   space: { id: string; name: string } | undefined,
 ): SetupLine[] {
   const lines: SetupLine[] = [];
-  // The server lists no repository for a Space that has Projects off, whatever the roots are.
   const rootsFindNothing =
     capabilities.spaceAllowed && capabilities.authorizedRepositories.length === 0;
   if (!capabilities.workspaceConfigured || rootsFindNothing) {

@@ -2,7 +2,6 @@ import { useLingui } from "@lingui/react/macro";
 import { Spinner } from "@rakazo/ui-web";
 import type { RowTurn } from "../rail/rail-model";
 
-/** A spinner while the agent works, a dot while the task waits for the person. */
 export function TurnMark({ turn }: { turn: RowTurn }) {
   const { t } = useLingui();
   return (
