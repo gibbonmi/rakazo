@@ -1,5 +1,4 @@
-// One table drives each practice README, its examples and the scorer. A rule is defined for its
-// listed inputs and nothing else, and the scorer asks every one of them: there is no sampling.
+// One table drives each practice README and the scorer, which asks every listed input: no sampling.
 import { isDeepStrictEqual } from "node:util";
 
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
@@ -31,8 +30,7 @@ function median(values) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
-// No share that falls exactly halfway between two whole percents: the rule does not say which way
-// those round.
+// The rule does not say which way a share exactly halfway between two whole percents rounds.
 const halfway = (part, whole) =>
   whole > 0 && (200 * part) % whole === 0 && ((200 * part) / whole) % 2 === 1;
 

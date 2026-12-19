@@ -8,8 +8,7 @@ import { VARIANTS } from "./make-practice-repo.mjs";
 import { inputsFor, PRACTICE, referenceOutcome } from "./practice-reference.mjs";
 import { faultsFixedIn } from "./verify-accepted.mjs";
 
-// Each entry replaces the whole function in a fresh copy. `null` is the planted fault itself. The
-// entries named after a review are its sed edits, written out as the function they produce.
+// Each entry replaces the function in a fresh copy; `null` is the planted fault itself.
 const WRONG_FIXES = {
   "A/formatDuration": {
     "the planted fault": null,
