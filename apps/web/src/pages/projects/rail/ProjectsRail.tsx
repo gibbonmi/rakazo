@@ -50,6 +50,20 @@ function TaskRow({
   );
 }
 
+function SetupText({ line }: { line: SetupLine }) {
+  if (!line.filled) return line.text;
+  const at = line.text.indexOf(line.filled.value);
+  return (
+    <>
+      {line.text.slice(0, at)}
+      <var className="rounded-sm bg-accent px-1 font-sans text-foreground not-italic">
+        {line.filled.shown}
+      </var>
+      {line.text.slice(at + line.filled.value.length)}
+    </>
+  );
+}
+
 /** One repository and its tasks. One not opened yet looks the same and opens on a click. */
 function RepositoryGroup({
   repository,
@@ -126,10 +140,13 @@ function RepositoryGroup({
 }
 
 export function ProjectsRail({
+  /** Opened repositories first, then those not opened yet. */
   repositories,
   selectedTaskId,
   loading,
+  /** The repository being opened right now. */
   openingKey,
+  /** The lines to type while the server has nothing to open. */
   setup,
   className,
   onSelectTask,
@@ -137,13 +154,10 @@ export function ProjectsRail({
   onNewTask,
   onShowPreferences,
 }: {
-  /** Opened repositories first, then those not opened yet. */
   repositories: readonly RailRepository[];
   selectedTaskId: string | null;
   loading: boolean;
-  /** The repository being opened right now. */
   openingKey: string | null;
-  /** The lines to type while the server has nothing to open. */
   setup: readonly SetupLine[];
   className?: string;
   onSelectTask: (projectId: string, taskId: string) => void;
@@ -178,19 +192,29 @@ export function ProjectsRail({
           />
         ))
       )}
-      {setup.map((line) => (
-        <div key={line.text} className="rounded-lg border border-sidebar-border">
-          <div className="flex items-center justify-between gap-2 ps-2.5">
-            <span className="font-mono text-caption text-faint-foreground">
-              {line.kind === "env" ? ".env" : "$"}
-            </span>
-            <CopyButton text={line.text} iconOnly />
+      {setup.map((line) => {
+        const name = line.kind === "env" ? t`Copy setting` : t`Copy command`;
+        return (
+          <div key={line.kind} className="rounded-lg border border-sidebar-border">
+            <div className="flex items-center justify-between gap-2 ps-2.5">
+              <span className="font-mono text-caption text-faint-foreground">
+                {line.kind === "env" ? ".env" : "$"}
+              </span>
+              <IconTooltip label={name}>
+                <CopyButton text={line.text} label={name} iconOnly />
+              </IconTooltip>
+            </div>
+            <code className="block px-2.5 pb-2 font-mono text-caption wrap-anywhere">
+              <SetupText line={line} />
+            </code>
+            {line.kind === "env" ? (
+              <p className="px-2.5 pb-2 text-caption text-muted-foreground">
+                <Trans>Restart the API and worker.</Trans>
+              </p>
+            ) : null}
           </div>
-          <code className="block px-2.5 pb-2 font-mono text-caption wrap-anywhere">
-            {line.text}
-          </code>
-        </div>
-      ))}
+        );
+      })}
     </aside>
   );
 }

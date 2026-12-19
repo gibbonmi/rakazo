@@ -53,8 +53,9 @@ for (const theme of ["dark", "light"] as const) {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page, "projects-setup-space-not-enabled", theme);
-    await expect(page.getByText(SETUP_TEXT["space-not-enabled"], { exact: true })).toBeVisible();
-    await picture(page, testInfo, "projects-narrow-refused", theme);
+    await expect(page.getByRole("button", { name: "Copy command", exact: true })).toBeVisible();
+    await expect(page.getByText("Product", { exact: true })).toBeVisible();
+    await picture(page, testInfo, "projects-narrow-setup", theme);
 
     await open(page, "projects-task-verified", theme);
     await page.getByRole("button", { name: "Tasks", exact: true }).click();

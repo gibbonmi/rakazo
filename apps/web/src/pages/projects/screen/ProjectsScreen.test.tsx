@@ -459,13 +459,30 @@ describe("The Projects frame", () => {
     expect(field("#dev-task-title")).toBeTruthy();
   });
 
-  it("shows the line that lets the Space use workspaces, naming the Space", async () => {
-    answer("devWorkspace/capabilities", { ...sampleCapabilities, spaceAllowed: false });
-    answer("me", { spaceId: "space-7" });
+  it("copies the documented setup for this Space while showing the Space by its name", async () => {
+    const copied: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+    answer("devWorkspace/capabilities", {
+      ...sampleCapabilities,
+      workspaceConfigured: false,
+      spaceAllowed: false,
+      authorizedRepositories: [],
+    });
+    answer("spaces/list", { current: { id: "space-7", name: "Team" }, spaces: [] });
     await open("/app/projects");
 
-    expect(rail().querySelector("code")?.textContent).toContain("space-7");
-    expect(rail().querySelector("section")).toBeNull();
+    expect(rail().textContent).not.toContain("space-7");
+    expect(rail().querySelector("var")?.textContent).toBe("Team");
+    await click("Copy setting", rail());
+    await click("Copy command", rail());
+    expect(copied).toEqual([
+      "RAKAZO_WORKSPACE_ROOTS=/path/to/your/repository",
+      'pnpm --filter @rakazo/api exec node --env-file="$PWD/.env" --import tsx src/cli/admin.ts space projects space-7 enable',
+    ]);
+    Reflect.deleteProperty(navigator, "clipboard");
   });
 
   it("creates a task in the repository it was asked from, keeping the words over a failed attempt", async () => {

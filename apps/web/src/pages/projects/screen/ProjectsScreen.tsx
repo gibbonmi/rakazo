@@ -102,10 +102,11 @@ export function ProjectsScreen() {
     (data.projects.isPending || (data.tasks.isPending && !data.tasks.error));
   const capabilities = data.capabilities.data;
   // Only the command that lets a Space use workspaces needs to name it.
-  const me = useQuery({
-    ...queries.me.queryOptions(),
+  const spaces = useQuery({
+    ...queries.spaces.list.queryOptions(),
     enabled: capabilities?.spaceAllowed === false,
   });
+  const setup = capabilities ? setupLines(capabilities, spaces.data?.current) : [];
   const repositories = railRepositories(
     projects,
     tasks,
@@ -120,7 +121,7 @@ export function ProjectsScreen() {
 
   // A narrow screen offers only the columns that have something in them.
   const offered: Record<NarrowPane, boolean> = {
-    tasks: repositories.length > 0,
+    tasks: repositories.length > 0 || setup.length > 0,
     chat: true,
     review: Boolean(detail),
   };
@@ -278,7 +279,7 @@ export function ProjectsScreen() {
         <ProjectsRail
           repositories={repositories}
           openingKey={openingKey}
-          setup={capabilities ? setupLines(capabilities, me.data?.spaceId) : []}
+          setup={setup}
           selectedTaskId={summary?.id ?? null}
           loading={loading}
           className={pane === "tasks" ? "flex" : "hidden lg:flex"}

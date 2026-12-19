@@ -35,7 +35,7 @@ function projectsScreen(id: string, path: string, reads: Record<string, unknown>
     "models/credentials": sampleCredentials,
     "models/list": sampleCatalog,
     "spacePolicy/get": openSpacePolicy,
-    me: { spaceId: "space-1" },
+    "spaces/list": { current: { id: "space-1", name: "Product" }, spaces: [] },
     ...reads,
   };
   const name = id.slice("projects-".length).replace(/[-_]/g, " ");

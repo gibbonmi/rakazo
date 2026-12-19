@@ -81,15 +81,21 @@ export function railRepositories(
   ];
 }
 
-export type SetupLine = { kind: "env" | "command"; text: string };
+export type SetupLine = {
+  kind: "env" | "command";
+  /** What the copy puts on the clipboard. */
+  text: string;
+  /** A value in the text that the screen shows by its name. */
+  filled?: { value: string; shown: string };
+};
 
 /**
- * What an operator has to type before a repository can be opened, in the order to type it. The
- * command names the Space, so it waits until the Space is known.
+ * Lines an operator can copy for the settings the server reports missing, in the order to type
+ * them. The command names the Space, so it waits until the Space is known.
  */
 export function setupLines(
   capabilities: DevWorkspaceCapabilities,
-  spaceId: string | undefined,
+  space: { id: string; name: string } | undefined,
 ): SetupLine[] {
   const lines: SetupLine[] = [];
   // The server lists no repository for a Space that has Projects off, whatever the roots are.
@@ -98,10 +104,11 @@ export function setupLines(
   if (!capabilities.workspaceConfigured || rootsFindNothing) {
     lines.push({ kind: "env", text: "RAKAZO_WORKSPACE_ROOTS=/path/to/your/repository" });
   }
-  if (!capabilities.spaceAllowed && spaceId) {
+  if (!capabilities.spaceAllowed && space) {
     lines.push({
       kind: "command",
-      text: `pnpm --filter @rakazo/api exec tsx src/cli/admin.ts space projects ${spaceId} enable`,
+      text: `pnpm --filter @rakazo/api exec node --env-file="$PWD/.env" --import tsx src/cli/admin.ts space projects ${space.id} enable`,
+      filled: { value: space.id, shown: space.name },
     });
   }
   return lines;

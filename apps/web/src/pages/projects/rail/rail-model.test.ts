@@ -59,24 +59,23 @@ describe("setup lines", () => {
     spaceAllowed: false,
     authorizedRepositories: [],
   };
+  const space = { id: "space-7", name: "Team" };
 
   it("lists what an operator still has to type, in the order to type it", () => {
-    const lines = setupLines(unconfigured, "space-7");
-    expect(lines.map((line) => line.kind)).toEqual(["env", "command"]);
-    expect(lines[1]!.text).toContain("space-7");
+    expect(setupLines(unconfigured, space).map((line) => line.kind)).toEqual(["env", "command"]);
   });
 
   it("asks for a repository root when everything is on but no repository is listed", () => {
     const empty = { ...unconfigured, workspaceConfigured: true, spaceAllowed: true };
-    expect(setupLines(empty, "space-7").map((line) => line.kind)).toEqual(["env"]);
+    expect(setupLines(empty, space).map((line) => line.kind)).toEqual(["env"]);
   });
 
   it("asks only for the command when roots are set and the Space has Projects off", () => {
     const off = { ...unconfigured, workspaceConfigured: true };
-    expect(setupLines(off, "space-7").map((line) => line.kind)).toEqual(["command"]);
+    expect(setupLines(off, space).map((line) => line.kind)).toEqual(["command"]);
   });
 
   it("asks for nothing once a repository is listed", () => {
-    expect(setupLines(sampleCapabilities, "space-7")).toEqual([]);
+    expect(setupLines(sampleCapabilities, space)).toEqual([]);
   });
 });

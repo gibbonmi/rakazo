@@ -19,8 +19,9 @@ export function CopyButton({
   size,
   className,
   onCopied,
+  onClick,
   ...props
-}: Omit<ButtonProps, "children" | "onClick"> & {
+}: Omit<ButtonProps, "children"> & {
   text: string;
   label?: ReactNode;
   copiedLabel?: ReactNode;
@@ -53,7 +54,9 @@ export function CopyButton({
             : undefined)
         }
         className={className}
-        onClick={() => {
+        onClick={(event) => {
+          // A tooltip around the button passes its own click handler.
+          onClick?.(event);
           void copy(text).then((ok) => {
             if (ok) onCopied?.();
           });
