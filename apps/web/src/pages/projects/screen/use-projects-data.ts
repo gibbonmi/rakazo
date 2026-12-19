@@ -12,15 +12,15 @@ export function useProjectsData() {
     ...queries.devWorkspace.capabilities.queryOptions(),
     refetchOnWindowFocus: "always",
   });
-  const enabled = capabilities.data?.spaceAllowed === true;
+  const spaceAllowed = capabilities.data?.spaceAllowed === true;
   const projects = useQuery({
     ...queries.devWorkspace.projects.list.queryOptions({ input: {} }),
-    enabled,
+    enabled: spaceAllowed,
     refetchOnWindowFocus: "always",
   });
   const tasks = useQuery({
     ...queries.devWorkspace.tasks.list.queryOptions({ input: {} }),
-    enabled,
+    enabled: spaceAllowed,
     refetchOnWindowFocus: "always",
   });
 
