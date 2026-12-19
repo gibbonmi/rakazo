@@ -5,6 +5,7 @@ import type {
   DevTaskSummary,
   DevWorkspaceCapabilities,
 } from "@rakazo/contracts";
+import { devWorkspaceRpc } from "@rakazo/contracts";
 import type { TaskPhase } from "../task-phase";
 import { TASK_PHASE_TURN } from "../task-phase";
 
@@ -79,6 +80,20 @@ export function railRepositories(
         tasks: [],
       })),
   ];
+}
+
+const NAME_LIMIT =
+  devWorkspaceRpc.devWorkspace.projects.create["~orpc"].inputSchema?.shape.name.maxLength ??
+  Number.POSITIVE_INFINITY;
+
+/** Opening a repository names its project after the folder, cut to what the server accepts. */
+export function projectToCreate(repository: RailRepository) {
+  let name = "";
+  for (const character of repository.name.trim()) {
+    if (name.length + character.length > NAME_LIMIT) break;
+    name += character;
+  }
+  return { name, repositoryKey: repository.key, defaultBaseRef: repository.branch };
 }
 
 export type SetupLine = {

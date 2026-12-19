@@ -25,7 +25,7 @@ import { CreateTaskDialog } from "../project-dialogs";
 import { ProjectPreferences } from "../rail/ProjectPreferences";
 import { ProjectsRail } from "../rail/ProjectsRail";
 import type { RailRepository } from "../rail/rail-model";
-import { railRepositories, setupLines } from "../rail/rail-model";
+import { projectToCreate, railRepositories, setupLines } from "../rail/rail-model";
 import type { NarrowPane } from "./TaskPanes";
 import { TaskPanes } from "./TaskPanes";
 import { useProjectsData, useTaskDetail } from "./use-projects-data";
@@ -130,11 +130,7 @@ export function ProjectsScreen() {
   // One click opens a repository with its defaults.
   const openRepository = useSave({
     save: (input: { repository: RailRepository; thenNewTask: boolean }, client) =>
-      client.devWorkspace.projects.create({
-        name: input.repository.name,
-        repositoryKey: input.repository.key,
-        defaultBaseRef: input.repository.branch,
-      }),
+      client.devWorkspace.projects.create(projectToCreate(input.repository)),
     stale: [queries.devWorkspace.projects.list.key()],
     onSaved: (created, { thenNewTask }) => {
       const key = queries.devWorkspace.projects.list.queryKey({ input: {} });

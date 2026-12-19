@@ -444,6 +444,24 @@ describe("The Projects frame", () => {
     expect(host.textContent).toContain("Create your first task in sample-repo");
   });
 
+  it("opens a repository whose folder name is longer than a project name may be", async () => {
+    const folder = "r".repeat(121);
+    answer("devWorkspace/capabilities", {
+      ...sampleCapabilities,
+      authorizedRepositories: [
+        { ...sampleCapabilities.authorizedRepositories[0]!, displayName: folder },
+      ],
+    });
+    answer("devWorkspace/projects/list", []);
+    answer("devWorkspace/tasks/list", []);
+    answer("devWorkspace/projects/create", sampleProject);
+    await open("/app/projects");
+
+    await press(repository(folder).querySelector("button"), "repository row");
+
+    expect(sentTo("devWorkspace/projects/create")[0]?.name).toBe("r".repeat(120));
+  });
+
   it("opens a repository first when a new task is asked of one not opened yet", async () => {
     answer("devWorkspace/projects/list", []);
     answer("devWorkspace/tasks/list", []);
