@@ -1,0 +1,44 @@
+#!/usr/bin/env node
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { git } from "./kit-git.mjs";
+
+const TEMPLATES = fileURLToPath(new URL("../../../docs/first-change-test/", import.meta.url));
+const FILES = ["sheet.csv", "stalls.csv", "pauses.csv", "assists.md"];
+
+export function workTreeHolding(target) {
+  let dir = target;
+  while (!existsSync(dir)) dir = path.dirname(dir);
+  const result = git(dir, ["rev-parse", "--show-toplevel"]);
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+export function newStudy(target) {
+  const workTree = workTreeHolding(target);
+  if (workTree)
+    throw new Error(
+      `${target} is inside the Git work tree ${workTree}. Pick a folder outside every repository.`,
+    );
+  const written = FILES.map((file) => path.join(target, file));
+  const existing = written.filter((file) => existsSync(file));
+  if (existing.length)
+    throw new Error(`${existing.join(" and ")} already exist. Nothing was copied.`);
+  mkdirSync(target, { recursive: true });
+  for (const file of FILES) copyFileSync(path.join(TEMPLATES, file), path.join(target, file));
+  return written;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const [target, ...extra] = process.argv.slice(2);
+  if (!target || extra.length) {
+    process.stderr.write("Usage: new-study.mjs <folder>\n");
+    process.exit(2);
+  }
+  try {
+    for (const file of newStudy(path.resolve(target))) process.stdout.write(`Wrote ${file}\n`);
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    process.exit(1);
+  }
+}
