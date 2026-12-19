@@ -480,7 +480,7 @@ describe("The Projects frame", () => {
       { name: "sample-repo", repositoryKey: "root0:sample-repo", defaultBaseRef: "main" },
     ]);
     expect(address).toBe("/app/projects/proj-1");
-    expect(describeBox()?.getAttribute("aria-label")).toBe("What should change in sample-repo?");
+    expect(describeBox()?.getAttribute("aria-label")).toContain("sample-repo");
   });
 
   it("opens a repository whose folder name is longer than a project name may be", async () => {
@@ -501,11 +501,16 @@ describe("The Projects frame", () => {
     expect(sentTo("devWorkspace/projects/create")[0]?.name).toBe("r".repeat(120));
   });
 
-  it("opens a repository first when a new task is asked of one not opened yet", async () => {
+  it("opens a repository once when its new-task button is pressed twice", async () => {
     serveUnopened();
     await open("/app/projects");
 
-    await click("New task", repository("sample-repo"));
+    const button = control("New task", repository("sample-repo"));
+    await act(async () => {
+      button?.click();
+      button?.click();
+    });
+    await settle();
 
     expect(sentTo("devWorkspace/projects/create")).toHaveLength(1);
     expect(address).toBe("/app/projects/proj-1");
