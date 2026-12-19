@@ -14,7 +14,7 @@ const SETUP_TEXT: Record<SetupState, string> = {
   "no-workspace-roots": "No repository to open",
   "no-repository": "No repository to open",
   "no-project": "Open sample-repo",
-  "no-tasks": "Create your first task in sample-repo",
+  "no-tasks-unopened-repository": "Create your first task in sample-repo",
 };
 
 for (const theme of ["dark", "light"] as const) {

@@ -96,5 +96,5 @@ export const projectsScenarios: PageScenario[] = [
   setupScenario("projects-setup-no-workspace-roots"),
   setupScenario("projects-setup-no-repository"),
   setupScenario("projects-setup-no-project"),
-  setupScenario("projects-setup-no-tasks"),
+  setupScenario("projects-setup-no-tasks-unopened-repository"),
 ];
