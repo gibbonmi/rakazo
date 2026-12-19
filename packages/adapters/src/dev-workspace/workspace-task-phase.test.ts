@@ -114,6 +114,11 @@ it.each<[string, Facts, DevTaskPhase]>([
     amend({ checks: [check("test", "running", 6)], turn: { kind: "asking" } }),
     "asking",
   ],
+  [
+    "a check running on a task still marked drifted",
+    amend({ checks: [check("test", "running", 6)] }, { status: "drifted" }),
+    "checking",
+  ],
   ["an edit ended mid-write", amend({}, { status: "interrupted" }), "interrupted"],
   ["files changed outside the task", amend({}, { status: "drifted" }), "drifted"],
 ])("%s", (_, facts, phase) => {
@@ -206,6 +211,8 @@ describe("every combination of a task's facts", () => {
   const isArchived = ({ facts }: (typeof combinations)[number]) =>
     facts.task.archivedAt !== null || facts.task.status === "archived";
   const open = combinations.filter((combination) => !isArchived(combination));
+  const hasLiveCheck = ({ facts }: (typeof combinations)[number]) =>
+    facts.checks.some((check) => check.status === "queued" || check.status === "running");
   const violations = (
     holds: (combination: (typeof combinations)[number]) => boolean,
     among = combinations,
@@ -245,10 +252,21 @@ describe("every combination of a task's facts", () => {
   it("I4: a phase gives the turn to the agent only while it works or a check runs", () => {
     expect(
       violations(
-        ({ facts, phase }) =>
-          DEV_TASK_PHASE_TURN[phase] !== "agent" ||
-          facts.turn.kind === "working" ||
-          facts.checks.some((check) => check.status === "queued" || check.status === "running"),
+        (combination) =>
+          DEV_TASK_PHASE_TURN[combination.phase] !== "agent" ||
+          combination.facts.turn.kind === "working" ||
+          hasLiveCheck(combination),
+      ),
+    ).toEqual([]);
+  });
+
+  it("I5: on an open task with no question, a queued or running check keeps the turn with the agent", () => {
+    expect(
+      violations(
+        ({ phase }) => DEV_TASK_PHASE_TURN[phase] === "agent",
+        open.filter(
+          (combination) => combination.facts.turn.kind !== "asking" && hasLiveCheck(combination),
+        ),
       ),
     ).toEqual([]);
   });

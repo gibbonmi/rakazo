@@ -167,11 +167,11 @@ export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
   if (turn.kind === "asking") return "asking";
   const plan = currentPlan(facts);
   if (turn.kind === "working") return plan?.mayWrite ? "working" : "planning";
-  if (task.status === "interrupted") return "interrupted";
-  if (task.status === "drifted") return "drifted";
   if (facts.checks.some((check) => check.status === "queued" || check.status === "running")) {
     return "checking";
   }
+  if (task.status === "interrupted") return "interrupted";
+  if (task.status === "drifted") return "drifted";
   if (turn.kind === "failed" && !movedOnSince(facts, plan, turn.endedAt)) return "failed";
   if (plan && !plan.approved) return "plan_ready";
   if (plan && candidate) {

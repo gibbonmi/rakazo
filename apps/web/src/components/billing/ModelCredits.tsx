@@ -241,7 +241,7 @@ export function ModelCreditsSettings({
               {yearlySavings !== null ? (
                 <Button variant="secondary" disabled={pending} onClick={() => setYearlyOpen(true)}>
                   <Trans>Switch to yearly</Trans>
-                  <span className="text-success">−{yearlySavings}%</span>
+                  <span>−{yearlySavings}%</span>
                 </Button>
               ) : null}
             </div>

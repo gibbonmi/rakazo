@@ -1252,6 +1252,33 @@ describePostgres(
       await expectPhase(taskId, "drifted");
     });
 
+    it("keeps the turn with the agent while a check runs on a task still marked drifted", async (test) => {
+      if (!hasLocalDockerImage(LOCAL_CHECK_IMAGE)) test.skip();
+      const ctx = await seedChangedTask({ workspaceCheckImage: LOCAL_CHECK_IMAGE });
+      const { taskId, edit, editOnDisk, check, taskRow, phases, expectPhase } = ctx;
+      const slowTest =
+        'import { test } from "node:test";\ntest("slow", () => new Promise((done) => setTimeout(done, 1500)));\n';
+      const candidate = await edit(taskId, 1, slowTest, "formatter.test.mjs");
+      await editOnDisk(taskId);
+      await expectPhase(taskId, "drifted");
+      const { workspacePath } = await taskRow(taskId);
+      writeFileSync(path.join(workspacePath!, "src/formatter.mjs"), cleanEdit);
+
+      const whenTold: Awaited<ReturnType<typeof phases>>[] = [];
+      const changes = vi.spyOn(events, "publishSpaceChange").mockImplementation(async () => {
+        whenTold.push(await phases(taskId));
+      });
+      try {
+        await check(taskId, candidate.id, "test");
+      } finally {
+        changes.mockRestore();
+      }
+      expect(whenTold).toEqual([
+        { list: "checking", detail: "checking" },
+        { list: "changed", detail: "changed" },
+      ]);
+    });
+
     it("hands the turn to the same side as the task chat for every mix of runs", async () => {
       const ctx = await seedTaskList();
       const { client, createTask, taskRow, ownerActor, bot, space } = ctx;

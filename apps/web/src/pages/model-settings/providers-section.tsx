@@ -67,7 +67,7 @@ export function ProvidersSection({
                 labelTestId="provider-row-name"
               >
                 {credential.reconnectRequired ? (
-                  <span className="shrink-0 text-body-sm text-warning">
+                  <span className="shrink-0 text-body-sm text-warning group-hover/setting:text-foreground">
                     <Trans>Sign in again</Trans>
                   </span>
                 ) : null}
