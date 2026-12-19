@@ -22,7 +22,6 @@ import {
   newManifest,
   PORT_NAMES,
   portsProblems,
-  redact,
   redactingWriter,
   STAGES,
   shellWord,
@@ -501,6 +500,10 @@ function portFree(number) {
   });
 }
 
+// Everything the launcher prints, its own lines and its children's, goes through these two.
+const stdout = redactingWriter((text) => process.stdout.write(text));
+const stderr = redactingWriter((text) => process.stderr.write(text));
+
 function streamed(file, args, { cwd, env, detached = false } = {}) {
   const child = spawn(file, args, {
     cwd,
@@ -508,20 +511,14 @@ function streamed(file, args, { cwd, env, detached = false } = {}) {
     stdio: ["ignore", "pipe", "pipe"],
     detached,
   });
-  const out = redactingWriter((text) => process.stdout.write(text));
-  const err = redactingWriter((text) => process.stderr.write(text));
-  child.stdout.setEncoding("utf8").on("data", (chunk) => out.push(chunk));
-  child.stderr.setEncoding("utf8").on("data", (chunk) => err.push(chunk));
+  child.stdout.setEncoding("utf8").on("data", (chunk) => stdout.push(chunk));
+  child.stderr.setEncoding("utf8").on("data", (chunk) => stderr.push(chunk));
   const done = new Promise((resolve) => {
     child.on("error", (error) => {
-      err.push(`${error.message}\n`);
+      stderr.push(`${error.message}\n`);
       resolve({ status: 127, signal: null });
     });
-    child.on("close", (status, signal) => {
-      out.end();
-      err.end();
-      resolve({ status, signal });
-    });
+    child.on("close", (status, signal) => resolve({ status, signal }));
   });
   return { child, done };
 }
@@ -541,7 +538,7 @@ function defaultTools() {
     run: (file, args, options) => streamed(file, args, options).done,
     portFree,
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    write: (text) => process.stdout.write(text),
+    write: (text) => stdout.push(text),
   };
 }
 
@@ -618,7 +615,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   try {
     process.exitCode = await main();
   } catch (error) {
-    process.stderr.write(`${redact(error.message)}\n`);
+    stderr.push(`${error.message}\n`);
     process.exitCode = 2;
+  } finally {
+    stdout.end();
+    stderr.end();
   }
 }

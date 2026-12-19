@@ -173,7 +173,7 @@ Every command checks the build before it changes anything, with one gate: what a
 
 Every Git command of the kit, in the launcher and in the verifier, runs with the repository's hooks, file monitor and replacement refs switched off, and without your system and global Git settings. So no code from your clone runs while the kit makes or checks the checkout. A first start checks the files of the commit before it makes anything, and checks the checkout again once Git has made it, before it installs anything. A start also refuses when its arguments differ from the manifest, for example another port, when a part it made is gone, and when the build was stopped with `--stop`: a stopped build never starts again, so start a new one in a new folder.
 
-Docker gets the database password by name, from the script's environment, never in its arguments. Every line the script prints, its own and those of the commands it runs (pnpm and the app's services), has the build's passwords replaced by `<secret>`.
+Docker gets the database password by name, from the script's environment, never in its arguments. Every line the script prints, its own, Docker's error messages, and those of the commands it runs (pnpm and the app's services), goes through one writer that replaces the build's passwords with `<secret>`.
 
 Every `pnpm` command runs with only the build's own settings, plus `PATH`, `HOME`, locale and proxy settings from your shell. A `DATABASE_URL` in your shell never reaches the build.
 

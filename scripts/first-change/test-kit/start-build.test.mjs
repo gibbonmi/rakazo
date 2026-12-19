@@ -471,6 +471,22 @@ test("the real command makes, restarts and stops a build from a disposable clone
     assert.equal(status, 0, "Ctrl-C while the app serves is a clean stop");
     assert.equal(existsSync(path.join(build, LOCK_FILE)), false);
 
+    const docker = (change) =>
+      writeFileSync(stateFile, JSON.stringify({ ...readJson(stateFile), ...change }));
+    docker({ failRemove: true });
+    const failed = cli("--dir", build, "--stop");
+    assert.equal(failed.status, 1, failed.stderr);
+    const { postgresPassword } = readJson(path.join(build, MANIFEST_FILE)).secrets;
+    assert.match(
+      failed.stdout,
+      /Docker did not remove the container \w{12}: .*POSTGRES_PASSWORD=<secret>/,
+    );
+    assert.ok(
+      !`${failed.stdout}${failed.stderr}`.includes(postgresPassword),
+      "Docker's diagnostic printed the password",
+    );
+    docker({ failRemove: false });
+
     const before = tree(build);
     const stopped = cli("--dir", build, "--stop");
     assert.equal(stopped.status, 0, stopped.stderr);
