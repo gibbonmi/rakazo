@@ -52,7 +52,7 @@ const HEX_64 = /^[0-9a-f]{64}$/;
 
 const secretsSeen = new Set();
 
-export function redact(text) {
+function redact(text) {
   let clean = String(text);
   for (const secret of secretsSeen) clean = clean.replaceAll(secret, "<secret>");
   return clean;

@@ -482,7 +482,7 @@ export function stopBuild(dir, tools = defaultTools()) {
         return 1;
       }
       tools.write(`Removed the container ${id.slice(0, 12)}, and the build's database with it.\n`);
-    } else tools.write("The build's container was already gone, and its database with it.\n");
+    } else tools.write("The build's container was already gone, so the kit removed nothing.\n");
     manifest.stage = "stopped";
     writeManifest(base, manifest);
     tools.write(leftovers(manifest, base, tools));

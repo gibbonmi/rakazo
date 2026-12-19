@@ -66,7 +66,6 @@ const EFFECTS = {
     assert.deepEqual([stage, containerId], ["container", ctx.recorded]);
   },
 };
-// A refusal names what it refused, and why, on one line.
 const refusedFor = (message, [object, reason], ctx) =>
   assert.ok(
     message.split("\n").some((line) => line.includes(object(ctx)) && line.includes(reason)),

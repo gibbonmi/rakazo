@@ -188,8 +188,7 @@ export function checkoutState(manifest, base, tools) {
 const checkoutOf = (build) =>
   (build.checkout ??= checkoutState(build.manifest, build.base, build.tools));
 
-// Git runs a filter driver's command while it writes or compares files, and no setting turns
-// every driver off, so the kit refuses a clone that configures one.
+// Git runs a filter driver's command as it writes or compares files, and no setting turns them all off.
 function noFilterDriver({ tools }) {
   const result = runGit(tools.clone, ["config", "--name-only", "--get-regexp", "^filter\\."], {
     exec: tools.exec,
