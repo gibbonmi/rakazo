@@ -4,10 +4,13 @@ import { describe, expect, it } from "vitest";
 import type { ColorTokens } from "./index.js";
 import {
   botColors,
+  chromeTokensForAppearance,
   cssVariableName,
   darkTokens,
   lightTokens,
   normalizeAppearancePreference,
+  pageDarkTokens,
+  pageLightTokens,
   persistAppearancePreference,
   purpleRamp,
   renderTokensCss,
@@ -219,11 +222,11 @@ describe("tokens.css", () => {
 
   it("is generated from the TS palette", () => {
     const onDisk = readFileSync(fileURLToPath(new URL("./tokens.css", import.meta.url)), "utf8");
-    expect(onDisk).toBe(renderTokensCss());
+    expect(onDisk).toBe(renderTokensCss(webDarkTokens, webLightTokens));
   });
 
   it("scopes light and dark under data-theme", () => {
-    const css = renderTokensCss();
+    const css = renderTokensCss(webDarkTokens, webLightTokens);
     expect(css).toContain('[data-theme="dark"] {\n  color-scheme: dark;');
     expect(css).toContain('[data-theme="light"] {\n  color-scheme: light;');
     expect(css).toContain(`--background: ${webLightTokens.background.toLowerCase()};`);
@@ -238,12 +241,22 @@ describe("web palette", () => {
   ] as const)(
     "differs from the %s mobile palette only in its overrides",
     (theme, mobile, overrides, web) => {
-      expect(webTokensForAppearance(theme)).toBe(web);
+      expect(chromeTokensForAppearance(theme)).toBe(web);
       for (const key of Object.keys(mobile) as (keyof ColorTokens)[]) {
         expect(web[key], key).toBe(
           key in overrides ? overrides[key as keyof typeof overrides] : mobile[key],
         );
       }
+    },
+  );
+
+  it.each([
+    ["dark", pageDarkTokens],
+    ["light", pageLightTokens],
+  ] as const)(
+    "keeps the %s page palette under the name the mobile page viewer reads",
+    (theme, page) => {
+      expect(webTokensForAppearance(theme)).toBe(page);
     },
   );
 
@@ -256,7 +269,7 @@ describe("web palette", () => {
   );
 
   it("renders tokens.css from the web palettes", () => {
-    const css = renderTokensCss();
+    const css = renderTokensCss(webDarkTokens, webLightTokens);
     expect(css).toContain(`--muted-foreground: ${webDarkTokens.mutedForeground.toLowerCase()};`);
     expect(css).toContain(`--muted-foreground: ${webLightTokens.mutedForeground.toLowerCase()};`);
     expect(css).not.toContain(`--muted-foreground: ${darkTokens.mutedForeground.toLowerCase()};`);
@@ -265,7 +278,7 @@ describe("web palette", () => {
   it.each([webDarkTokens, webLightTokens])(
     "gives the web primary fill hover and disabled states",
     (web) => {
-      const css = renderTokensCss();
+      const css = renderTokensCss(webDarkTokens, webLightTokens);
       expect(css).toContain(`--primary-hover: ${web.primaryHover.toLowerCase()};`);
       expect(css).toContain(`--primary-disabled: ${web.primaryDisabled.toLowerCase()};`);
       expect("primaryHover" in darkTokens || "primaryHover" in lightTokens).toBe(false);

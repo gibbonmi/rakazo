@@ -1,7 +1,7 @@
 ---
 # Normative token names and roles. Values live in code; this file never copies them.
 sources:
-  colors: packages/ui-tokens/src/index.ts # webDarkTokens / webLightTokens (web, Electron); darkTokens / lightTokens (mobile)
+  colors: packages/ui-tokens/src/index.ts # webDarkTokens / webLightTokens (web, Electron chrome); pageDarkTokens / pageLightTokens (bot-built pages, emails); darkTokens / lightTokens (mobile)
   colors-css: packages/ui-tokens/src/tokens.css # generated, do not edit
   tailwind-theme: packages/ui-web/src/styles.css # @theme: type scale, radius, color utilities
   sizes: packages/ui-tokens/src/layout.ts # control and row heights, corner radii (web reads control heights through packages/ui-web/src/lib/control-size.ts)

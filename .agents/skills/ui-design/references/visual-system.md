@@ -12,6 +12,7 @@ One TypeScript file, `packages/ui-tokens/src/index.ts`, defines every palette:
 | --------------------------------------- | ---------------------------------------------------------------------------- |
 | `darkTokens`, `lightTokens`             | Mobile (iOS system values)                                                   |
 | `webDarkOverrides`, `webLightOverrides` | Merged over the mobile palettes to make `webDarkTokens` and `webLightTokens` |
+| `pageDarkTokens`, `pageLightTokens`     | Content, not chrome: bot-built pages, page apps, lifecycle emails            |
 | `botColors`                             | Bot identity on mobile                                                       |
 | `botEyeColor`                           | Bot avatar eyes, every surface                                               |
 | `pageKitPalette`                        | Bot-built pages only, never app chrome                                       |

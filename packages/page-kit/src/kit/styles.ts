@@ -1,9 +1,10 @@
 import type { WebColorTokens } from "@rakazo/ui-tokens";
 import {
   cssVariableName,
+  pageDarkTokens,
   pageKitPalette,
+  pageLightTokens,
   renderTokensCss,
-  webLightTokens,
 } from "@rakazo/ui-tokens";
 import { CALENDAR_CSS } from "./calendar.js";
 import { CONTROLS_CSS } from "./controls.js";
@@ -13,8 +14,8 @@ import { MEDIA_CSS } from "./media-styles.js";
 import { TEXT_KIT_CSS } from "./text.js";
 
 // Print is always light: paper has no dark mode, and shadows print as grey smudges.
-const printTokens = (Object.keys(webLightTokens) as (keyof WebColorTokens)[])
-  .map((token) => `${cssVariableName(token)}:${webLightTokens[token]};`)
+const printTokens = (Object.keys(pageLightTokens) as (keyof WebColorTokens)[])
+  .map((token) => `${cssVariableName(token)}:${pageLightTokens[token]};`)
   .join("");
 
 const palette = (tones: (typeof pageKitPalette)["dark" | "light"]) =>
@@ -239,4 +240,4 @@ const RHYTHM_CSS = `
 .rk-section>.rk-section-head+.rk-section-fold:not([data-open]){margin-top:0}
 `;
 
-export const PAGE_STYLES = `${renderTokensCss()}\n${KIT_CSS}\n${TEXT_KIT_CSS}\n${DATAVIZ_CSS}\n${CONTROLS_CSS}\n${MEDIA_CSS}\n${CALENDAR_CSS}\n${ICON_CSS}\n${RHYTHM_CSS}`;
+export const PAGE_STYLES = `${renderTokensCss(pageDarkTokens, pageLightTokens)}\n${KIT_CSS}\n${TEXT_KIT_CSS}\n${DATAVIZ_CSS}\n${CONTROLS_CSS}\n${MEDIA_CSS}\n${CALENDAR_CSS}\n${ICON_CSS}\n${RHYTHM_CSS}`;
