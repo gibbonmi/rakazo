@@ -317,7 +317,7 @@ function SkillSourceBadge({ source }: { source: AgentSkillCatalogEntry["source"]
   return (
     <Badge
       variant="secondary"
-      className="rounded-full px-1.5 py-0 text-caption font-normal text-muted-foreground"
+      className="rounded-full px-1.5 py-0 text-caption font-normal text-muted-foreground group-hover/button:text-foreground"
     >
       {source === "builtin" ? <Trans>Built-in</Trans> : <Trans>Plugin</Trans>}
     </Badge>
