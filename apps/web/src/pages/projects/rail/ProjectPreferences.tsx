@@ -54,31 +54,33 @@ export function ProjectPreferences({
 
   return (
     <Dialog open onOpenChange={(open) => (open ? null : onClose())}>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] pointer-fine:max-h-[calc(100%-5rem)]">
         <DialogHeader>
           <DialogTitle>
             <Trans>Preferences</Trans>
           </DialogTitle>
           <DialogDescription className="font-mono">{project.name}</DialogDescription>
         </DialogHeader>
-        {project.preferences.map((preference) => (
-          <div key={preference.id} className="flex items-start justify-between gap-2 text-body-sm">
-            <div className="min-w-0">
-              <p className="font-medium text-foreground">{preference.label}</p>
-              <p className="text-muted-foreground">{preference.value}</p>
-            </div>
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label={t`Remove preference`}
-              onClick={() =>
-                removePreference.run({ projectId: project.id, preferenceId: preference.id })
-              }
-            >
-              <Trash2 className="size-3.5 text-muted-foreground" />
-            </Button>
-          </div>
-        ))}
+        <ul className="min-h-0 space-y-4 overflow-y-auto empty:hidden">
+          {project.preferences.map((preference) => (
+            <li key={preference.id} className="flex items-start justify-between gap-2 text-body-sm">
+              <div className="min-w-0">
+                <p className="font-medium text-foreground">{preference.label}</p>
+                <p className="text-muted-foreground">{preference.value}</p>
+              </div>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={t`Remove preference`}
+                onClick={() =>
+                  removePreference.run({ projectId: project.id, preferenceId: preference.id })
+                }
+              >
+                <Trash2 className="size-3.5 text-muted-foreground" />
+              </Button>
+            </li>
+          ))}
+        </ul>
         <form
           className="space-y-2"
           onSubmit={(event) => {
