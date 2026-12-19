@@ -443,7 +443,7 @@ export function VaultSettings({
                   onClick={() => setFilter(kind)}
                 >
                   {kind === "all" ? t`All` : many[kind]}
-                  <span className="text-faint-foreground tabular-nums">
+                  <span className="text-faint-foreground tabular-nums group-hover/button:text-muted-foreground group-aria-pressed/button:text-muted-foreground">
                     {kind === "all" ? items?.length : counts.get(kind)}
                   </span>
                 </Button>
@@ -479,7 +479,7 @@ export function VaultSettings({
                   type="button"
                   data-testid="vault-credential-row"
                   data-name={item.name}
-                  className="flex w-full items-center gap-3 px-3.5 py-2.5 text-start hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                  className="group/entry flex w-full items-center gap-3 px-3.5 py-2.5 text-start hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
                   onClick={() => {
                     setDetailError(null);
                     setOpened(item.name);
@@ -499,7 +499,7 @@ export function VaultSettings({
                         </span>
                       ) : null
                     ) : (
-                      <span className="block truncate text-body-sm text-destructive">
+                      <span className="block truncate text-body-sm text-destructive group-hover/entry:text-foreground group-focus-visible/entry:text-foreground">
                         <Trans>
                           These saved settings can't be read. Remove it and add it again.
                         </Trans>
