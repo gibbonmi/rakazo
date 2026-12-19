@@ -12,7 +12,6 @@ import { parsePlanStringList } from "./workspace-service-shared.js";
 
 type CheckReceipt = { checkName: string; status: string; createdAt: Date };
 
-/** `checks` must be newest first: the first run per name wins. */
 export function latestNamedCheckReceipts(
   checks: readonly CheckReceipt[],
   plan: { namedChecks: readonly string[]; createdAt: Date },
@@ -50,7 +49,6 @@ type ThreadTurn =
 const FINISHED_RUN_STATUSES = RunStatus.options.filter(isTerminal);
 const HELPER_ASKING_STATUS = "waiting_input" satisfies RunStatus;
 
-/** Must agree with the chat's `threadSnapshot`; a differential test holds them together. */
 export async function readThreadTurns(
   prisma: PrismaClient,
   threads: readonly { threadId: string; botId: string }[],
@@ -125,7 +123,6 @@ export interface TaskPhaseFacts {
     namedChecks: Prisma.JsonValue;
     createdAt: Date;
   }[];
-  /** Standing approvals only, as `taskPhaseGrantRead` reads them. */
   grants: readonly {
     planVersion: number;
     workspaceGeneration: number;
@@ -133,7 +130,6 @@ export interface TaskPhaseFacts {
     grantedAt: Date;
   }[];
   candidate: { planVersion: number; createdAt: Date } | null;
-  /** Newest first. */
   checks: readonly CheckReceipt[];
   turn: ThreadTurn;
 }

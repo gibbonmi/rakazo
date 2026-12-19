@@ -389,7 +389,6 @@ export async function getDevTaskDetail(
   const turn = turns.get(task.threadId) ?? { kind: "idle" };
   const phaseCandidate =
     candidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null;
-  // Uncapped: the detail's check list stops at 50.
   const phaseChecks = phaseCandidate
     ? await deps.prisma.devTaskCheck.findMany({
         where: { taskId: task.id, candidateId: phaseCandidate.id },

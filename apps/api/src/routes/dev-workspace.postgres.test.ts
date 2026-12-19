@@ -420,7 +420,6 @@ describePostgres(
         (
           await client.devWorkspace.tasks.list({ projectId: project.id, includeArchived: true })
         ).find((task) => task.id === taskId)?.phase;
-      /** Opening the task reconciles its workspace, so its list row is read after. */
       const phases = async (taskId: string) => {
         const { phase: detail } = await client.devWorkspace.tasks.get({ taskId });
         return { list: await listed(taskId), detail };
@@ -742,7 +741,6 @@ describePostgres(
       );
       expect(undone).toEqual([]);
 
-      // A write landing while the edit holds the task leaves undo unable to restore the change.
       const { workspacePath } = await taskRow(taskId);
       const concurrentWrite = db.prisma.$extends({
         query: {
@@ -780,7 +778,6 @@ describePostgres(
       });
       const sent: string[] = [];
       const changes = vi.spyOn(events, "publishSpaceChange").mockImplementation(async () => {
-        // The files change once the check is recorded as running, before the runner packs them.
         if (sent.length === 0) await editOnDisk(taskId);
         const checks = await runAsSystem("read the task's checks", () =>
           system.devTaskCheck.findMany({ where: { taskId }, select: { status: true } }),
@@ -908,7 +905,6 @@ describePostgres(
       await editOnDisk(taskId);
       expect((await client.devWorkspace.tasks.get({ taskId })).status).toBe("drifted");
       const { workspacePath } = await taskRow(taskId);
-      // Recovery receipts live beside the worktrees; a folder at their path fails the write.
       mkdirSync(path.join(path.dirname(workspacePath!), ".recovery-ops.json"));
       const sent = await signalsDuring(taskId, () =>
         expect(
@@ -1028,7 +1024,6 @@ describePostgres(
       });
       const sent: string[] = [];
       const changes = vi.spyOn(events, "publishSpaceChange").mockImplementation(async () => {
-        // The files change once the check is recorded as running, before the runner packs them.
         if (sent.length === 0) await editOnDisk(taskId);
         const checks = await runAsSystem("read the task's checks", () =>
           system.devTaskCheck.findMany({ where: { taskId }, select: { status: true } }),
@@ -1053,7 +1048,6 @@ describePostgres(
 
     const workerLease = { leaseOwner: "test-worker", leaseFence: 1 };
 
-    /** A worker holds the run, as it does before the agent can ask anything. */
     const holdRun = (runId: string) =>
       runAsSystem("a worker takes the run", async () => {
         await system.run.update({
