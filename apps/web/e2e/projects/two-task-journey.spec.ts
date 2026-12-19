@@ -52,36 +52,27 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
   await signup(page, `projects-${randomUUID()}@rakazo.test`, "password12", "Projects Journey");
   await completeOnboarding(page);
   await rpc(page, "preferences/update", { labToggle: { feature: "projects", enabled: true } });
-  const { current: space } = await rpc<{ current: { id: string; bots: { name: string }[] } }>(
-    page,
-    "spaces/list",
-    {},
-  );
-  expect(space.bots).toHaveLength(1);
-  const botName = space.bots[0]!.name;
+  const { current: space } = await rpc<{ current: { id: string } }>(page, "spaces/list", {});
   await enableProjectsAsOperator(space.id);
   const repository = await seedRepository(projectsApi.root);
 
   await projectsApi.serve(page);
   await page.goto("/app/projects");
+  const group = page.getByRole("region", { name: repository.name });
   await clickAndWaitForRpc(
     page,
-    page.getByRole("button", { name: `Open ${repository.name}`, exact: true }),
+    group.getByRole("button", { name: new RegExp(`^${repository.name}`) }),
     "devWorkspace/projects/create",
   );
-  await expect(page.getByText(`Create your first task in ${repository.name}`)).toBeVisible();
 
   for (const task of [alpha, beta]) {
-    await page.getByRole("button", { name: "New task", exact: true }).first().click();
-    const taskDialog = page.getByRole("dialog");
-    await expect(taskDialog.locator("#dev-task-bot")).toContainText(botName);
-    await taskDialog.locator("#dev-task-title").fill(task.title);
-    await taskDialog
-      .locator("#dev-task-prompt")
-      .fill(`Plan it: create ${task.file} containing "${task.line}".`);
+    await group.getByRole("button", { name: "New task", exact: true }).click();
+    await page
+      .getByPlaceholder(`What should change in ${repository.name}?`)
+      .fill(`${task.title}\nPlan it: create ${task.file} containing "${task.line}".`);
     await clickAndWaitForRpc(
       page,
-      taskDialog.getByRole("button", { name: "Create task", exact: true }),
+      page.getByRole("button", { name: "Send message", exact: true }),
       "devWorkspace/tasks/create",
     );
     await expect(inspector(page).getByText(`Create ${task.file} containing`)).toBeVisible();

@@ -67,18 +67,19 @@ function SetupText({ line }: { line: SetupLine }) {
 function RepositoryGroup({
   repository,
   opening,
+  selected,
   selectedTaskId,
   onSelectTask,
-  onSelect,
-  onNewTask,
+  onCompose,
   onShowPreferences,
 }: {
   repository: RailRepository;
   opening: boolean;
+  /** The message box is acting on this repository. */
+  selected: boolean;
   selectedTaskId: string | null;
   onSelectTask: (projectId: string, taskId: string) => void;
-  onSelect: () => void;
-  onNewTask: () => void;
+  onCompose: () => void;
   onShowPreferences: (projectId: string) => void;
 }) {
   const { t } = useLingui();
@@ -88,8 +89,12 @@ function RepositoryGroup({
       <div className="flex items-center">
         <button
           type="button"
-          onClick={onSelect}
-          className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-start text-body-sm hover:bg-accent"
+          aria-current={selected ? "page" : undefined}
+          onClick={onCompose}
+          className={cn(
+            "flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-start text-body-sm",
+            selected ? "bg-sidebar-accent text-sidebar-accent-foreground" : "hover:bg-accent",
+          )}
         >
           {opening ? (
             <Spinner className="size-4 shrink-0" />
@@ -120,7 +125,7 @@ function RepositoryGroup({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
-        <IconAction icon={Plus} name={t`New task`} onClick={onNewTask} />
+        <IconAction icon={Plus} name={t`New task`} onClick={onCompose} />
       </div>
       {projectId && tasks.length > 0 ? (
         <ul className="mt-0.5 space-y-0.5">
@@ -141,24 +146,25 @@ function RepositoryGroup({
 export function ProjectsRail({
   repositories,
   selectedTaskId,
+  selectedRepositoryKey,
   loading,
   openingKey,
   setup,
   className,
   onSelectTask,
-  onSelectRepository,
-  onNewTask,
+  onCompose,
   onShowPreferences,
 }: {
   repositories: readonly RailRepository[];
   selectedTaskId: string | null;
+  selectedRepositoryKey: string | null;
   loading: boolean;
   openingKey: string | null;
   setup: readonly SetupLine[];
   className?: string;
   onSelectTask: (projectId: string, taskId: string) => void;
-  onSelectRepository: (repository: RailRepository) => void;
-  onNewTask: (repository: RailRepository) => void;
+  /** Describe a change to this repository, opening it first if it is not opened yet. */
+  onCompose: (repository: RailRepository) => void;
   onShowPreferences: (projectId: string) => void;
 }) {
   const { t } = useLingui();
@@ -180,10 +186,10 @@ export function ProjectsRail({
             key={repository.key}
             repository={repository}
             opening={repository.key === openingKey}
+            selected={repository.key === selectedRepositoryKey}
             selectedTaskId={selectedTaskId}
             onSelectTask={onSelectTask}
-            onSelect={() => onSelectRepository(repository)}
-            onNewTask={() => onNewTask(repository)}
+            onCompose={() => onCompose(repository)}
             onShowPreferences={onShowPreferences}
           />
         ))

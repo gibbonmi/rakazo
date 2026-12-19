@@ -13,8 +13,8 @@ const SETUP_TEXT: Record<SetupState, string> = {
   "space-not-enabled": "Development workspaces are disabled by this Space policy.",
   "no-workspace-roots": "No repository to open",
   "no-repository": "No repository to open",
-  "no-project": "Open sample-repo",
-  "no-tasks": "Create your first task in sample-repo",
+  "no-project": "What should change in sample-repo?",
+  "no-tasks": "What should change in sample-repo?",
 };
 
 for (const theme of ["dark", "light"] as const) {
@@ -38,7 +38,10 @@ for (const theme of ["dark", "light"] as const) {
     for (const state of Object.keys(SETUP_FIXTURES) as SetupState[]) {
       const scenario = `projects-setup-${state}`;
       await open(page, scenario, theme);
-      await expect(page.getByText(SETUP_TEXT[state], { exact: true })).toBeVisible();
+      const text = SETUP_TEXT[state];
+      await expect(
+        page.getByText(text, { exact: true }).or(page.getByPlaceholder(text)),
+      ).toBeVisible();
       await expect(spinners(page)).toHaveCount(0);
       await picture(page, testInfo, scenario, theme);
       expect(errors, scenario).toEqual([]);

@@ -24,7 +24,7 @@ import {
   secondFilePatch,
   summaryOf,
 } from "../../../../e2e/fixtures/projects-fixtures";
-import { writeComposerDraft } from "../../../lib/composer/composer-draft";
+import { clearComposerDrafts } from "../../../lib/composer/composer-draft";
 import { ProjectsScreen } from "./ProjectsScreen";
 
 // The real frame, rail, thread and inspector over a fake server. jsdom lacks matchMedia and
@@ -116,9 +116,7 @@ beforeEach(() => {
   i18n.load("en", {});
   i18n.activate("en");
   Element.prototype.scrollIntoView = () => {};
-  for (const thread of ["thread-1", "thread-2", "thread-fresh", "thread-model"]) {
-    writeComposerDraft(`devTask:space-1:user-1:${thread}`, "");
-  }
+  clearComposerDrafts();
   reads = {};
   sent = {};
   failures = {};
@@ -269,6 +267,26 @@ async function enterText(selector: string, text: string) {
 }
 
 const composer = () => field("textarea[aria-label^='Message for']");
+
+/** The box a change is described in, which names its repository. */
+const describeBox = () => field("textarea[aria-label^='What should change in']");
+
+const describeChange = (text: string) =>
+  enterText("textarea[aria-label^='What should change in']", text);
+
+/** The list behind one of the message box's labelled choices, or nothing when it is not offered. */
+const choice = (label: string) => {
+  const found = all<HTMLLabelElement>("label").find((item) => item.textContent === label);
+  return found ? document.getElementById(found.htmlFor) : null;
+};
+
+async function choose(label: string, option: string) {
+  await press(choice(label), `choice ${label}`);
+  await press(
+    all('[role="option"]').find((item) => item.textContent?.includes(option)),
+    `option ${option}`,
+  );
+}
 
 const rail = () => document.body.querySelector('[aria-label="Repositories and tasks"]')!;
 
@@ -425,13 +443,18 @@ describe("The Projects frame", () => {
     expect(composer()?.value).toBe("Only for petabytes");
   });
 
-  it("opens an authorized repository with one click on its row", async () => {
+  /** A server with nothing opened yet, which opens the sample repository when asked. */
+  function serveUnopened() {
     answer("devWorkspace/projects/list", []);
     answer("devWorkspace/tasks/list", []);
     answer("devWorkspace/projects/create", () => {
       answer("devWorkspace/projects/list", [sampleProject]);
       return sampleProject;
     });
+  }
+
+  it("opens an authorized repository with one click on its row", async () => {
+    serveUnopened();
     await open("/app/projects");
 
     await press(repository("sample-repo").querySelector("button"), "repository row");
@@ -439,9 +462,8 @@ describe("The Projects frame", () => {
     expect(sentTo("devWorkspace/projects/create")).toEqual([
       { name: "sample-repo", repositoryKey: "root0:sample-repo", defaultBaseRef: "main" },
     ]);
-    expect(repository("sample-repo")).toBeTruthy();
     expect(address).toBe("/app/projects/proj-1");
-    expect(host.textContent).toContain("Create your first task in sample-repo");
+    expect(describeBox()?.getAttribute("aria-label")).toBe("What should change in sample-repo?");
   });
 
   it("opens a repository whose folder name is longer than a project name may be", async () => {
@@ -463,18 +485,13 @@ describe("The Projects frame", () => {
   });
 
   it("opens a repository first when a new task is asked of one not opened yet", async () => {
-    answer("devWorkspace/projects/list", []);
-    answer("devWorkspace/tasks/list", []);
-    answer("devWorkspace/projects/create", () => {
-      answer("devWorkspace/projects/list", [sampleProject]);
-      return sampleProject;
-    });
+    serveUnopened();
     await open("/app/projects");
 
     await click("New task", repository("sample-repo"));
 
     expect(sentTo("devWorkspace/projects/create")).toHaveLength(1);
-    expect(field("#dev-task-title")).toBeTruthy();
+    expect(address).toBe("/app/projects/proj-1");
   });
 
   it("copies the documented setup for this Space while showing the Space by its name", async () => {
@@ -503,36 +520,43 @@ describe("The Projects frame", () => {
     Reflect.deleteProperty(navigator, "clipboard");
   });
 
-  it("creates a task in the repository it was asked from, keeping the words over a failed attempt", async () => {
-    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
-    const created: DevTaskDetail = {
-      ...sampleTaskDetail,
-      id: "task-new",
-      threadId: "thread-fresh",
-      projectId: "proj-2",
-      title: "Format counts",
-    };
+  const startedTask = (over: Partial<DevTaskDetail>): DevTaskDetail => ({
+    ...sampleTaskDetail,
+    id: "task-new",
+    threadId: "thread-fresh",
+    title: "Format counts",
+    ...over,
+  });
+
+  /** Creating a task adds it to what the server answers. */
+  function serveCreate(created: DevTaskDetail) {
     answer("devWorkspace/tasks/create", () => {
       serveTasks(created, sampleTaskDetail);
       return created;
     });
+  }
+
+  it("sends a described change as a task, titled by its first line, in the repository it names", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    serveCreate(startedTask({ projectId: "proj-2" }));
     dropNext("devWorkspace/tasks/create");
     await open();
 
     await click("New task", repository("second-repo"));
-    const title = await enterText("#dev-task-title", "Format counts");
-    const prompt = await enterText("#dev-task-prompt", "Inspect the count formatter");
-    await click("Create task");
-    expect(title.value).toBe("Format counts");
-    expect(prompt.value).toBe("Inspect the count formatter");
+    expect(describeBox()?.getAttribute("aria-label")).toBe("What should change in second-repo?");
+    expect(document.activeElement).toBe(describeBox());
+    const message = "Format counts\nInspect the count formatter";
+    await describeChange(message);
+    await click("Send message");
+    expect(describeBox()?.value).toBe(message);
 
-    await click("Create task");
+    await click("Send message");
     const [first, second] = sentTo("devWorkspace/tasks/create");
     expect(first?.clientNonce).toMatch(/^task:/);
     expect(second).toEqual({
       clientNonce: first?.clientNonce,
       title: "Format counts",
-      initialPrompt: "Inspect the count formatter",
+      initialPrompt: message,
       botId: sampleBot.id,
       projectId: "proj-2",
     });
@@ -540,30 +564,60 @@ describe("The Projects frame", () => {
     expect(sentTo("bots/update")).toHaveLength(0);
   });
 
-  it("offers a model choice per task without changing the bot, and locks it under a Space policy", async () => {
-    const created: DevTaskDetail = {
-      ...sampleTaskDetail,
-      id: "task-model",
-      threadId: "thread-model",
-      title: "Use Claude for refactor",
-    };
-    answer("devWorkspace/tasks/create", () => {
-      serveTasks(created, sampleTaskDetail);
-      return created;
-    });
-    await open();
-    const modelField = () => document.body.querySelector<HTMLButtonElement>("#dev-task-model")!;
+  it("keeps an unsent description with its repository", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects");
+    await describeChange("Only for the sample");
 
-    await click("New task", rail());
-    expect(modelField().textContent).toContain("Bot default (GPT-5)");
-    await press(modelField(), "model field");
-    await press(
-      all('[role="option"]').find((option) => option.textContent?.includes("Claude Sonnet 4.6")),
-      "Claude option",
-    );
-    await enterText("#dev-task-title", "Use Claude for refactor");
-    await click("Create task");
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    expect(describeBox()?.value).toBe("");
 
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    expect(describeBox()?.value).toBe("Only for the sample");
+  });
+
+  it("opens the repository it names when the first change is sent from it", async () => {
+    serveUnopened();
+    serveCreate(startedTask({}));
+    await open("/app/projects");
+
+    await describeChange("Format counts");
+    await click("Send message");
+
+    expect(sentTo("devWorkspace/projects/create")).toHaveLength(1);
+    expect(sentTo("devWorkspace/tasks/create")).toEqual([
+      expect.objectContaining({ projectId: "proj-1", initialPrompt: "Format counts" }),
+    ]);
+    expect(address).toBe("/app/projects/proj-1/tasks/task-new");
+  });
+
+  it("offers a bot only when there are two, starting with the newest task's", async () => {
+    const reviewer = { ...sampleBot, id: "bot-2", name: "Reviewer" };
+    await open("/app/projects/proj-1");
+    expect(choice("Bot")).toBeNull();
+
+    answer("bots/list", [reviewer, sampleBot]);
+    await rereadEverything();
+    expect(choice("Bot")?.textContent).toContain(sampleBot.name);
+
+    serveCreate(startedTask({}));
+    await choose("Bot", reviewer.name);
+    await describeChange("Format counts");
+    await click("Send message");
+    expect(sentTo("devWorkspace/tasks/create")).toEqual([
+      expect.objectContaining({ botId: "bot-2" }),
+    ]);
+  });
+
+  it("offers a model per task without changing the bot, and none once the Space locks it", async () => {
+    serveCreate(startedTask({}));
+    await open("/app/projects/proj-1");
+    expect(choice("Model")?.textContent).toContain("Bot default (GPT-5)");
+
+    await choose("Model", "Claude Sonnet 4.6");
+    await describeChange("Use Claude for the refactor");
+    await click("Send message");
     expect(sentTo("devWorkspace/tasks/create")).toEqual([
       expect.objectContaining({ modelProvider: "anthropic", modelId: "claude-sonnet-4-6" }),
     ]);
@@ -575,8 +629,8 @@ describe("The Projects frame", () => {
     });
     await rereadEverything();
     await click("New task", rail());
-    expect(modelField().disabled).toBe(true);
-    expect(document.body.textContent).toContain("Locked by Space policy");
+    expect(describeBox()).toBeTruthy();
+    expect(choice("Model")).toBeNull();
   });
 });
 
