@@ -1,5 +1,6 @@
 import type { DevTaskPhase } from "@rakazo/contracts";
-import { expect, it } from "vitest";
+import { DEV_TASK_PHASE_TURN, DevTaskStatusSchema } from "@rakazo/contracts";
+import { describe, expect, it } from "vitest";
 import type { TaskPhaseFacts } from "./workspace-task-phase.js";
 import { taskPhase } from "./workspace-task-phase.js";
 
@@ -11,12 +12,8 @@ function check(checkName: string, status: string, minute: number) {
   return { checkName, status, createdAt: at(minute) };
 }
 
-function runs(status: string, minute: number, waitingInput = false): Facts["runs"] {
-  const ended = status === "failed" || status === "completed" ? at(minute) : null;
-  return { latest: { status, completedAt: ended, updatedAt: at(minute) }, waitingInput };
-}
+const failedAt = (minute: number): Facts["turn"] => ({ kind: "failed", endedAt: at(minute) });
 
-/** A change under approved plan v1, both checks approved, and every check that ran passed. */
 const changed: Facts = {
   task: {
     status: "review",
@@ -42,7 +39,7 @@ const changed: Facts = {
   ],
   candidate: { planVersion: 1, createdAt: at(3) },
   checks: [],
-  runs: runs("completed", 4),
+  turn: { kind: "idle" },
 };
 
 const amend = (facts: Partial<Facts>, task: Partial<Facts["task"]> = {}): Facts => ({
@@ -67,11 +64,33 @@ it.each<[string, Facts, DevTaskPhase]>([
     "check_failed",
   ],
   [
+    "a failed check run again and passing, with the receipts listed oldest first",
+    amend({
+      checks: [
+        check("patch-whitespace", "passed", 6),
+        check("test", "failed", 7),
+        check("test", "passed", 8),
+      ],
+    }),
+    "changed",
+  ],
+  [
+    "a check that passed after the run failed, with the receipts listed oldest first",
+    amend(
+      {
+        checks: [check("patch-whitespace", "passed", 6), check("test", "passed", 8)],
+        turn: failedAt(7),
+      },
+      { status: "verified" },
+    ),
+    "verified",
+  ],
+  [
     "a check that started before the run failed and passed after it",
     amend(
       {
         checks: [check("test", "passed", 6), check("patch-whitespace", "passed", 6)],
-        runs: runs("failed", 7),
+        turn: failedAt(7),
       },
       { status: "verified" },
     ),
@@ -80,7 +99,7 @@ it.each<[string, Facts, DevTaskPhase]>([
   [
     "a reset after a failed run",
     amend(
-      { candidate: null, runs: runs("failed", 7) },
+      { candidate: null, turn: failedAt(7) },
       {
         status: "planning",
         workspaceGeneration: 2,
@@ -92,12 +111,145 @@ it.each<[string, Facts, DevTaskPhase]>([
   ],
   [
     "the agent asks while a check runs",
-    amend({ checks: [check("test", "running", 6)], runs: runs("waiting_input", 7) }),
+    amend({ checks: [check("test", "running", 6)], turn: { kind: "asking" } }),
     "asking",
   ],
-  ["an older run still waits on an answer", amend({ runs: runs("running", 6, true) }), "asking"],
   ["an edit ended mid-write", amend({}, { status: "interrupted" }), "interrupted"],
   ["files changed outside the task", amend({}, { status: "drifted" }), "drifted"],
 ])("%s", (_, facts, phase) => {
   expect(taskPhase(facts)).toBe(phase);
+});
+
+describe("every combination of a task's facts", () => {
+  const writeGrant = { planVersion: 2, workspaceGeneration: 1, operation: "workspace.write" };
+  const checkGrant = { planVersion: 2, workspaceGeneration: 1, operation: "workspace.check" };
+  const planAt = (version: number, status: string) => ({
+    id: `plan-${version}`,
+    version,
+    workspaceGeneration: 1,
+    status,
+    namedChecks: ["test"],
+    createdAt: at(version),
+  });
+  const planCases: Record<string, Pick<Facts, "plans" | "grants"> & Partial<Facts["task"]>> = {
+    none: { plans: [], grants: [], activePlanVersion: 0, approvedPlanVersion: null },
+    draft: { plans: [planAt(2, "draft")], grants: [], approvedPlanVersion: null },
+    "approved for checks": {
+      plans: [planAt(2, "approved")],
+      grants: [{ ...checkGrant, grantedAt: at(3) }],
+    },
+    "approved to write": {
+      plans: [planAt(2, "approved")],
+      grants: [
+        { ...writeGrant, grantedAt: at(3) },
+        { ...checkGrant, grantedAt: at(3) },
+      ],
+    },
+    "a newer draft over an approved plan": {
+      plans: [planAt(3, "draft"), planAt(2, "approved")],
+      grants: [{ ...writeGrant, grantedAt: at(3) }],
+      activePlanVersion: 3,
+    },
+  };
+  const candidates: Record<string, Facts["candidate"]> = {
+    none: null,
+    "for the current plan": { planVersion: 2, createdAt: at(4) },
+    "for an earlier plan": { planVersion: 1, createdAt: at(4) },
+  };
+  const checkStatuses = ["none", "queued", "running", "failed", "interrupted", "passed"];
+  const turns: Record<string, Facts["turn"]> = {
+    asking: { kind: "asking" },
+    working: { kind: "working" },
+    "failed before the last action": failedAt(0),
+    "failed after it": failedAt(30),
+    idle: { kind: "idle" },
+  };
+  const statuses = DevTaskStatusSchema.options;
+
+  const combinations = statuses.flatMap((status) =>
+    [false, true].flatMap((archived) =>
+      Object.entries(planCases).flatMap(([planName, { plans, grants, ...task }]) =>
+        Object.entries(candidates).flatMap(([candidateName, candidate]) =>
+          checkStatuses.flatMap((checkStatus) =>
+            Object.entries(turns).map(([turnName, turn]) => {
+              const facts: Facts = {
+                task: {
+                  status,
+                  archivedAt: archived ? at(20) : null,
+                  workspaceGeneration: 1,
+                  activePlanVersion: 2,
+                  approvedPlanVersion: 2,
+                  approvedWorkspaceGeneration: 1,
+                  ...task,
+                },
+                plans,
+                grants,
+                candidate,
+                checks: checkStatus === "none" ? [] : [check("test", checkStatus, 5)],
+                turn,
+              };
+              const name = [
+                `status ${status}`,
+                archived ? "archived" : "open",
+                `plan ${planName}`,
+                `candidate ${candidateName}`,
+                `check ${checkStatus}`,
+                `turn ${turnName}`,
+              ].join(", ");
+              return { name, facts, phase: taskPhase(facts) };
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+  const isArchived = ({ facts }: (typeof combinations)[number]) =>
+    facts.task.archivedAt !== null || facts.task.status === "archived";
+  const open = combinations.filter((combination) => !isArchived(combination));
+  const violations = (
+    holds: (combination: (typeof combinations)[number]) => boolean,
+    among = combinations,
+  ) =>
+    among
+      .filter((combination) => !holds(combination))
+      .map(({ name, phase }) => `${name}: ${phase}`);
+
+  it("tries every combination", () => {
+    expect(combinations).toHaveLength(statuses.length * 2 * 5 * 3 * 6 * 5);
+  });
+
+  it("I1: an archived task is archived", () => {
+    expect(
+      violations(({ phase }) => phase === "archived", combinations.filter(isArchived)),
+    ).toEqual([]);
+  });
+
+  it("I2: on an open task, a question wins", () => {
+    expect(
+      violations(
+        ({ phase }) => phase === "asking",
+        open.filter(({ facts }) => facts.turn.kind === "asking"),
+      ),
+    ).toEqual([]);
+  });
+
+  it("I3: on an open task, work wins next", () => {
+    expect(
+      violations(
+        ({ phase }) => phase === "working" || phase === "planning",
+        open.filter(({ facts }) => facts.turn.kind === "working"),
+      ),
+    ).toEqual([]);
+  });
+
+  it("I4: a phase gives the turn to the agent only while it works or a check runs", () => {
+    expect(
+      violations(
+        ({ facts, phase }) =>
+          DEV_TASK_PHASE_TURN[phase] !== "agent" ||
+          facts.turn.kind === "working" ||
+          facts.checks.some((check) => check.status === "queued" || check.status === "running"),
+      ),
+    ).toEqual([]);
+  });
 });

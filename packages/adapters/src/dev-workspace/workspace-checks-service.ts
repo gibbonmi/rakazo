@@ -325,12 +325,12 @@ export async function runDevTaskCheck(
       });
     } catch (error) {
       if (!lease.signal.aborted) {
-        await bestEffort(
+        const interrupted = await bestEffort(
           "mark failed check row interrupted",
           deps.prisma.$transaction(async (tx) => {
             await assertLeaseHeld(tx, lease);
             await deps.jobs.cancelIn(tx, recoveryKey(checkRow.id));
-            await tx.devTaskCheck.updateMany({
+            return tx.devTaskCheck.updateMany({
               where: { id: checkRow.id, status: "running" },
               data: {
                 status: "interrupted",
@@ -340,7 +340,7 @@ export async function runDevTaskCheck(
             });
           }),
         );
-        await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
+        if (interrupted?.count) await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
       }
       throw error;
     }

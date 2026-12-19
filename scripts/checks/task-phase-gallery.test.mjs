@@ -124,6 +124,18 @@ test("a phase name the check cannot match to a sample task is refused", () => {
   }
 });
 
+test("an empty phase list is refused", () => {
+  assert.throws(
+    () => problems({ phases: "const DEV_TASK_PHASES = [] as const;" }),
+    /DEV_TASK_PHASES in .* names no phase: list every phase the server names/,
+  );
+});
+
+test("a hole between two phase names is refused", () => {
+  const holed = phases.replace('"new",', '"new",,');
+  assert.throws(() => problems({ phases: holed }), /DEV_TASK_PHASES in .* has an empty entry/);
+});
+
 test("a phase list cut short after the fact is refused", () => {
   const sliced = phases.replace("] as const;", "].slice(1);");
   assert.throws(() => problems({ phases: sliced }), /Cannot read DEV_TASK_PHASES/);
