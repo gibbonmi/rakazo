@@ -40,6 +40,7 @@ import {
   newManifest,
   redactingWriter,
 } from "./build-manifest.mjs";
+import { VARIANTS } from "./make-practice-repo.mjs";
 import { buildEnvironment, stopBuild } from "./start-build.mjs";
 
 test("a build makes one new directory and restarts in it; --stop removes its container and volume, and nothing on disk", async () => {
@@ -458,7 +459,7 @@ test("the real command makes, restarts and stops a build from a disposable clone
   }
 });
 
-test("the guide's shell blocks run as written from a clean clone: set-up, each condition's practice copy and verify, the move, and --stop", () => {
+test("the guide's shell blocks run as written from a clean clone, and each build, copy and verify keeps its condition", async () => {
   const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "first-change-setup-")));
   try {
     const guide = readFileSync(
@@ -473,18 +474,14 @@ test("the guide's shell blocks run as written from a clean clone: set-up, each c
     };
     const once = named(/new-study\.mjs/);
     const settings = named(/export SESSIONS=/);
-    const builds = [named(/start-build\.mjs "\$OLD"/), named(/start-build\.mjs "\$NEW"/)];
+    const builds = {
+      OLD: named(/start-build\.mjs "\$OLD"/),
+      NEW: named(/start-build\.mjs "\$NEW"/),
+    };
     const copies = named(/make-practice-repo\.mjs/);
     const verify = named(/verify-accepted\.mjs/);
     const move = named(/^mv /m);
     const stop = named(/--stop/);
-    for (const condition of ["OLD", "NEW", "T3"]) {
-      assert.match(copies, new RegExp(`"\\$SESSIONS/\\$${condition}/repos/report-helpers"`));
-      assert.match(
-        verify,
-        new RegExp(`verify-accepted\\.mjs "\\$SESSIONS/\\$${condition}/repos/report-helpers"`),
-      );
-    }
 
     const origin = path.join(dir, "origin");
     const oldCommit = makeClone(origin, kitFiles());
@@ -494,57 +491,110 @@ test("the guide's shell blocks run as written from a clean clone: set-up, each c
     gitOk(origin, "switch", "--quiet", "main");
     const clone = path.join(dir, "clone");
     gitOk(dir, "clone", "--quiet", "--no-local", origin, clone);
-    const { bin } = standInBin(dir, clone);
+    const { bin, stateFile } = standInBin(dir, clone);
 
+    const NAME = { OLD: "build-3", NEW: "build-1", T3: "build-2" };
+    const VARIANT = { OLD: "A", NEW: "B", T3: "C" };
+    const ports = await freePorts(8);
+    const portFlags = (at) =>
+      `--web-port ${ports[at]} --api-port ${ports[at + 1]} --supervisor-port ${ports[at + 2]} --db-port ${ports[at + 3]}`;
     const fill = (block) =>
       block
         .replaceAll("<path-to-your-rakazo-clone>", clone)
         .replaceAll("<redesign-branch>", "redesign/example")
         .replaceAll("78b9383b2", oldCommit.slice(0, 9))
-        .replaceAll("<name of the old build>", "build-3")
-        .replaceAll("<name of the new build>", "build-1")
-        .replaceAll("<name of T3 Code>", "build-2")
-        .replaceAll("<variant>", "A")
-        .replaceAll("P<n>", "P1")
-        .replaceAll(" --run", "");
+        .replaceAll("<name of the old build>", NAME.OLD)
+        .replaceAll("<name of the new build>", NAME.NEW)
+        .replaceAll("<name of T3 Code>", NAME.T3)
+        .replace("--web-port 5301 --api-port 3301", portFlags(0))
+        .replace("--web-port 5311 --api-port 3311", portFlags(4))
+        .replaceAll(
+          /<variant>( "\$SESSIONS\/\$(OLD|NEW|T3)\/)/g,
+          (_, rest, key) => VARIANT[key] + rest,
+        )
+        .replaceAll("P<n>", "P1");
     const home = path.join(dir, "home");
     mkdirSync(home);
-    const shell = (script) =>
-      spawnSync("/bin/sh", ["-ec", script], {
-        encoding: "utf8",
-        cwd: dir,
-        env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, ...ISOLATED_GIT },
-      });
+    const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, TZ: "UTC", ...ISOLATED_GIT };
+    const sh = (script) =>
+      spawnSync("/bin/sh", ["-ec", script], { encoding: "utf8", cwd: dir, env });
+    const shell = (script) => sh(`{\n${fill(settings)}\n} > /dev/null\n${fill(script)}`);
     const ok = (script) => {
-      const result = shell(`${fill(settings)}\n${fill(script)}`);
+      const result = shell(script);
       assert.equal(result.status, 0, `${script}\n${result.stdout}\n${result.stderr}`);
       return result.stdout;
     };
-    const setUp = shell(fill(once));
-    assert.equal(setUp.status, 0, setUp.stderr);
-    const listed = builds.map(ok).join("\n");
-    assert.match(listed, new RegExp(`"build-3" build: .* at ${oldCommit}`));
-    assert.match(listed, new RegExp(`"build-1" build: .* at ${newCommit}`));
-    assert.match(listed, /Nothing was changed\./);
-    const sessions = path.join(home, "first-change-study");
-    assert.ok(existsSync(path.join(sessions, "pauses.csv")));
-    assert.equal(existsSync(path.join(sessions, "build-1")), false);
 
-    for (const name of ["build-3", "build-1"])
-      mkdirSync(path.join(sessions, name, "repos"), { recursive: true });
-    ok(copies);
-    const verified = shell(`${fill(settings)}\n${fill(verify).replaceAll("\n", " || true\n")}`);
-    assert.equal(verified.status, 0, verified.stderr);
+    assert.equal(sh(fill(once)).status, 0);
     assert.equal(
-      verified.stdout,
-      `old: build-3 at ${oldCommit}; new: build-1 at ${newCommit}; T3 Code: build-2\n${"nothing: no commit after the seed and no fix in a working tree\n".repeat(3)}`,
+      sh(fill(settings)).stdout,
+      `old: ${NAME.OLD} at ${oldCommit}; new: ${NAME.NEW} at ${newCommit}; T3 Code: ${NAME.T3}\n`,
     );
+    const sessions = path.join(home, "first-change-study");
+    const commits = { OLD: oldCommit, NEW: newCommit };
+    for (const key of ["OLD", "NEW"]) {
+      const build = path.join(sessions, NAME[key]);
+      const header = new RegExp(`^# Rakazo "${NAME[key]}" build: \\S+ at ${commits[key]}\n`);
+      const listed = ok(builds[key].replace(" --run", ""));
+      assert.match(listed, header);
+      assert.match(listed, /Nothing was changed\./);
+      assert.equal(existsSync(build), false);
+      assert.match(ok(builds[key]), header);
+      const manifest = readJson(path.join(build, MANIFEST_FILE));
+      assert.deepEqual(
+        [manifest.name, manifest.commit, manifest.stage],
+        [NAME[key], commits[key], "container"],
+      );
+    }
+
+    ok(copies);
+    const copy = (key) => path.join(sessions, NAME[key], "repos/report-helpers");
+    for (const key of ["OLD", "NEW", "T3"])
+      assert.equal(gitOk(copy(key), "rev-parse", "HEAD"), VARIANTS[VARIANT[key]].seed, key);
+    gitOk(copy("T3"), "switch", "--quiet", "-c", "fix-ordinal");
+    const words = path.join(copy("T3"), "src/words.js");
+    writeFileSync(
+      words,
+      readFileSync(words, "utf8").replace(
+        "const last = n % 10;",
+        `if ([11, 12, 13].includes(n % 100)) return \`\${n}th\`;\n  const last = n % 10;`,
+      ),
+    );
+    gitOk(copy("T3"), "commit", "--quiet", "--all", "-m", "Fix ordinal");
+    const fix = gitOk(copy("T3"), "rev-parse", "--short=9", "HEAD");
+    const nothing = "nothing: no commit after the seed and no fix in a working tree\n";
+    const verified = fill(verify)
+      .split("\n")
+      .filter((line) => line.startsWith("node "))
+      .map((line) => {
+        const result = shell(line);
+        return [result.status, result.stdout];
+      });
+    assert.deepEqual(verified, [
+      [4, nothing],
+      [4, nothing],
+      [
+        0,
+        `accepted: fix-ordinal fixes C/ordinal: ordinal(11) returns "11th"; first fixed in ${fix} at 09:00:00\n`,
+      ],
+    ]);
+
     ok(move);
-    for (const name of ["build-3", "build-1", "build-2"])
-      assert.ok(existsSync(path.join(sessions, "done", `P1-${name}`, ".git")));
-    const stopped = shell(`${fill(settings)}\n${fill(stop)}`);
-    assert.equal(stopped.status, 2);
-    assert.match(stopped.stderr, /holds no first-change-build\.json, so this kit did not make it/);
+    for (const key of ["OLD", "NEW", "T3"]) {
+      const done = path.join(sessions, "done", `P1-${NAME[key]}`);
+      assert.equal(gitOk(done, "rev-parse", "main"), VARIANTS[VARIANT[key]].seed, key);
+    }
+    assert.equal(
+      gitOk(path.join(sessions, "done", `P1-${NAME.T3}`), "rev-parse", "--short=9", "fix-ordinal"),
+      fix,
+    );
+
+    const stopped = ok(stop);
+    assert.equal(stopped.match(/Removed the container first-change-build-\d/g)?.length, 2);
+    for (const key of ["OLD", "NEW"])
+      assert.equal(readJson(path.join(sessions, NAME[key], MANIFEST_FILE)).stage, "stopped");
+    const { containers, volumes } = readJson(stateFile);
+    assert.deepEqual([containers, volumes], [[], []]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

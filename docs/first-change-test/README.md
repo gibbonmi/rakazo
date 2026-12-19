@@ -203,7 +203,7 @@ Prepare all three conditions before the person arrives. Each participant gets fr
 
 For each Rakazo build, follow the steps that `start-build.mjs` printed. For the old build:
 
-1. In the build's browser profile, sign up with a placeholder account such as `p1-build-3@example.com`, with the participant's number and the build's name. Never use the participant's own email.
+1. In the build's browser profile, sign out of the last participant's account, then sign up with a placeholder account such as `p1-build-3@example.com`, with the participant's number and the build's name. Never use the participant's own email. Step 4 enables Projects for the newest Space, so this account must be the last one made in the build.
 2. In onboarding, connect the model.
 3. Open **Settings**, then **Labs**, and turn on **Projects**. Skip this step if the build has no such switch.
 4. Enable Projects for the account's Space: `node scripts/first-change/test-kit/start-build.mjs --dir "$SESSIONS/$OLD" --enable-projects`. If the build has no such command, write that in `notes`.
@@ -293,7 +293,7 @@ Use the assist ladder when one stall reaches 120 seconds:
 2. If 120 more seconds pass with no progress event, say the prepared sentence for this step and condition from `$SESSIONS/assists.md`.
 3. If 120 more seconds pass with no progress event, end the condition with the closing line. Its outcome is `unfinished`.
 
-A progress event resets the ladder to its start, also when the person returns to an earlier step. Count assists as you deliver them: each rung you say counts once, however many sentences it has, and each fixed reply counts once. The closing line that ends a condition is not an assist. Write each assist's step and level in `notes`. The Level 2 sentences are in `$SESSIONS/assists.md`.
+A progress event resets the ladder to its start, also when the person returns to an earlier step. Count assists as you deliver them: each rung you say counts once, however many sentences it has, and each fixed reply counts once. The closing line that ends a condition is not an assist. Write each assist's step and level in `notes`; for a fixed reply, write its step and `fixed reply`, such as `accept, fixed reply`. The Level 2 sentences are in `$SESSIONS/assists.md`.
 
 ### When the person says "done", and at 12 minutes
 
@@ -311,6 +311,8 @@ node scripts/first-change/test-kit/verify-accepted.mjs "$SESSIONS/$T3/repos/repo
 The verifier decides, not you. If the line starts with `accepted`, the condition is over. Copy the time it prints into `accepted`, and copy the fault it names into `task`. If the line starts with `changed` or `nothing` after the person says "done", give the fixed reply from the script. The reply counts as one assist. Let the person go on.
 
 At 12 minutes of working time, stop the person and run the verifier once more. A line that starts with `accepted` still counts, with the time it prints.
+
+When two endings fall at once, `accepted` wins over the cap, and the cap wins over the ladder's closing line. A "done" at the cap gets the cap's run of the verifier and no fixed reply.
 
 If the line starts with `verifier error`, the verifier could not answer. That says nothing about the person's work, and it is not an assist. Pause: say "One moment, please.", and note the clock time. Resolve the error. Most often the path is wrong; run the line for this condition again. When the verifier answers, note the clock time, write the pause in `pauses.csv`, and go on as its answer says. If the answer was `accepted`, the condition is over: the commit came before the pause, so the pause takes nothing off the time to it.
 
@@ -357,30 +359,30 @@ mv "$SESSIONS/$T3/repos/report-helpers" "$SESSIONS/done/P<n>-$T3"
 
 Fill one sheet row per person per condition, one stall row per stall, and one pause row per pause. Write clock times as `HH:MM:SS` from the session computer's clock, because the verifier prints commit times on that clock. Do not schedule a session that crosses midnight.
 
-| Sheet column                       | What to write                                                                                                              |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `participant`                      | `P1` to `P5`. Never a name.                                                                                                |
-| `condition`                        | `old`, `new` or `t3`.                                                                                                      |
-| `order_position`                   | `1`, `2` or `3`, from the plan.                                                                                            |
-| `build`                            | The condition's name, a space, then the commit id that `start-build.mjs` printed, or the T3 Code version, mode and folder. |
-| `model`                            | The model and its provider.                                                                                                |
-| `task`                             | The variant and the fault the verifier named, such as `A/plural`. For an `unfinished` session, such as `A/none`.           |
-| `start_state`                      | The value the table in [What is done when the clock starts](#what-is-done-when-the-clock-starts) gives the condition.      |
-| `checks`                           | The checks the tool itself offered: `whitespace` and `repo-tests`, joined by `+`, or `none`.                               |
-| `start`                            | When you finished reading the task.                                                                                        |
-| `first_message_sent`               | When the person first sent the agent a request.                                                                            |
-| `plan_seen`                        | When a plan for the change was first on screen. Empty if none appeared.                                                    |
-| `plan_approved`                    | When the person first approved a plan or a request to act. Empty if never. It may come before `plan_seen`.                 |
-| `change_seen`                      | When the person first had the agent's change in view.                                                                      |
-| `checks_seen`                      | When a test or check result for the change was first on screen, whoever ran it.                                            |
-| `accepted`                         | The time the verifier printed. Empty if it never printed `accepted`.                                                       |
-| `seconds_to_first_accepted_change` | Leave it empty. `summarise.mjs` computes the working time from `start` to `accepted`.                                      |
-| `made_by`                          | `agent`, `hand` or `none`.                                                                                                 |
-| `outcome`                          | `unfinished`, `aided` or `unaided`.                                                                                        |
-| `assists`                          | How many assists you delivered: each rung of the ladder once, each fixed reply once. The closing line is not one.          |
-| `stalls_over_30s`                  | How many stall rows this session has.                                                                                      |
-| `ease_rating`                      | The person's answer from 1 to 7.                                                                                           |
-| `notes`                            | Each assist's step and level, mode changes, and anything else. Quote any cell that contains a comma.                       |
+| Sheet column                       | What to write                                                                                                                          |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `participant`                      | `P1` to `P5`. Never a name.                                                                                                            |
+| `condition`                        | `old`, `new` or `t3`.                                                                                                                  |
+| `order_position`                   | `1`, `2` or `3`, from the plan.                                                                                                        |
+| `build`                            | The condition's name, a space, then the commit id that `start-build.mjs` printed, or the T3 Code version, mode and folder.             |
+| `model`                            | The model and its provider.                                                                                                            |
+| `task`                             | The variant and the fault the verifier named, such as `A/plural`. For an `unfinished` session, such as `A/none`.                       |
+| `start_state`                      | The value the table in [What is done when the clock starts](#what-is-done-when-the-clock-starts) gives the condition.                  |
+| `checks`                           | The checks the tool itself offered: `whitespace` and `repo-tests`, joined by `+`, or `none`.                                           |
+| `start`                            | When you finished reading the task.                                                                                                    |
+| `first_message_sent`               | When the person first sent the agent a request.                                                                                        |
+| `plan_seen`                        | When a plan for the change was first on screen. Empty if none appeared.                                                                |
+| `plan_approved`                    | When the person first approved a plan or a request to act. Empty if never. It may come before `plan_seen`.                             |
+| `change_seen`                      | When the person first had the agent's change in view.                                                                                  |
+| `checks_seen`                      | When a test or check result for the change was first on screen, whoever ran it.                                                        |
+| `accepted`                         | The time the verifier printed. Empty if it never printed `accepted`.                                                                   |
+| `seconds_to_first_accepted_change` | Leave it empty. `summarise.mjs` computes the working time from `start` to `accepted`.                                                  |
+| `made_by`                          | `agent`, `hand` or `none`.                                                                                                             |
+| `outcome`                          | `unfinished`, `aided` or `unaided`.                                                                                                    |
+| `assists`                          | How many assists you delivered: each rung of the ladder once, each fixed reply once. The closing line is not one.                      |
+| `stalls_over_30s`                  | How many stall rows this session has.                                                                                                  |
+| `ease_rating`                      | The person's answer from 1 to 7.                                                                                                       |
+| `notes`                            | Each assist's step and level (`fixed reply` for a fixed reply), mode changes, and anything else. Quote any cell that contains a comma. |
 
 | Stall column               | What to write                                                                                                                 |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |

@@ -5,9 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { EXAMPLE_ROWS } from "./example-rows.test-support.mjs";
 import { VARIANTS } from "./make-practice-repo.mjs";
 import {
-  EXAMPLE_ROWS,
   PAUSE_COLUMNS,
   PLAN,
   parseCsv,

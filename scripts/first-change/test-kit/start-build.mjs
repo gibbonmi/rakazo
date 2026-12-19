@@ -280,8 +280,9 @@ function operatorSteps(manifest, base, clone) {
   const copy = path.join(buildPaths(base).repos, "report-helpers");
   const kit = (file) => shellWord(path.join(clone, "scripts/first-change/test-kit", file));
   return `Before each participant:
-  1. Open http://127.0.0.1:${manifest.ports.web} in this build's own browser profile. Sign up with a
-     placeholder account, such as p1-${manifest.name}@example.com for P1.
+  1. Open http://127.0.0.1:${manifest.ports.web} in this build's own browser profile. Sign out of the
+     last participant's account, then sign up with a placeholder account, such as
+     p1-${manifest.name}@example.com for P1. Step 4 enables Projects for the newest account's Space.
   2. In onboarding, connect the session's model.
   3. Open Settings, then Labs, and turn on Projects. Skip this if the build has no such switch.
   4. Enable Projects for the account's Space:

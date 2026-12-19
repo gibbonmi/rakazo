@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { EXAMPLE_ROWS } from "../first-change/test-kit/example-rows.test-support.mjs";
 import {
-  EXAMPLE_ROWS,
   PAUSE_COLUMNS,
   SHEET_COLUMNS,
   STALL_COLUMNS,

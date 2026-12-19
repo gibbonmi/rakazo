@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { NAMES } from "./build-manifest.mjs";
 import { VARIANTS } from "./make-practice-repo.mjs";
 
 export const SHEET_COLUMNS = [
@@ -39,13 +40,6 @@ export const STALL_COLUMNS = [
   "said",
 ];
 export const PAUSE_COLUMNS = ["participant", "condition", "start", "end", "reason"];
-export const EXAMPLE_ROWS = {
-  sheet:
-    'P0,new,1,build-2 0000000,example-model,A/plural,account+model+projects-on,whitespace+repo-tests,14:05:00,14:06:10,14:07:02,14:07:40,14:09:15,14:09:50,14:11:30,,agent,unaided,0,1,5,"Example row, skipped by summarise.mjs."',
-  stalls:
-    "P0,new,14:10:05,14:10:50,accept,a way to put the change into the repository,asked where to merge",
-  pauses: "P0,new,14:08:00,14:08:30,verifier error: the path named another build",
-};
 
 export const PLAN = {
   P1: ["new A", "old B", "t3 C"],
@@ -70,7 +64,6 @@ const START_STATE = {
 const CHECKS = ["whitespace", "repo-tests"];
 const STEPS = ["open", "add repository", "describe", "plan", "watch", "review", "accept"];
 const DONE_AT_START = { old: [], new: [], t3: ["open", "add repository"] };
-const BUILD_NAMES = ["build-1", "build-2", "build-3"];
 // An approval may come before a plan is seen: the person can approve a request to act, and a
 // plan can follow.
 const MILESTONE_ORDER = [
@@ -190,9 +183,9 @@ function checkSession(row, label) {
   for (const column of ["build", "model", "task", "made_by"])
     if (row[column] === "") fail(`${column} is empty`);
   row.buildName = row.build.split(" ")[0];
-  if (!BUILD_NAMES.includes(row.buildName) || row.build.split(" ").length < 2)
+  if (!NAMES.includes(row.buildName) || row.build.split(" ").length < 2)
     fail(
-      `build must start with ${BUILD_NAMES.slice(0, -1).join(", ")} or ${BUILD_NAMES.at(-1)}, the condition's name, then the commit id or the T3 Code version`,
+      `build must start with ${NAMES.slice(0, -1).join(", ")} or ${NAMES.at(-1)}, the condition's name, then the commit id or the T3 Code version`,
     );
   const variant = plan[position].split(" ")[1];
   const task = /^([A-Z])\/(.+)$/.exec(row.task);
