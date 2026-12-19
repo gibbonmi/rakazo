@@ -179,14 +179,14 @@ function movedOnSince(
 export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
   const { task, candidate, turn } = facts;
   if (task.archivedAt || task.status === "archived") return "archived";
+  if (turn.kind === "asking") return "asking";
+  const plan = currentPlan(facts);
+  if (turn.kind === "working") return plan?.mayWrite ? "working" : "planning";
   if (task.status === "interrupted") return "interrupted";
   if (task.status === "drifted") return "drifted";
-  if (turn.kind === "asking") return "asking";
   if (facts.checks.some((check) => check.status === "queued" || check.status === "running")) {
     return "checking";
   }
-  const plan = currentPlan(facts);
-  if (turn.kind === "working") return plan?.mayWrite ? "working" : "planning";
   if (turn.kind === "failed" && !movedOnSince(facts, plan, turn.endedAt)) return "failed";
   // A new draft outranks an earlier candidate's results.
   if (plan && !plan.approved) return "plan_ready";

@@ -1125,6 +1125,59 @@ describePostgres(
       }).toEqual({ list: true, detail: true });
     });
 
+    const statusAndPending = async (ctx: Awaited<ReturnType<typeof seedChangedTask>>) => {
+      const detail = await ctx.client.devWorkspace.tasks.get({ taskId: ctx.taskId });
+      const listed = await ctx.client.devWorkspace.tasks.list({ projectId: ctx.project.id });
+      return {
+        status: detail.status,
+        list: listed.find((task) => task.id === ctx.taskId)?.hasPendingApproval,
+        detail: detail.hasPendingApproval,
+      };
+    };
+
+    it("hands the turn to the person when the agent asks on a drifted task, and back on the answer", async () => {
+      const ctx = await seedChangedTask();
+      const { taskId, client, send, settleRun, taskRow, editOnDisk, expectPhase } = ctx;
+      await send(taskId, "Also label exabytes.");
+      const { threadId } = await taskRow(taskId);
+      const parent = await newestRun(threadId);
+      await askPerson(parent);
+      await editOnDisk(taskId);
+      await expectPhase(taskId, "asking");
+      expect(await statusAndPending(ctx)).toEqual({ status: "drifted", list: true, detail: true });
+
+      const question = await runAsSystem("read the question card", () =>
+        system.message.findFirstOrThrow({ where: { threadId, runId: parent.id, role: "bot" } }),
+      );
+      await client.threads.answer({
+        devTaskId: taskId,
+        runId: parent.id,
+        messageId: question.id,
+        answer: "formatter",
+      });
+      await expectPhase(taskId, "working");
+      await settleRun(taskId, "completed");
+      await expectPhase(taskId, "drifted");
+    });
+
+    it("keeps the turn with the agent while it works on a drifted task", async () => {
+      const ctx = await seedChangedTask();
+      const { taskId, send, settleRun, editOnDisk, expectPhase } = ctx;
+      await editOnDisk(taskId);
+      await expectPhase(taskId, "drifted");
+      await send(taskId, "Read the formatter again.");
+      await expectPhase(taskId, "working");
+      await settleRun(taskId, "running");
+      await expectPhase(taskId, "working");
+      expect(await statusAndPending(ctx)).toEqual({
+        status: "drifted",
+        list: false,
+        detail: false,
+      });
+      await settleRun(taskId, "completed");
+      await expectPhase(taskId, "drifted");
+    });
+
     it("hands the turn to the same side as the task chat for every mix of runs", async () => {
       const ctx = await seedTaskList();
       const { client, createTask, taskRow, ownerActor, bot, space } = ctx;
