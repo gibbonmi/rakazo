@@ -87,27 +87,28 @@ export function projectToCreate(repository: RailRepository) {
   return { name, repositoryKey: repository.key, defaultBaseRef: repository.branch };
 }
 
-export type SetupLine = {
-  kind: "env" | "command";
-  text: string;
-  substitution?: { value: string; displayAs: string };
-};
+export type SetupLine =
+  | { kind: "env"; text: string }
+  | { kind: "command"; before: string; space: { id: string; name: string }; after: string }
+  | { kind: "eligibility" };
 
 export function setupLines(
   capabilities: DevWorkspaceCapabilities,
   space: { id: string; name: string } | undefined,
 ): SetupLine[] {
   const lines: SetupLine[] = [];
-  const allowedButNoRepositoryListed =
-    capabilities.spaceAllowed && capabilities.authorizedRepositories.length === 0;
-  if (!capabilities.workspaceConfigured || allowedButNoRepositoryListed) {
+  if (!capabilities.workspaceConfigured) {
     lines.push({ kind: "env", text: "RAKAZO_WORKSPACE_ROOTS=/path/to/your/repository" });
+  } else if (capabilities.spaceAllowed && capabilities.authorizedRepositories.length === 0) {
+    lines.push({ kind: "eligibility" });
   }
   if (!capabilities.spaceAllowed && space) {
     lines.push({
       kind: "command",
-      text: `pnpm --filter @rakazo/api exec node --env-file="$PWD/.env" --import tsx src/cli/admin.ts space projects ${space.id} enable`,
-      substitution: { value: space.id, displayAs: space.name },
+      before:
+        'pnpm --filter @rakazo/api exec node --env-file="$PWD/.env" --import tsx src/cli/admin.ts space projects ',
+      space,
+      after: " enable",
     });
   }
   return lines;

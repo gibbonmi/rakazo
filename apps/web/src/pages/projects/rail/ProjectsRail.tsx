@@ -42,18 +42,42 @@ function TaskRow({
   );
 }
 
-function SetupText({ line }: { line: SetupLine }) {
-  if (!line.substitution) return line.text;
-  const { value, displayAs } = line.substitution;
-  const at = line.text.indexOf(value);
+function SetupCard({ line }: { line: Exclude<SetupLine, { kind: "eligibility" }> }) {
+  const { t } = useLingui();
+  const name = line.kind === "env" ? t`Copy setting` : t`Copy command`;
   return (
-    <>
-      {line.text.slice(0, at)}
-      <var className="rounded-sm bg-accent px-1 font-sans text-foreground not-italic">
-        {displayAs}
-      </var>
-      {line.text.slice(at + value.length)}
-    </>
+    <div className="rounded-lg border border-sidebar-border">
+      <div className="flex items-center justify-between gap-2 ps-2.5">
+        <span className="font-mono text-caption text-faint-foreground">
+          {line.kind === "env" ? ".env" : "$"}
+        </span>
+        <IconTooltip label={name}>
+          <CopyButton
+            text={line.kind === "env" ? line.text : `${line.before}${line.space.id}${line.after}`}
+            label={name}
+            iconOnly
+          />
+        </IconTooltip>
+      </div>
+      <code className="block px-2.5 pb-2 font-mono text-caption wrap-anywhere">
+        {line.kind === "env" ? (
+          line.text
+        ) : (
+          <>
+            {line.before}
+            <var className="rounded-sm bg-accent px-1 font-sans text-foreground not-italic">
+              {line.space.name}
+            </var>
+            {line.after}
+          </>
+        )}
+      </code>
+      {line.kind === "env" ? (
+        <p className="px-2.5 pb-2 text-caption text-muted-foreground">
+          <Trans>Restart the API and worker.</Trans>
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -171,29 +195,18 @@ export function ProjectsRail({
           />
         ))
       )}
-      {setup.map((line) => {
-        const name = line.kind === "env" ? t`Copy setting` : t`Copy command`;
-        return (
-          <div key={line.kind} className="rounded-lg border border-sidebar-border">
-            <div className="flex items-center justify-between gap-2 ps-2.5">
-              <span className="font-mono text-caption text-faint-foreground">
-                {line.kind === "env" ? ".env" : "$"}
-              </span>
-              <IconTooltip label={name}>
-                <CopyButton text={line.text} label={name} iconOnly />
-              </IconTooltip>
-            </div>
-            <code className="block px-2.5 pb-2 font-mono text-caption wrap-anywhere">
-              <SetupText line={line} />
-            </code>
-            {line.kind === "env" ? (
-              <p className="px-2.5 pb-2 text-caption text-muted-foreground">
-                <Trans>Restart the API and worker.</Trans>
-              </p>
-            ) : null}
-          </div>
-        );
-      })}
+      {setup.map((line) =>
+        line.kind === "eligibility" ? (
+          <p key={line.kind} className="px-2 text-caption text-muted-foreground">
+            <Trans>
+              A Git repository shows here once it has a commit and is in a folder this server may
+              open.
+            </Trans>
+          </p>
+        ) : (
+          <SetupCard key={line.kind} line={line} />
+        ),
+      )}
     </aside>
   );
 }

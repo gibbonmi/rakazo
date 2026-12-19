@@ -529,6 +529,17 @@ describe("The Projects frame", () => {
     Reflect.deleteProperty(navigator, "clipboard");
   });
 
+  it("says what a repository needs, and offers no setting, when the folder is set but lists none", async () => {
+    answer("devWorkspace/capabilities", { ...sampleCapabilities, authorizedRepositories: [] });
+    answer("devWorkspace/projects/list", []);
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects");
+
+    expect(rail().textContent).toContain("once it has a commit");
+    expect(control("Copy setting", rail())).toBeUndefined();
+    expect(rail().textContent).not.toContain("Restart");
+  });
+
   it("creates a task in the repository it was asked from, keeping the words over a failed attempt", async () => {
     answer("devWorkspace/projects/list", [sampleProject, secondProject]);
     const created: DevTaskDetail = {

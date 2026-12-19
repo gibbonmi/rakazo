@@ -50,6 +50,7 @@ describe("repositories not opened yet", () => {
       ["docs-site", null],
     ]);
   });
+
 });
 
 describe("setup lines", () => {
@@ -65,9 +66,9 @@ describe("setup lines", () => {
     expect(setupLines(unconfigured, space).map((line) => line.kind)).toEqual(["env", "command"]);
   });
 
-  it("asks for a repository root when everything is on but no repository is listed", () => {
+  it("says what a repository needs, not a setting, when roots are set but none is listed", () => {
     const empty = { ...unconfigured, workspaceConfigured: true, spaceAllowed: true };
-    expect(setupLines(empty, space).map((line) => line.kind)).toEqual(["env"]);
+    expect(setupLines(empty, space).map((line) => line.kind)).toEqual(["eligibility"]);
   });
 
   it("asks only for the command when roots are set and the Space has Projects off", () => {
