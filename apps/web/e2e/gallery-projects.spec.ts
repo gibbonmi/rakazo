@@ -1,4 +1,5 @@
-import { writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 import type { Page, TestInfo } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import type { TaskPhase } from "../src/pages/projects/task-phase";
@@ -8,6 +9,11 @@ import { SETUP_FIXTURES, TASK_PHASE_FIXTURES } from "./fixtures/projects-fixture
 import { captureScreenshot } from "./helpers/helpers";
 
 test.use({ viewport: { width: 1440, height: 900 } });
+
+const OTHER_TABS = [
+  { id: "changes", name: /^Changes/ },
+  { id: "checks", name: "Checks" },
+] as const;
 
 const SETUP_TEXT: Record<SetupState, string> = {
   "space-not-enabled": "Development workspaces are disabled by this Space policy.",
@@ -23,17 +29,31 @@ for (const theme of ["dark", "light"] as const) {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
 
+    const looks = new Map<string, TaskPhase[]>();
     for (const phase of TASK_PHASES) {
       const scenario = `projects-task-${phase}`;
       await open(page, scenario, theme);
       await settledTask(page, phase);
-      await picture(page, testInfo, scenario, theme);
+      const pictures = [await picture(page, testInfo, scenario, theme)];
       await writeFile(
         testInfo.outputPath(`${scenario}.json`),
         `${JSON.stringify({ waitingFor: TASK_PHASE_TURN[phase], ...(await visibleForm(page)) }, null, 2)}\n`,
       );
+      const tabs = TASK_PHASE_FIXTURES[phase].task.archivedAt ? [] : OTHER_TABS;
+      for (const { id, name } of tabs) {
+        const tab = inspector(page).getByRole("tab", { name });
+        await tab.click();
+        await expect(tab).toHaveAttribute("aria-selected", "true");
+        pictures.push(await picture(page, testInfo, `${scenario}-${id}`, theme));
+      }
+      const look = pictures.join(" ");
+      looks.set(look, [...(looks.get(look) ?? []), phase]);
       expect(errors, scenario).toEqual([]);
     }
+    expect(
+      [...looks.values()].filter((phases) => phases.length > 1),
+      "task phases that look the same on every tab",
+    ).toEqual([]);
 
     for (const state of Object.keys(SETUP_FIXTURES) as SetupState[]) {
       const scenario = `projects-setup-${state}`;
@@ -94,11 +114,13 @@ async function settledTask(page: Page, phase: TaskPhase) {
 async function picture(page: Page, testInfo: TestInfo, scenario: string, theme: "dark" | "light") {
   await page.evaluate(() => document.fonts.ready);
   await captureScreenshot(page, testInfo, `${scenario}-${theme}`);
+  const png = await readFile(testInfo.outputPath(`${scenario}-${theme}.png`));
   await writeFile(
     testInfo.outputPath(`${scenario}.txt`),
     // biome-ignore lint/performance/useDomNodeTextContent: only text a reader can see counts
     await page.evaluate(() => document.body.innerText),
   );
+  return createHash("sha256").update(png).digest("hex");
 }
 
 async function visibleForm(page: Page) {

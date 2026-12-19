@@ -99,7 +99,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const catalog = value("--catalog")[0] ?? DEFAULT_CATALOG;
   const prefixes = value("--prefix").length ? value("--prefix") : DEFAULT_PREFIXES;
   if (!existsSync(path.resolve(root, catalog))) {
-    console.error(`No message template at ${catalog}. Run \`pnpm intl:extract\` first.`);
+    console.error(
+      `No message template at ${catalog}. Run \`pnpm exec lingui extract-template\` first.`,
+    );
     process.exit(1);
   }
   const result = pathWords({

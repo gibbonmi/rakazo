@@ -162,6 +162,14 @@ On a screen on the first-change path or one that shows an agent, also answer the
 questions that apply to its step and to the state it shows: an empty first screen has no result
 to review. Capture the agent in each live state it can be in on that screen (working, waiting for
 the person, stuck, finished) and check that each one reads differently without colour alone.
+A Projects task's `phase` names its state:
+
+| State                  | Phases                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------- |
+| working                | `planning`, `working`, `checking`                                               |
+| waiting for the person | `new`, `plan_ready`, `asking`, `stopped`, `changed`, `check_failed`, `verified` |
+| stuck                  | `failed`, `check_interrupted`, `interrupted`, `drifted`                         |
+| finished               | `archived` (and `accepted`, when the accept step adds it)                       |
 
 For every word of chrome copy (the interface's own words, not the content it shows) you removed,
 name the signifier or live state that now does its job and point to it in the screenshot. For
