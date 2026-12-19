@@ -4385,6 +4385,8 @@ model DevTaskCandidate {
   planVersion         Int
   baseCommit          String
   treeDigest          String
+  /// The Git tree the workspace was captured as; accept commits exactly this tree.
+  treeId              String?
   patchText           String            @db.Text
   changedFiles        Json              @default("[]")
   summary             String?

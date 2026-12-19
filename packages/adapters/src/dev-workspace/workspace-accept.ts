@@ -90,6 +90,7 @@ export async function acceptDevTaskCandidate(
       baseCommit: candidate.baseCommit,
       patchText: candidate.patchText,
       treeDigest: candidate.treeDigest,
+      treeId: candidate.treeId,
       title: task.title,
       botName: task.bot.name,
       createdAt: candidate.createdAt,

@@ -563,6 +563,7 @@ interface BuiltTempIndexSnapshot {
   tempDir: string;
   tempIndex: string;
   treeDigest: string;
+  treeId: string;
   patchText: string;
   changedFiles: DevCandidateFile[];
 }
@@ -640,11 +641,13 @@ async function buildTempIndexSnapshot(input: {
       }
     }
     const treeDigest = hash.digest("hex");
+    const { stdout: treeId } = await execGit(input.worktreePath, ["write-tree"], { extraEnv });
     const changedFiles = parseUnifiedPatchFiles(diffStdout);
     return {
       tempDir,
       tempIndex,
       treeDigest,
+      treeId: treeId.trim(),
       patchText: diffStdout,
       changedFiles,
     };
@@ -660,6 +663,7 @@ export async function captureWorkspaceSnapshot(input: {
   extraSecrets?: readonly string[];
 }): Promise<{
   treeDigest: string;
+  treeId: string;
   patchText: string;
   changedFiles: DevCandidateFile[];
 }> {
@@ -667,6 +671,7 @@ export async function captureWorkspaceSnapshot(input: {
   try {
     return {
       treeDigest: built.treeDigest,
+      treeId: built.treeId,
       patchText: built.patchText,
       changedFiles: built.changedFiles,
     };

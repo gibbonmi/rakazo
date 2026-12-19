@@ -79,6 +79,7 @@ async function setup(edit?: (worktree: string) => void) {
     baseCommit: head,
     patchText: snapshot.patchText,
     treeDigest: snapshot.treeDigest,
+    treeId: snapshot.treeId,
     title: "Add a thing",
     botName: "Engineer",
     createdAt: new Date("2026-01-02T03:04:05.678Z"),
@@ -179,6 +180,46 @@ describe("accepting a task change into the person's repository", () => {
     }
     await expect(accept({ ...candidate, patchText: "" })).rejects.toThrow(/no file differences/);
     expect(refs(repoPath)).toBe(before);
+  });
+
+  it("refuses a diff whose tree differs from the captured one where the digest cannot tell", async () => {
+    const { worktree, head, candidate } = await setup((tree) =>
+      writeFileSync(path.join(tree, "hello.txt"), "hello\n"),
+    );
+    const snap = () => captureWorkspaceSnapshot({ worktreePath: worktree, baseCommit: head });
+    chmodSync(path.join(worktree, "hello.txt"), 0o755);
+    const executable = await snap();
+    expect(executable.treeDigest).toBe(candidate.treeDigest);
+    await expect(accept({ ...candidate, patchText: executable.patchText })).rejects.toThrow(
+      /cannot be rebuilt exactly/,
+    );
+    await expect(accept({ ...candidate, treeId: null })).rejects.toThrow(/made again/);
+  });
+
+  it("tells a moved submodule pointer from a removed submodule", async () => {
+    const { root, repoPath, candidate } = await setup();
+    const sub = path.join(root, "sub");
+    mkdirSync(sub);
+    git(sub, ["init", "-q", "-b", "main"]);
+    git(sub, ["commit", "-q", "--allow-empty", "-m", "sub initial"]);
+    git(repoPath, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "dep"]);
+    git(repoPath, ["commit", "-qm", "add submodule"]);
+    const baseCommit = git(repoPath, ["rev-parse", "HEAD"]);
+    const worktree = path.join(root, "task-with-submodule");
+    git(repoPath, ["worktree", "add", "-q", "--detach", worktree, baseCommit]);
+    git(worktree, ["-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q"]);
+    const snap = () => captureWorkspaceSnapshot({ worktreePath: worktree, baseCommit });
+
+    git(path.join(worktree, "dep"), ["commit", "-q", "--allow-empty", "-m", "next"]);
+    const moved = await snap();
+    rmSync(path.join(worktree, "dep"), { recursive: true });
+    const removed = await snap();
+    expect(moved.treeDigest).toBe(removed.treeDigest);
+
+    await expect(accept({ ...candidate, baseCommit, ...moved })).resolves.toBeDefined();
+    await expect(
+      accept({ ...candidate, baseCommit, ...removed, patchText: moved.patchText }),
+    ).rejects.toThrow(/cannot be rebuilt exactly/);
   });
 
   it("refuses a binary file, which the saved diff does not carry", async () => {

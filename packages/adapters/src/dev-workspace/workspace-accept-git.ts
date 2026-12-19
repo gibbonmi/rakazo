@@ -102,6 +102,8 @@ export async function buildAcceptedCommit(input: {
   baseCommit: string;
   patchText: string;
   treeDigest: string;
+  /** The tree captured from the workspace that was reviewed; null for older candidates. */
+  treeId: string | null;
   title: string;
   botName: string;
   createdAt: Date;
@@ -110,6 +112,12 @@ export async function buildAcceptedCommit(input: {
     throw new ClientError(
       "CONFLICT",
       "This change has no file differences, so there is nothing to accept.",
+    );
+  }
+  if (!input.treeId) {
+    throw new ClientError(
+      "CONFLICT",
+      "This change was saved by an older version of Rakazo, which did not record its exact files, so it cannot be accepted. Ask for the change to be made again, then accept it.",
     );
   }
   const scratch = mkdtempSync(path.join(os.tmpdir(), "rakazo-dev-accept-"));
@@ -129,7 +137,10 @@ export async function buildAcceptedCommit(input: {
     });
     const { stdout: treeOutput } = await execGit(input.repoPath, ["write-tree"], { extraEnv });
     const tree = treeOutput.trim();
-    if ((await digestTree(input.repoPath, input.baseCommit, tree)) !== input.treeDigest) {
+    if (
+      tree !== input.treeId ||
+      (await digestTree(input.repoPath, input.baseCommit, tree)) !== input.treeDigest
+    ) {
       throw notReproducible();
     }
 
