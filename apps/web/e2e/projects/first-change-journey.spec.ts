@@ -40,9 +40,6 @@ test.skip(
   "run through pnpm test:e2e, which provides the database and the workspace roots",
 );
 
-// The job a first-time engineer does: open the app, add a repository, describe a change, see the
-// plan, watch the work, read the diff and the checks, then take the change. Each step is captured
-// in both themes so a redesign can be compared against it.
 test("a first change goes from an empty app to the engineer's repository", async ({
   page,
   projectsApi,
@@ -155,7 +152,6 @@ test("a first change goes from an empty app to the engineer's repository", async
   const patch = await readFile(await (await download).path(), "utf8");
   await capture(page, testInfo, "15-patch-exported");
 
-  // Today the change reaches the repository only by hand, outside the app.
   const patchFile = testInfo.outputPath("first-change.patch");
   await writeFile(patchFile, patch);
   expect(await git(repository.path, "status", "--porcelain")).toBe("");
@@ -172,7 +168,6 @@ function conversation(page: Page) {
 }
 
 async function capture(page: Page, testInfo: TestInfo, name: string) {
-  // The words on screen at this step, so the count can be compared across designs.
   await writeFile(
     testInfo.outputPath(`${name}.txt`),
     // biome-ignore lint/performance/useDomNodeTextContent: only text a reader can see is counted
@@ -196,7 +191,6 @@ async function enableProjectsAsOperator(spaceId: string) {
     [...admin, "space", "projects", spaceId, "enable", "--json"],
     { timeout: 60_000 },
   );
-  // Startup logs may precede the result, which is the last line.
   expect(JSON.parse(stdout.trim().split("\n").at(-1)!)).toMatchObject({ spaceId, enabled: true });
 }
 

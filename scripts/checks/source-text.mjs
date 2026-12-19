@@ -1,8 +1,3 @@
-/**
- * Blanks comments, and string and template text unless `keepStrings`, keeping every character's
- * position so a match in the result points at the same place in the source. Prose is never
- * mistaken for code, and a quote inside a comment never starts a string.
- */
 export function stripCommentsAndStrings(source, { keepStrings = false } = {}) {
   const text = (ch) => (keepStrings || ch === "\n" ? ch : " ");
   let out = "";
@@ -52,7 +47,6 @@ export function stripCommentsAndStrings(source, { keepStrings = false } = {}) {
       continue;
     }
     if (ch === "`") {
-      // Blank template literal text while keeping `${ ... }` expressions intact.
       out += text(ch);
       i += 1;
       while (i < source.length && source[i] !== "`") {
