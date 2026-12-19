@@ -15,7 +15,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   acceptedBranchNames,
   buildAcceptedCommit,
-  configHooksOffEnv,
   deleteAcceptedBranch,
   placeAcceptedBranch,
   readAcceptedRefState,
@@ -488,8 +487,5 @@ describe("accepting a task change into the person's repository", () => {
     const { commit, ref } = await accept(candidate);
     await deleteAcceptedBranch({ repoPath, ref, commit, candidateId: CANDIDATE_ID });
     expect(existsSync(marker)).toBe(false);
-
-    const off = await configHooksOffEnv(repoPath);
-    expect(git(repoPath, ["config", "--bool", "hook.Planted guard.v2.enabled"], off)).toBe("false");
   });
 });

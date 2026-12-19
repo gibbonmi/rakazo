@@ -26,30 +26,6 @@ function acceptedCommitIdentity(botName: string): { name: string; email: string 
   return { name, email: "bot@rakazo.invalid" };
 }
 
-// Git 2.54 also runs hooks defined in config (hook.<name>.command), which core.hooksPath does not
-// reach. Each one is turned off by name, through environment config so that any name survives.
-export async function configHooksOffEnv(repoPath: string): Promise<Record<string, string>> {
-  const pattern = "^hook\\..*\\.(command|event)$";
-  const listed = await execGit(repoPath, [
-    "config",
-    "-z",
-    "--name-only",
-    "--get-regexp",
-    pattern,
-  ]).catch((error: { code?: unknown }) => {
-    if (error.code === 1) return { stdout: "" }; // Nothing matched.
-    throw error;
-  });
-  const keys = listed.stdout.split("\0").filter(Boolean);
-  const names = [...new Set(keys.map((key) => key.slice("hook.".length, key.lastIndexOf("."))))];
-  const env: Record<string, string> = { GIT_CONFIG_COUNT: String(names.length) };
-  for (const [index, name] of names.entries()) {
-    env[`GIT_CONFIG_KEY_${index}`] = `hook.${name}.enabled`;
-    env[`GIT_CONFIG_VALUE_${index}`] = "false";
-  }
-  return env;
-}
-
 function notReproducible(): ClientError {
   return new ClientError(
     "CONFLICT",
@@ -122,10 +98,7 @@ export async function buildAcceptedCommit(input: {
   try {
     const patchFile = path.join(scratch, "candidate.patch");
     writeFileSync(patchFile, input.patchText, "utf8");
-    const extraEnv = {
-      ...(await configHooksOffEnv(input.repoPath)),
-      GIT_INDEX_FILE: path.join(scratch, "index"),
-    };
+    const extraEnv = { GIT_INDEX_FILE: path.join(scratch, "index") };
     await execGit(input.repoPath, ["read-tree", input.baseCommit], { extraEnv });
     await execGit(input.repoPath, ["apply", "--cached", "--whitespace=nowarn", patchFile], {
       extraEnv,
@@ -358,7 +331,6 @@ async function createBranch(input: {
   // The reflog records a committer, which would otherwise be guessed from the machine.
   const identity = acceptedCommitIdentity(input.botName);
   const extraEnv = {
-    ...(await configHooksOffEnv(input.repoPath)),
     GIT_COMMITTER_NAME: identity.name,
     GIT_COMMITTER_EMAIL: identity.email,
   };
@@ -474,9 +446,7 @@ export async function deleteAcceptedBranch(input: {
     );
   }
   try {
-    await execGit(input.repoPath, ["update-ref", "--no-deref", "-d", input.ref, input.commit], {
-      extraEnv: await configHooksOffEnv(input.repoPath),
-    });
+    await execGit(input.repoPath, ["update-ref", "--no-deref", "-d", input.ref, input.commit]);
   } catch (error) {
     if ((await readAcceptedRefState(input)) === "gone") return;
     if (gitRefused(error)) throw moved();

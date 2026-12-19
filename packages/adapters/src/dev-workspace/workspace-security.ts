@@ -87,9 +87,43 @@ const CREDENTIAL_TEXT_PATTERNS: readonly RegExp[] = [
   /\b(Bearer\s+[A-Za-z0-9._-]{24,})\b/,
 ];
 
+// All events Git documents, not just those our commands fire: choosing per event fails open.
+// Git 2.56 and later run no hook for an event switched off here; earlier versions ignore it.
+const GIT_HOOK_EVENTS: readonly string[] = [
+  "applypatch-msg",
+  "pre-applypatch",
+  "post-applypatch",
+  "pre-commit",
+  "pre-merge-commit",
+  "prepare-commit-msg",
+  "commit-msg",
+  "post-commit",
+  "pre-rebase",
+  "post-checkout",
+  "post-merge",
+  "pre-push",
+  "pre-receive",
+  "update",
+  "proc-receive",
+  "post-receive",
+  "post-update",
+  "reference-transaction",
+  "push-to-checkout",
+  "pre-auto-gc",
+  "post-rewrite",
+  "sendemail-validate",
+  "fsmonitor-watchman",
+  "p4-changelist",
+  "p4-prepare-changelist",
+  "p4-post-changelist",
+  "p4-pre-submit",
+  "post-index-change",
+];
+
 const SAFE_GIT_CONFIG_ARGS: readonly string[] = [
   "-c",
   "core.hooksPath=/dev/null",
+  ...GIT_HOOK_EVENTS.flatMap((event) => ["-c", `hook.${event}.enabled=false`]),
   "-c",
   "core.fsmonitor=false",
   "-c",

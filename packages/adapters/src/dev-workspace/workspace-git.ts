@@ -99,6 +99,36 @@ function writeRegularFileBytesNoFollow(
   }
 }
 
+/**
+ * safeGitEnv plus environment config turning off, by name, each hook declared in the repository's
+ * Git config: Git 2.54 and later run those whatever core.hooksPath says. Names travel in the
+ * environment so that any name survives.
+ */
+async function gitEnvWithoutConfigHooks(
+  repoOrWorktreePath: string,
+  extraEnv: Record<string, string> | undefined,
+  timeout: number,
+): Promise<NodeJS.ProcessEnv> {
+  const env = safeGitEnv(extraEnv);
+  const pattern = "^hook\\..*\\.(command|event)$";
+  const listed = await execFileAsync(
+    "git",
+    safeGitArgs(repoOrWorktreePath, ["config", "-z", "--name-only", "--get-regexp", pattern]),
+    { env, timeout },
+  ).catch((error: { code?: unknown }) => {
+    if (error.code === 1) return { stdout: "" }; // Nothing matched.
+    throw error;
+  });
+  const keys = listed.stdout.split("\0").filter(Boolean);
+  const names = [...new Set(keys.map((key) => key.slice("hook.".length, key.lastIndexOf("."))))];
+  env.GIT_CONFIG_COUNT = String(names.length);
+  for (const [index, name] of names.entries()) {
+    env[`GIT_CONFIG_KEY_${index}`] = `hook.${name}.enabled`;
+    env[`GIT_CONFIG_VALUE_${index}`] = "false";
+  }
+  return env;
+}
+
 export async function execGit(
   repoOrWorktreePath: string,
   args: readonly string[],
@@ -108,27 +138,33 @@ export async function execGit(
     literalPathspecs?: boolean;
   } = {},
 ): Promise<{ stdout: string; stderr: string }> {
+  const timeout = options.timeoutMs ?? 20_000;
   const { stdout, stderr } = await execFileAsync(
     "git",
     safeGitArgs(repoOrWorktreePath, args, { literalPathspecs: options.literalPathspecs }),
     {
-      env: safeGitEnv(options.extraEnv),
-      timeout: options.timeoutMs ?? 20_000,
+      env: await gitEnvWithoutConfigHooks(repoOrWorktreePath, options.extraEnv, timeout),
+      timeout,
       maxBuffer: 8 * 1024 * 1024,
     },
   );
   return { stdout, stderr };
 }
 
-function execGitWithStdin(
+async function execGitWithStdin(
   repoOrWorktreePath: string,
   args: readonly string[],
   stdinText: string,
   options: { timeoutMs?: number; extraEnv?: Record<string, string> } = {},
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const env = await gitEnvWithoutConfigHooks(
+    repoOrWorktreePath,
+    options.extraEnv,
+    options.timeoutMs ?? 15_000,
+  );
   return new Promise((resolve, reject) => {
     const child = spawn("git", safeGitArgs(repoOrWorktreePath, args), {
-      env: safeGitEnv(options.extraEnv),
+      env,
       stdio: ["pipe", "pipe", "pipe"],
     });
     const stdoutChunks: Buffer[] = [];

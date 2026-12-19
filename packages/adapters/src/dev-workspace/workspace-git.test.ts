@@ -408,6 +408,68 @@ describe("dev-workspace security and real git operations", () => {
     await removeTaskWorktree(repoPath, worktreePath);
   });
 
+  it("runs no hook declared in Git config while it sets up, edits, captures and removes a workspace", async () => {
+    const rootsDir = makeTempDir("rakazo-roots-");
+    const stateDir = makeTempDir("rakazo-state-");
+    const { repoPath, head } = createSampleGitRepo(rootsDir, "config-hooks-repo");
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, { cwd, env: safeGitEnv(), encoding: "utf8", stdio: "pipe" });
+    const [major, minor] = (/(\d+)\.(\d+)/.exec(git(repoPath, "version")) ?? [])
+      .slice(1)
+      .map(Number);
+    const gitAtLeast = (wantMajor: number, wantMinor: number) =>
+      major! > wantMajor || (major === wantMajor && minor! >= wantMinor);
+
+    const marker = path.join(stateDir, "hook-ran.txt");
+    const events = ["post-checkout", "post-index-change", "reference-transaction"];
+    const hookConfig = (name: string) =>
+      [
+        `[hook "${name}"]`,
+        `\tcommand = echo ${name} >> '${marker}' #`,
+        ...events.map((event) => `\tevent = ${event}`),
+      ].join("\n");
+    writeFileSync(path.join(stateDir, "repo-hooks.inc"), hookConfig("Planted guard.v2"));
+    git(repoPath, "config", "include.path", path.join(stateDir, "repo-hooks.inc"));
+    // Git before 2.56 has no switch for a hook only a linked worktree's config includes.
+    if (gitAtLeast(2, 56)) {
+      const included = path.join(stateDir, "worktree-hooks.inc");
+      writeFileSync(included, hookConfig("worktree only"));
+      git(repoPath, "config", "includeIf.gitdir:**/worktrees/**.path", included);
+    }
+
+    // Git 2.54 and later run these hooks for an ordinary command; older Git ignores the keys.
+    git(repoPath, "worktree", "add", "-q", "--detach", path.join(stateDir, "probe"), head);
+    const fired = existsSync(marker) ? readFileSync(marker, "utf8") : "";
+    expect(fired.includes("Planted guard.v2")).toBe(gitAtLeast(2, 54));
+    expect(fired.includes("worktree only")).toBe(gitAtLeast(2, 56));
+    git(repoPath, "worktree", "remove", "--force", path.join(stateDir, "probe"));
+    rmSync(marker, { force: true });
+
+    const worktreePath = await ensureTaskWorktree({
+      stateDir,
+      spaceId: "space-1",
+      taskId: "task-config-hooks",
+      generation: 1,
+      repoPath,
+      baseCommit: head,
+    });
+    await applyWorkspaceFileEdit({
+      worktreePath,
+      relativePath: "src/added.mjs",
+      writeScope: ["src/"],
+      content: "export const added = true;\n",
+    });
+    await listWorkspaceFiles({ repoPath, worktreePath, baseCommit: head });
+    const snapshot = await captureWorkspaceSnapshot({ worktreePath, baseCommit: head });
+    await prepareCleanCandidateArchiveEntries({
+      worktreePath,
+      baseCommit: head,
+      expectedTreeDigest: snapshot.treeDigest,
+    });
+    await removeTaskWorktree(repoPath, worktreePath);
+    expect(existsSync(marker) ? readFileSync(marker, "utf8") : "").toBe("");
+  });
+
   it("isolates parallel task worktrees, skips tracked symlinks in clean candidate archives, and verifies anchored feedback", async () => {
     const rootsDir = makeTempDir("rakazo-roots-");
     const stateDir = makeTempDir("rakazo-state-");
