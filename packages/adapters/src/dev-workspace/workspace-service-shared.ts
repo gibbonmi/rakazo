@@ -86,7 +86,7 @@ export async function withTaskWriterLease<T>(
       taskWriterLeaseKey(taskId),
       { ttlMs: deps.config.leaseTtlMs ?? TASK_WRITER_LEASE_TTL_MS },
       async (lease) => {
-        await interruptChecksLeftByEarlierWriter(deps, taskId);
+        await interruptChecksLeftByEarlierWriter(deps, taskId, lease);
         return work(lease);
       },
     );

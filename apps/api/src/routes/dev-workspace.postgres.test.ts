@@ -16,6 +16,7 @@ import {
   returnHelperOutcome,
   runDevTaskCheck,
   SpaceMemoryProviderResolver,
+  saveDevPlanRevision,
 } from "@rakazo/adapters";
 import type { Actor, DevRecoveryAction, DevTaskPhase } from "@rakazo/contracts";
 import { RunStatus } from "@rakazo/contracts";
@@ -1306,6 +1307,81 @@ describePostgres(
         { phase: "checking", latestCheckStatus: "running" },
         { phase: "changed", latestCheckStatus: "passed" },
       ]);
+    });
+
+    it("settles a check an earlier writer left running on a refused ignored edit, and says so", async () => {
+      const { taskId, candidate, client, project, recordCheck, edit } = await seedChangedTask();
+      const staleCheck = await recordCheck(taskId, candidate.id, "test", "running");
+
+      const whenTold: { phase?: string; latestCheckStatus?: string | null }[] = [];
+      const changes = vi.spyOn(events, "publishSpaceChange").mockImplementation(async () => {
+        const [listed] = await client.devWorkspace.tasks.list({ projectId: project.id });
+        whenTold.push({ phase: listed?.phase, latestCheckStatus: listed?.latestCheckStatus });
+      });
+      try {
+        await expect(edit(taskId, 1, "x\n", "ignored.log")).rejects.toThrow(/ignored by Git/i);
+      } finally {
+        changes.mockRestore();
+      }
+      expect(whenTold).toEqual([{ phase: "check_interrupted", latestCheckStatus: "interrupted" }]);
+      const row = await runAsSystem("read check status after ignored edit", () =>
+        system.devTaskCheck.findUniqueOrThrow({ where: { id: staleCheck.id } }),
+      );
+      expect(row.status).toBe("interrupted");
+    });
+
+    it("does not interrupt a live check when a writer loses its lease before repairing", async () => {
+      const { taskId, candidate, ownerActor, recordCheck } = await seedChangedTask();
+      const liveCheck = await recordCheck(taskId, candidate.id, "test", "running");
+      const leaseKey = `dev-task-writer:${taskId}`;
+      let revoked = false;
+      const prismaWithStaleLease = new Proxy(db.prisma, {
+        get(target, prop, receiver) {
+          if (prop === "devTaskCheck") {
+            const model = Reflect.get(target, prop, receiver);
+            return new Proxy(model, {
+              get(modelTarget, modelProp, modelReceiver) {
+                if (modelProp === "findMany" && !revoked) {
+                  return async (...args: Parameters<typeof model.findMany>) => {
+                    revoked = true;
+                    await runAsSystem(
+                      "revoke writer lease before the repair transaction",
+                      () => system.$executeRaw`DELETE FROM "leases" WHERE "key" = ${leaseKey}`,
+                    );
+                    return model.findMany(...args);
+                  };
+                }
+                return Reflect.get(modelTarget, modelProp, modelReceiver);
+              },
+            });
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      await expect(
+        runAsTenant(ownerActor, () =>
+          saveDevPlanRevision(
+            {
+              prisma: prismaWithStaleLease,
+              events,
+              config: { authorizedRoots: [rootsDir], stateDir },
+            },
+            ownerActor,
+            {
+              taskId,
+              summary: "Late plan change",
+              planSteps: [{ id: "s1", title: "Should fail lease fence" }],
+              writeScope: ["src/"],
+              namedChecks: ["patch-whitespace"],
+            },
+          ),
+        ),
+      ).rejects.toThrow(/lease expired/i);
+      expect(revoked).toBe(true);
+      const row = await runAsSystem("read check status after fenced repair", () =>
+        system.devTaskCheck.findUniqueOrThrow({ where: { id: liveCheck.id } }),
+      );
+      expect(row.status).toBe("running");
     });
 
     it("hands the turn to the same side as the task chat for every mix of runs", async () => {

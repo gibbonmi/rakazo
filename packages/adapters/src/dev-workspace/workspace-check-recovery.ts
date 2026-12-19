@@ -1,4 +1,5 @@
-import type { Prisma } from "@rakazo/db";
+import type { HeldLease, Prisma } from "@rakazo/db";
+import { assertLeaseHeld } from "@rakazo/db";
 import type { DevWorkspaceDeps } from "./workspace-service-shared.js";
 import { isTaskWriterActive } from "./workspace-task-writer.js";
 
@@ -38,17 +39,19 @@ async function markInterrupted(
 
 // Explicit workspace recovery holds the writer lease and publishes after commit.
 export async function interruptRunningChecks(tx: Prisma.TransactionClient, taskId: string) {
-  await markInterrupted(tx, await runningChecks(tx, { taskId }));
+  return markInterrupted(tx, await runningChecks(tx, { taskId }));
 }
 
 export async function interruptChecksLeftByEarlierWriter(
   deps: Pick<DevWorkspaceDeps, "prisma" | "events">,
   taskId: string,
+  lease: Pick<HeldLease, "key" | "fence">,
 ) {
-  const changedSpaceId = await markInterrupted(
-    deps.prisma,
-    await runningChecks(deps.prisma, { taskId }),
-  );
+  if ((await runningChecks(deps.prisma, { taskId })).length === 0) return;
+  const changedSpaceId = await deps.prisma.$transaction(async (tx) => {
+    await assertLeaseHeld(tx, lease);
+    return interruptRunningChecks(tx, taskId);
+  });
   if (changedSpaceId) await deps.events?.publishSpaceChange?.(changedSpaceId, "projects");
 }
 
