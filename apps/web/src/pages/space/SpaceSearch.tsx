@@ -64,7 +64,7 @@ export function SpaceSearchResults({
               <span className="truncate text-body-lg font-medium text-foreground" dir="auto">
                 {hit.title}
               </span>
-              <span className="shrink-0 text-label uppercase tracking-wide text-muted-foreground/80">
+              <span className="shrink-0 text-label uppercase tracking-wide text-muted-foreground">
                 {searchKindLabel(hit)}
               </span>
             </div>
