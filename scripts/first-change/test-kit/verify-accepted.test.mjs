@@ -355,15 +355,30 @@ test("an empty commit, a wrong change and a reverted fix are not accepted", () =
   });
 });
 
-test("after an empty commit, the time is the commit that fixes the fault", () => {
+test("the time is the first commit that fixes the fault, with empty commits before and after it", () => {
   withPracticeRepo("C", (repository) => {
     commit(repository, "Start", "14:02:00", "--allow-empty");
     applyFix(repository, "C", "median");
     commit(repository, "Fix median", "14:08:45");
     const fix = git(repository, ["rev-parse", "--short=9", "HEAD"]);
+    commit(repository, "Nothing", "14:10:00", "--allow-empty");
     assert.deepEqual(verify(repository), {
       code: 0,
       out: `accepted: main fixes C/median: median([4, 1, 3, 2]) returns 2.5; first fixed in ${fix} at 14:08:45`,
+      err: "",
+    });
+  });
+});
+
+test("a replace ref that points the fix at the seed does not change the verdict", () => {
+  withPracticeRepo("C", (repository) => {
+    applyFix(repository, "C", "ordinal");
+    commit(repository, "Fix ordinal", "14:07:30");
+    const head = git(repository, ["rev-parse", "--short=9", "HEAD"]);
+    git(repository, ["replace", "HEAD", VARIANTS.C.seed]);
+    assert.deepEqual(verify(repository), {
+      code: 0,
+      out: `accepted: main fixes ${ORDINAL}; first fixed in ${head} at 14:07:30`,
       err: "",
     });
   });

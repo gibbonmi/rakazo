@@ -198,6 +198,27 @@ test("a step where two people stalled counts across first and later encounters",
   );
 });
 
+test("a stall of exactly 60 s is not over 60 s", () => {
+  const rows = fullSheet({
+    "P1 new": { stalls_over_30s: "1" },
+    "P2 new": { stalls_over_30s: "1" },
+  });
+  const both = (seconds) =>
+    summarise(
+      sheet(rows),
+      stalls([
+        stall("P1", "new", { step: "plan", seconds }),
+        stall("P2", "new", { step: "plan", seconds }),
+      ]),
+    );
+  const pooled = (steps) =>
+    new RegExp(
+      `new: Rakazo with the redesign\n  all encounters, steps where 2 or more people stalled over 60 s: ${steps}\n`,
+    );
+  assert.match(both(60), pooled("none"));
+  assert.match(both(61), pooled("plan \\(P1, P2\\)"));
+});
+
 test("a step done before the clock starts cannot hold a stall", () => {
   const rows = fullSheet({ "P3 t3": { stalls_over_30s: "1" } });
   assert.throws(
