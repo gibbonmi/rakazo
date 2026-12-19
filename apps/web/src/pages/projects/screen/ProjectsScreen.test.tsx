@@ -373,8 +373,7 @@ describe("The Projects frame", () => {
     answer("devWorkspace/projects/promotePreference", secondProject);
     await open();
     const openPreferences = async (name: string) => {
-      await click("More actions", repository(name));
-      await click("Preferences");
+      await click("Preferences", repository(name));
     };
 
     await openPreferences("sample-repo");

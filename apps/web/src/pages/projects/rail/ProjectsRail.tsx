@@ -1,15 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import {
-  Button,
-  cn,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  Spinner,
-} from "@rakazo/ui-web";
-import { Check, Ellipsis, FolderGit2, FolderPlus, Plus, Sparkles, X } from "lucide-react";
-import { IconTooltip } from "../../../components/IconTooltip";
+import { Button, cn, Spinner } from "@rakazo/ui-web";
+import { Check, FolderGit2, FolderPlus, Plus, Sparkles, X } from "lucide-react";
 import { IconAction } from "../IconAction";
 import { LineCounts } from "../task/LineCounts";
 import { TurnMark } from "../task/TurnMark";
@@ -105,21 +96,11 @@ export function ProjectsRail({
                 name={t`New task`}
                 onClick={() => onNewTask(repository.projectId)}
               />
-              <DropdownMenu>
-                <IconTooltip label={t`More actions`}>
-                  <DropdownMenuTrigger
-                    render={<Button variant="ghost" size="icon" aria-label={t`More actions`} />}
-                  >
-                    <Ellipsis aria-hidden />
-                  </DropdownMenuTrigger>
-                </IconTooltip>
-                <DropdownMenuContent align="end" className="w-auto min-w-40">
-                  <DropdownMenuItem onClick={() => onShowPreferences(repository.projectId)}>
-                    <Sparkles aria-hidden />
-                    <Trans>Preferences</Trans>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <IconAction
+                icon={Sparkles}
+                name={t`Preferences`}
+                onClick={() => onShowPreferences(repository.projectId)}
+              />
             </div>
             {repository.tasks.length > 0 ? (
               <ul className="mt-0.5 space-y-0.5">

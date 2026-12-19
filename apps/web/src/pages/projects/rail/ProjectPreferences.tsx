@@ -9,7 +9,6 @@ import {
   DialogTitle,
   FormActions,
   Input,
-  toast,
 } from "@rakazo/ui-web";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -34,7 +33,6 @@ export function ProjectPreferences({
       setPreferenceRule("");
     },
     stale: [queries.devWorkspace.projects.list.key(), queries.devWorkspace.tasks.get.key()],
-    onSaved: () => toast.success(t`Preference saved to project`),
     failed: t`Could not save project preference`,
   });
 
@@ -43,7 +41,6 @@ export function ProjectPreferences({
       await client.devWorkspace.projects.removePreference(input);
     },
     stale: [queries.devWorkspace.projects.list.key(), queries.devWorkspace.tasks.get.key()],
-    onSaved: () => toast.success(t`Preference removed`),
     failed: t`Could not remove preference`,
   });
 
