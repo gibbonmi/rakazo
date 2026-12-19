@@ -11,26 +11,34 @@ import { TaskComposer } from "../task/TaskComposer";
 
 export function FirstRun({
   repository,
-  shown,
-  focusRequest,
-  defaultBotId,
+  hiddenToKeepSend,
+  focusRequested,
+  onFocused,
+  lastUsedBotId,
   onStarted,
 }: {
   repository: RailRepository;
-  shown: boolean;
-  focusRequest: number;
-  defaultBotId: string | null;
+  hiddenToKeepSend: boolean;
+  focusRequested: boolean;
+  onFocused: () => void;
+  lastUsedBotId: string | null;
   onStarted: (task: DevTaskDetail) => void;
 }) {
   const { t } = useLingui();
-  const start = useStartTask({ repository, defaultBotId, onStarted });
+  const start = useStartTask({ repository, lastUsedBotId, onStarted });
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (shown) input.current?.focus();
-  }, [shown, focusRequest]);
+    if (!hiddenToKeepSend) input.current?.focus();
+  }, [hiddenToKeepSend]);
+  useEffect(() => {
+    if (hiddenToKeepSend || !focusRequested) return;
+    input.current?.focus();
+    onFocused();
+  }, [hiddenToKeepSend, focusRequested, onFocused]);
   const { name } = repository;
+  const question = t`What should change in ${name}?`;
   return (
-    <div hidden={!shown} className="m-auto w-full max-w-2xl space-y-3 p-4">
+    <div hidden={hiddenToKeepSend} className="m-auto w-full max-w-2xl space-y-3 p-4">
       {start.botsError ? <Notice tone="error">{start.botsError}</Notice> : null}
       {start.noBot ? (
         <Notice tone="warning">{t`Create a bot in Chats first to assign it to a task.`}</Notice>
@@ -40,7 +48,8 @@ export function FirstRun({
         value={start.text}
         onChange={start.setText}
         onSend={start.send}
-        placeholder={t`What should change in ${name}?`}
+        label={question}
+        placeholder={question}
         pending={start.pending}
         disabled={!start.botId}
         chips={

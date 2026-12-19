@@ -55,10 +55,23 @@ function addFirst<T extends { id: string }>(list: T[] | undefined, item: T): T[]
   return list.some((existing) => existing.id === item.id) ? list : [item, ...list];
 }
 
+function useLandOnFirstTaskOncePerLocation(listedAtBareAddress: DevTaskSummary[] | null) {
+  const navigate = useNavigate();
+  const { key } = useLocation();
+  const [landedAt, setLandedAt] = useState<string | null>(null);
+  const landing = listedAtBareAddress !== null && landedAt !== key;
+  const first = landing ? listedAtBareAddress[0] : undefined;
+  useEffect(() => {
+    if (!landing) return;
+    setLandedAt(key);
+    if (first) void navigate(taskPath(first.projectId, first.id), { replace: true });
+  }, [landing, first, key, navigate]);
+  return first !== undefined;
+}
+
 export function ProjectsScreen() {
   const { t } = useLingui();
   const navigate = useNavigate();
-  const location = useLocation();
   const { projectId, taskId } = useParams<{ projectId?: string; taskId?: string }>();
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
@@ -66,21 +79,16 @@ export function ProjectsScreen() {
 
   const [preferencesProjectId, setPreferencesProjectId] = useState<string | null>(null);
   const [activePane, setActivePane] = useState<NarrowPane>(() => (taskId ? "chat" : "tasks"));
-  const [focusRequest, setFocusRequest] = useState(0);
-  const [landedAt, setLandedAt] = useState<string | null>(null);
+  const [focusRequested, setFocusRequested] = useState(false);
 
   const projects = data.projects.data ?? [];
   const tasks = data.tasks.data ?? [];
   const project = projects.find((item) => item.id === projectId);
   const summary = tasks.find((item) => item.id === taskId && item.projectId === projectId);
 
-  const landing = !projectId && !taskId && data.tasks.isSuccess && landedAt !== location.key;
-  const landOn = landing ? tasks[0] : undefined;
-  useEffect(() => {
-    if (!landing) return;
-    setLandedAt(location.key);
-    if (landOn) void navigate(taskPath(landOn.projectId, landOn.id), { replace: true });
-  }, [landing, landOn, location.key, navigate]);
+  const landingOnTask = useLandOnFirstTaskOncePerLocation(
+    !projectId && !taskId && data.tasks.isSuccess ? tasks : null,
+  );
 
   const detailQuery = useTaskDetail(summary?.id);
   const detail =
@@ -132,7 +140,7 @@ export function ProjectsScreen() {
 
   function showComposer(inProject: string) {
     setActivePane("chat");
-    setFocusRequest((count) => count + 1);
+    setFocusRequested(true);
     void navigate(projectPath(inProject));
   }
 
@@ -167,7 +175,7 @@ export function ProjectsScreen() {
     }
     if (
       loading ||
-      landOn ||
+      landingOnTask ||
       (projectId && !project && data.projects.isFetching) ||
       (taskId && !summary && data.tasks.isFetching)
     ) {
@@ -196,9 +204,10 @@ export function ProjectsScreen() {
         <FirstRun
           key={repository.key}
           repository={repository}
-          shown={repository.key === target.key}
-          focusRequest={focusRequest}
-          defaultBotId={lastMade?.botId ?? null}
+          hiddenToKeepSend={repository.key !== target.key}
+          focusRequested={focusRequested}
+          onFocused={() => setFocusRequested(false)}
+          lastUsedBotId={lastMade?.botId ?? null}
           onStarted={started}
         />
       ));

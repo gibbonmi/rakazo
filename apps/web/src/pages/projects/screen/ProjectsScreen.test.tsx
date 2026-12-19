@@ -496,6 +496,22 @@ describe("The Projects frame", () => {
     expect(sentTo("devWorkspace/projects/create")[0]?.name).toBe("r".repeat(120));
   });
 
+  it("returns the cursor to the message box each time its repository is picked again", async () => {
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects");
+
+    for (const _ of [1, 2]) {
+      describeBox()?.blur();
+      expect(document.activeElement).not.toBe(describeBox());
+      await click("New task", repository("sample-repo"));
+      expect(document.activeElement).toBe(describeBox());
+    }
+
+    describeBox()?.blur();
+    await click("Tasks", document.body.querySelector('nav[aria-label="Projects navigation"]')!);
+    expect(document.activeElement).not.toBe(describeBox());
+  });
+
   it("opens a repository once when its new-task button is pressed twice", async () => {
     serveUnopened();
     await open("/app/projects");

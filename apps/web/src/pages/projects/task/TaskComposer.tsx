@@ -8,6 +8,7 @@ export function TaskComposer({
   value,
   onChange,
   onSend,
+  label,
   placeholder,
   pending,
   disabled,
@@ -18,6 +19,7 @@ export function TaskComposer({
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
+  label: string;
   placeholder: string;
   pending: boolean;
   disabled: boolean;
@@ -42,7 +44,7 @@ export function TaskComposer({
       <div className="flex items-end gap-2">
         <Textarea
           ref={inputRef}
-          aria-label={placeholder}
+          aria-label={label}
           placeholder={placeholder}
           rows={2}
           value={value}

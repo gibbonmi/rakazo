@@ -47,13 +47,28 @@ type Submission = {
 export const openProject = (client: RpcClient, repository: RailRepository) =>
   client.devWorkspace.projects.create(projectToCreate(repository));
 
+function useMarkedAddress() {
+  const { key } = useLocation();
+  const current = useRef(key);
+  const marked = useRef<string | null>(null);
+  useEffect(() => {
+    current.current = key;
+  }, [key]);
+  return {
+    mark: () => {
+      marked.current = current.current;
+    },
+    isStillCurrent: () => marked.current === current.current,
+  };
+}
+
 export function useStartTask({
   repository,
-  defaultBotId,
+  lastUsedBotId,
   onStarted,
 }: {
   repository: RailRepository;
-  defaultBotId: string | null;
+  lastUsedBotId: string | null;
   onStarted: (task: DevTaskDetail) => void;
 }) {
   const { t } = useLingui();
@@ -68,12 +83,7 @@ export function useStartTask({
   const [modelKey, setModelKey] = useState("");
   const [thinking, setThinking] = useState("");
 
-  const location = useLocation().key;
-  const here = useRef(location);
-  const sentFrom = useRef<string | null>(null);
-  useEffect(() => {
-    here.current = location;
-  }, [location]);
+  const sentFrom = useMarkedAddress();
 
   useEffect(
     () =>
@@ -86,7 +96,7 @@ export function useStartTask({
   const bots = (botsQuery.data ?? []).filter((bot) => !bot.archivedAt);
   const bot =
     bots.find((item) => item.id === pickedBotId) ??
-    bots.find((item) => item.id === defaultBotId) ??
+    bots.find((item) => item.id === lastUsedBotId) ??
     bots[0] ??
     null;
 
@@ -140,7 +150,7 @@ export function useStartTask({
     onSaved: (created) => {
       setModelKey("");
       setThinking("");
-      if (sentFrom.current === here.current) onStarted(created);
+      if (sentFrom.isStillCurrent()) onStarted(created);
     },
     failed: t`Could not create task`,
   });
@@ -154,7 +164,7 @@ export function useStartTask({
     pending: save.pending,
     send: () => {
       if (!bot) return;
-      sentFrom.current = here.current;
+      sentFrom.mark();
       save.run({
         draftKey,
         text,
