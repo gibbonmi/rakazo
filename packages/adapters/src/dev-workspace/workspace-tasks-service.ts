@@ -28,6 +28,7 @@ import {
 import { resolveAuthorizedRepository } from "./workspace-security.js";
 import type { DevWorkspaceDeps, WorkspaceActor } from "./workspace-service-shared.js";
 import {
+  activeTaskWriters,
   assertAuthorizedDevTask,
   assertSpaceWorkspaceAccess,
   captureBotPinnedSkills,
@@ -47,6 +48,8 @@ import {
   workspaceRequestId,
 } from "./workspace-service-shared.js";
 import {
+  isUnfinishedCheck,
+  liveCheckStatus,
   readThreadTurns,
   taskPhase,
   taskPhaseGrantRead,
@@ -191,6 +194,13 @@ export async function listDevTasks(
     else checksByCandidateId.set(check.candidateId, [check]);
   }
 
+  const checksOf = (row: (typeof rows)[number]) =>
+    (row.activeCandidateId && checksByCandidateId.get(row.activeCandidateId)) || [];
+  const writers = await activeTaskWriters(
+    deps.prisma,
+    rows.filter((row) => checksOf(row).some(isUnfinishedCheck)).map((row) => row.id),
+  );
+
   const summaries: DevTaskSummary[] = [];
   for (const row of rows) {
     if (!input.includeArchived && row.bot.archivedAt) continue;
@@ -198,7 +208,8 @@ export async function listDevTasks(
     const activeCandidate = row.activeCandidateId
       ? (candidateById.get(row.activeCandidateId) ?? null)
       : null;
-    const checks = (activeCandidate && checksByCandidateId.get(activeCandidate.id)) || [];
+    const checks = activeCandidate ? checksOf(row) : [];
+    const writerActive = writers.has(row.id);
     const latestCheck = checks[0];
     const turn = turns.get(row.threadId) ?? { kind: "idle" };
     summaries.push({
@@ -234,7 +245,7 @@ export async function listDevTasks(
       interruptionReason: row.interruptionReason,
       hasPendingApproval: turn.kind === "asking",
       latestCheckStatus: latestCheck
-        ? DevCheckStatusSchema.catch("failed").parse(latestCheck.status)
+        ? DevCheckStatusSchema.catch("failed").parse(liveCheckStatus(latestCheck, writerActive))
         : null,
       phase: taskPhase({
         task: row,
@@ -242,6 +253,7 @@ export async function listDevTasks(
         grants: row.grants,
         candidate: activeCandidate,
         checks,
+        writerActive,
         turn,
       }),
       changedFileCount: activeCandidate
@@ -387,6 +399,7 @@ export async function getDevTaskDetail(
       resolveEffectiveModelForTask(deps, task),
     ]);
   const turn = turns.get(task.threadId) ?? { kind: "idle" };
+  const writerActive = await isTaskWriterActive(deps.prisma, task.id);
   const phaseCandidate =
     candidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null;
   const phaseChecks = phaseCandidate
@@ -402,6 +415,7 @@ export async function getDevTaskDetail(
     grants: freshTask.grants,
     candidate: phaseCandidate,
     checks: phaseChecks,
+    writerActive,
     turn,
   });
   const mappedCandidates = candidates.map(mapCandidate);
