@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { contrast, distance, paletteFailures, parseThemes, VISIONS } from "./web-contrast.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const read = (file) => readFileSync(path.join(root, file), "utf8");
+
+const themes = parseThemes(read("packages/ui-tokens/src/tokens.css"));
+const botViolet = read("packages/contracts/src/bots/bot-avatar.ts").match(
+  /id: "violet",[^}]*?\bhex: "(#[0-9a-f]{6})"/i,
+)?.[1];
+
+for (const theme of ["dark", "light"]) {
+  test(`the ${theme} web palette is readable and keeps its purple distinct`, () => {
+    assert.ok(
+      botViolet,
+      "bot-avatar.ts no longer declares the violet bot colour; update this check",
+    );
+    assert.ok(themes[theme], `tokens.css has no ${theme} block; update this check`);
+    assert.deepEqual(
+      paletteFailures(themes[theme], botViolet),
+      [],
+      `Fix these ${theme} tokens in webDarkOverrides or webLightOverrides (packages/ui-tokens/src/index.ts), then run \`pnpm --filter @rakazo/ui-tokens generate\`.`,
+    );
+  });
+}
+
+test("contrast matches WCAG, over the surface when translucent", () => {
+  assert.equal(contrast("#ffffff", "#000000").toFixed(2), "21.00");
+  assert.equal(contrast("#000000", "#ffffff").toFixed(2), "21.00");
+  assert.equal(contrast("#ffffff00", "#000000"), 1);
+  // Half-transparent black on white is the grey halfway between.
+  assert.equal(
+    contrast("#00000080", "#ffffff").toFixed(2),
+    contrast("#7f7f7f", "#ffffff").toFixed(2),
+  );
+});
+
+test("distance is measured in OKLab, as each kind of vision sees it", () => {
+  assert.equal(distance("#336699", "#336699"), 0);
+  assert.equal(distance("#000000", "#ffffff").toFixed(1), "100.0");
+  // A red and a green that close up without red or green cones.
+  assert.deepEqual(
+    VISIONS.map((vision) => distance("#ff8b85", "#23c573", vision).toFixed(2)),
+    ["28.82", "9.06", "4.51", "29.04"],
+  );
+});
+
+test("themes are read from their own blocks", () => {
+  const css =
+    ':root,\n[data-theme="dark"] {\n  --link: #fff000;\n}\n[data-theme="light"] {\n  --link: #000fff;\n}';
+  assert.deepEqual(parseThemes(css), { dark: { link: "#fff000" }, light: { link: "#000fff" } });
+});
+
+test("a missed floor names the pair, the measurement and the floor", () => {
+  const failing = { ...themes.dark, "faint-foreground": "#f5f5f58a" };
+  assert.deepEqual(paletteFailures(failing, botViolet), [
+    "faint-foreground on card is 4.06:1, needs 4.5:1",
+  ]);
+});

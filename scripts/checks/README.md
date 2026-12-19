@@ -48,6 +48,10 @@ The 1,000-line limit is stricter. Keep the `max-file-lines.mjs` rule name and it
 
 Code kept only so the previous release keeps working during a deploy carries `compat-shim(after vX.Y.Z)` in a comment, naming the latest release in `CHANGELOG.md` when it was added. The shim ships in the next release; once a second one follows, nothing running needs it, and `compat-shims.test.mjs` fails until it is removed. That failure usually lands on the release pull request, which removes the shims it names.
 
+## Web palette contrast
+
+`web-contrast.test.mjs` reads both themes from the generated `packages/ui-tokens/src/tokens.css` and holds them to the floors in `web-contrast.mjs`: text at 4.5:1 and the focus ring at 3:1 on the page, card and sidebar surfaces, the label on the primary fill at 4.5:1, and the primary purple far enough from each status colour and from the violet bot colour to tell apart, with and without colour blindness. A failure names the pair, the measured value and the floor. Fix the token in the web overrides and regenerate the CSS rather than lowering a floor.
+
 ## Pull request metadata
 
 `pr-metadata.mjs` holds a pull request's title, description sections, public-text hygiene and file scope (CHANGELOG only in release PRs, translation catalogs only in translation PRs). The required `ci / Tests / Checks` job includes the size comparison against the merge commit’s first parent. Before running workspace code, it loads the default branch’s checker from that parent or fetches the default branch for other targets. Only the original pre-size checker blob triggers bootstrap from the proposed revision. The separate `PR metadata` workflow runs the trusted checker on the merge diff without checking out pull request code. Bots skip editorial checks. The checker reads changed source blobs directly from Git and measures them with the default branch’s size rule, even when a pull request edits the rule or its exclusions. Its pure functions are tested in `pr-metadata.test.mjs` like the other checks.

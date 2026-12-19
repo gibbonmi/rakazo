@@ -277,32 +277,16 @@ describe.each([
   ["dark", webDarkTokens],
   ["light", webLightTokens],
 ] as const)("web %s palette contrast", (theme, palette: ColorTokens) => {
-  // Opaque text on the surfaces it is drawn on. The web palette copies the target design
-  // exactly, so in light mode success and warning text on cards and white on the red fill
-  // sit below 4.5:1 and are not listed.
+  // Pairs of fills and their own text. Text and marks on the page surfaces are held for both
+  // themes by `scripts/checks/web-contrast.test.mjs`.
   const pairs: [keyof ColorTokens, keyof ColorTokens][] = [
-    ["foreground", "background"],
     ["foreground", "dialog"],
-    ["cardForeground", "card"],
     ["popoverForeground", "popover"],
     ["foreground", "muted"],
-    ["mutedForeground", "background"],
-    ["mutedForeground", "card"],
     ["chatUserForeground", "chatUser"],
-    ["primaryForeground", "primary"],
     ["sidebarForeground", "sidebar"],
-    ["link", "background"],
-    ["link", "card"],
-    ["destructive", "background"],
-    ["destructive", "card"],
-    ["success", "background"],
-    ["warning", "background"],
     ...(theme === "dark"
-      ? ([
-          ["success", "card"],
-          ["warning", "card"],
-          ["destructiveForeground", "destructiveFill"],
-        ] as [keyof ColorTokens, keyof ColorTokens][])
+      ? ([["destructiveForeground", "destructiveFill"]] as [keyof ColorTokens, keyof ColorTokens][])
       : []),
   ];
 
