@@ -362,6 +362,47 @@ describe("accepting a task change into the person's repository", () => {
     expect(git(repoPath, ["rev-parse", BRANCH])).toBe(first.commit);
   });
 
+  it("takes a lone receipt as proof only where it created the branch", async () => {
+    const { repoPath, head, candidate } = await setup();
+    const commit = await buildAcceptedCommit(candidate);
+    git(repoPath, ["update-ref", BRANCH, head]);
+    git(repoPath, ["reflog", "expire", "--expire=all", BRANCH]);
+    git(repoPath, ["update-ref", "-m", receipt(CANDIDATE_ID), BRANCH, commit]);
+    expect(git(repoPath, ["reflog", "show", "--format=%H %gs", BRANCH])).toBe(
+      `${commit} ${receipt(CANDIDATE_ID)}`,
+    );
+
+    expect(await stateOf(repoPath, commit)).toBe("moved");
+    await expect(
+      deleteAcceptedBranch({ repoPath, ref: BRANCH, commit, candidateId: CANDIDATE_ID }),
+    ).rejects.toThrow("has moved");
+    expect(git(repoPath, ["rev-parse", BRANCH])).toBe(commit);
+  });
+
+  it("leaves a branch that moves between undo's look and its delete", async () => {
+    const { root, repoPath, head, candidate } = await setup();
+    const { commit } = await accept(candidate);
+    const bin = path.join(root, "bin");
+    mkdirSync(bin);
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    // A Git that moves the branch back to the base just before undo's delete runs.
+    writeFileSync(
+      path.join(bin, "git"),
+      `#!/bin/sh\ncase " $* " in *" update-ref --no-deref -d ${BRANCH} "*) '${real}' -C '${repoPath}' update-ref ${BRANCH} ${head} ;; esac\nexec '${real}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    const outer = process.env.PATH;
+    process.env.PATH = `${bin}:${outer}`;
+    try {
+      await expect(
+        deleteAcceptedBranch({ repoPath, ref: BRANCH, commit, candidateId: CANDIDATE_ID }),
+      ).rejects.toThrow("has moved");
+    } finally {
+      process.env.PATH = outer;
+    }
+    expect(git(repoPath, ["rev-parse", BRANCH])).toBe(head);
+  });
+
   it("refuses to delete a branch the person moved or has checked out", async () => {
     const { root, repoPath, head, candidate } = await setup();
     const { commit, ref } = await accept(candidate);
