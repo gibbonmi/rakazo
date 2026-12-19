@@ -81,6 +81,7 @@ const MILESTONES = [
 ];
 const EXAMPLE_PARTICIPANT = "P0";
 const LONG_STALL_SECONDS = 60;
+const LADDER_SECONDS = 120;
 function closingLine(count) {
   return `These are counts from ${count} ${count === 1 ? "person" : "people"}, with learning between conditions, not rates.`;
 }
@@ -219,6 +220,7 @@ function checkSession(row, label) {
   if (!OUTCOMES.includes(row.outcome)) fail(`outcome must be one of: ${OUTCOMES.join(", ")}`);
   const assists = wholeNumber(row.assists);
   if (assists === null) fail("assists must be a whole number");
+  row.assistCount = assists;
   if (row.outcome === "unaided" && assists > 0)
     fail("an unaided session has 0 assists; any assist makes it aided");
   if (row.outcome === "aided" && assists === 0) fail("an aided session has at least 1 assist");
@@ -313,8 +315,6 @@ function intervals(rows, sessions, label, kind) {
     if (end <= start) fail(`end ${row.end} is not after start ${row.start}`);
     if (start < session.at.start)
       fail(`start ${row.start} is before the session's start ${session.start}`);
-    if (session.at.accepted !== undefined && end > session.at.accepted)
-      fail(`end ${row.end} is after the session's accepted ${session.accepted}`);
     const other = rows.find(
       (earlier) => earlier.session === session && start < earlier.span[1] && earlier.span[0] < end,
     );
@@ -327,16 +327,31 @@ function intervals(rows, sessions, label, kind) {
   return rows;
 }
 
+function withinCap(rows, label, kind) {
+  for (const row of rows) {
+    const { session, span } = row;
+    const fromStart = working(session.at.start, span[1], session.pauses).seconds;
+    if (fromStart > CAP_SECONDS)
+      refuse(
+        label,
+        row,
+        `the ${kind} ends ${fromStart} s of working time after start, past the ${CAP_SECONDS} s cap`,
+      );
+  }
+}
+
 export function readPauses(text, sessions, label = "pauses") {
   const pauses = intervals(records(text, PAUSE_COLUMNS, label), sessions, label, "pause");
   for (const session of sessions)
     session.pauses = pauses.filter((row) => row.session === session).map((row) => row.span);
+  withinCap(pauses, label, "pause");
   for (const session of sessions) checkWorkingTime(session, "sheet");
   return pauses;
 }
 
 export function readStalls(text, sessions, label = "stalls") {
   const stalls = intervals(records(text, STALL_COLUMNS, label), sessions, label, "stall");
+  withinCap(stalls, label, "stall");
   for (const row of stalls) {
     const fail = (problem) => refuse(label, row, problem);
     const { session } = row;
@@ -347,10 +362,12 @@ export function readStalls(text, sessions, label = "stalls") {
       fail(
         `from ${row.start} to ${row.end}${pausedPart(paused)}, it lasts ${length} s of working time, under 30 s, so it is not a stall. Delete its row and lower stalls_over_30s`,
       );
-    const fromStart = working(session.at.start, end, session.pauses).seconds;
-    if (fromStart > CAP_SECONDS)
+    const progress = MILESTONES.find(
+      (column) => start < session.at[column] && session.at[column] < end,
+    );
+    if (progress)
       fail(
-        `the stall ends ${fromStart} s of working time after start, past the ${CAP_SECONDS} s cap`,
+        `the sheet records ${progress} ${session[progress]} inside it, and a progress event ends a stall. End the stall there, or correct ${progress}`,
       );
     if (!STEPS.includes(row.step)) fail(`step must be one of: ${STEPS.join(", ")}`);
     if (DONE_AT_START[row.condition].includes(row.step))
@@ -358,6 +375,7 @@ export function readStalls(text, sessions, label = "stalls") {
         `step ${row.step} is done before the clock starts in ${row.condition}, so it holds no stall`,
       );
     row.firstEncounter = session.order_position === "1";
+    row.deviates = length >= LADDER_SECONDS && session.assistCount === 0;
   }
   for (const session of sessions) {
     const logged = stalls.filter((row) => row.session === session).length;
@@ -454,6 +472,16 @@ export function summarise(sheetText, stallsText, pausesText, { interim = false }
       );
     }
   }
+  const deviations = stalls.filter((row) => row.deviates);
+  if (deviations.length)
+    lines.push(
+      "",
+      "Script deviations",
+      ...deviations.map(
+        (row) =>
+          `  stalls row ${row.line} (${row.participant} ${row.condition}): a stall of ${row.duration} s of working time at ${row.step}, in a session with no assist. The ladder gives the Level 1 line at ${LADDER_SECONDS} s.`,
+      ),
+    );
   lines.push("", closingLine(people(sessions).length));
   return `${lines.join("\n")}\n`;
 }

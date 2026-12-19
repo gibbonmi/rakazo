@@ -244,8 +244,8 @@ test("each condition keeps one neutral name across the sheet", () => {
 
 test("review 3, medium 6: the script takes pauses out of every duration, so a stall's length is not the facilitator's choice", () => {
   const rows = fullSheet({
-    "P1 new": { stalls_over_30s: "1" },
-    "P2 new": { stalls_over_30s: "1" },
+    "P1 new": { first_message_sent: "10:00:50", stalls_over_30s: "1" },
+    "P2 new": { first_message_sent: "10:00:50", stalls_over_30s: "1" },
   });
   const log = stalls([
     stall("P1", "new", { start: "10:00:50", end: "10:01:55", step: "accept" }),
@@ -281,6 +281,12 @@ test("time the clock was paused does not count toward the cap or the seconds to 
     () => summarise(sheet(fullSheet(late)), stalls([])),
     /accepted 10:12:30 is 750 s of working time after start, past the 720 s cap/,
   );
+  assert.match(
+    summarise(sheet(fullSheet()), stalls([]), {
+      pauses: pauses([pause("P1", "new", "10:05:00", "10:05:40")]),
+    }),
+    /seconds to the agent's unaided fix: P1 300/,
+  );
   const refused = (rows, message) =>
     assert.throws(
       () => summarise(sheet(fullSheet()), stalls([]), { pauses: pauses(rows) }),
@@ -296,8 +302,8 @@ test("time the clock was paused does not count toward the cap or the seconds to 
   );
   refused([pause("P1", "new", "10:03:00", "10:03:00")], /end 10:03:00 is not after start 10:03:00/);
   refused(
-    [pause("P1", "new", "10:05:00", "10:05:40")],
-    /end 10:05:40 is after the session's accepted 10:05:00/,
+    [pause("P1", "new", "10:12:10", "10:12:20")],
+    /pauses row 2 \(P1\): the pause ends 730 s of working time after start, past the 720 s cap/,
   );
   refused(
     [pause("P6", "new", "10:03:00", "10:04:00")],
@@ -426,7 +432,7 @@ test("times outside the session or running backwards are refused", () => {
   assert.throws(
     () =>
       summarise(
-        sheet(fullSheet({ "P1 new": { outcome: "unfinished", stalls_over_30s: "1" } })),
+        sheet(fullSheet({ "P1 new": { stalls_over_30s: "1" } })),
         stalls([stall("P1", "new", { start: "10:11:00", seconds: 61 })]),
       ),
     /stalls row 2 \(P1\): the stall ends 721 s of working time after start, past the 720 s cap/,
@@ -519,4 +525,77 @@ test("the command exits 1 with the reason on a malformed sheet", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("review 5, high 4: a pause or a stall may end after the commit, within the cap, and takes nothing off the time to it", () => {
+  const retried = summarise(sheet(fullSheet()), stalls([]), {
+    pauses: pauses([pause("P1", "new", "10:05:03", "10:05:15")]),
+  });
+  assert.match(
+    retried,
+    /first encounter \(P1, P4\):\n.*\n.*\n {4}seconds to the agent's unaided fix: P1 300, P4 300/,
+  );
+  const waited = summarise(
+    sheet(fullSheet({ "P1 new": { stalls_over_30s: "1" }, "P4 new": { stalls_over_30s: "1" } })),
+    stalls([
+      stall("P1", "new", { start: "10:05:00", seconds: 65, step: "accept" }),
+      stall("P4", "new", { start: "10:05:00", seconds: 65, step: "accept" }),
+    ]),
+  );
+  assert.match(
+    waited,
+    /^ {2}all encounters, steps where 2 or more people stalled over 60 s: accept \(P1, P4\)$/m,
+  );
+  assert.match(waited, /seconds to the agent's unaided fix: P1 300, P4 300/);
+});
+
+test("review 5, high 5: a stall with a recorded progress time inside it is refused; one may end or start at it", () => {
+  const rows = fullSheet({ "P2 new": { first_message_sent: "10:00:42", stalls_over_30s: "1" } });
+  assert.throws(
+    () =>
+      summarise(
+        sheet(rows),
+        stalls([stall("P2", "new", { start: "10:00:10", end: "10:01:15", step: "describe" })]),
+      ),
+    /stalls row 2 \(P2\): the sheet records first_message_sent 10:00:42 inside it, and a progress event ends a stall/,
+  );
+  assert.throws(
+    () =>
+      summarise(
+        sheet(fullSheet({ "P2 new": { stalls_over_30s: "1" } })),
+        stalls([stall("P2", "new", { start: "10:04:30", end: "10:05:30", step: "accept" })]),
+      ),
+    /the sheet records accepted 10:05:00 inside it/,
+  );
+  assert.match(
+    summarise(
+      sheet(fullSheet({ "P2 new": { first_message_sent: "10:00:42", stalls_over_30s: "2" } })),
+      stalls([
+        stall("P2", "new", { start: "10:00:10", end: "10:00:42", step: "describe" }),
+        stall("P2", "new", { start: "10:00:42", end: "10:01:15", step: "plan" }),
+      ]),
+    ),
+    /^15 sessions from 5 participants, 2 stalls\./,
+  );
+});
+
+test("review 5, high 5: a stall of 120 s or more with no assist is listed as a script deviation, and the summary still exits 0", () => {
+  const rows = fullSheet({
+    "P1 new": { stalls_over_30s: "1" },
+    "P4 new": { outcome: "aided", assists: "1", stalls_over_30s: "1" },
+    "P2 new": { stalls_over_30s: "1" },
+  });
+  const output = summarise(
+    sheet(rows),
+    stalls([
+      stall("P1", "new", { seconds: 120, step: "accept" }),
+      stall("P4", "new", { seconds: 150, step: "accept" }),
+      stall("P2", "new", { seconds: 119, step: "plan" }),
+    ]),
+  );
+  assert.equal(
+    output.slice(output.indexOf("Script deviations")).split("\n").slice(0, 3).join("\n"),
+    "Script deviations\n  stalls row 2 (P1 new): a stall of 120 s of working time at accept, in a session with no assist. The ladder gives the Level 1 line at 120 s.\n",
+  );
+  assert.doesNotMatch(summarise(sheet(fullSheet()), stalls([])), /Script deviations/);
 });
