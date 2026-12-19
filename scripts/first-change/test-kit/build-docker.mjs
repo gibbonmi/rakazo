@@ -34,7 +34,6 @@ export function dockerState(manifest, base, tools) {
   ]);
   if (result.error || result.status !== 0) return { answered: false, reason: said(result) };
   const labelled = result.stdout.split("\n").filter(Boolean);
-  // Only an interrupted first start leaves a container whose id the manifest does not record.
   const unrecorded =
     manifest.stage === "creating-container" && !manifest.containerId && labelled.length === 1;
   const id = manifest.containerId ?? (unrecorded ? labelled[0] : null);

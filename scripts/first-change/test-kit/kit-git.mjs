@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 
-// No hook, file monitor, replacement ref, or system or global setting of the repository runs.
 const SWITCHED_OFF = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 
 export const gitArgs = (dir, args) => ["-C", dir, ...SWITCHED_OFF, ...args];

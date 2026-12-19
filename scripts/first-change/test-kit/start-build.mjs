@@ -162,7 +162,6 @@ function buildSteps(build) {
         if (added.status !== 0)
           throw new Error(`git worktree add exited with ${added.status}: ${said(added)}`);
         record("worktree");
-        // The checkout is not checked yet: look at what Git wrote before anything runs in it.
         const problems = guard("start", build);
         if (problems.length) throw refusal(base, problems);
       },
@@ -500,7 +499,6 @@ function portFree(number) {
   });
 }
 
-// Everything the launcher prints, its own lines and its children's, goes through these two.
 const stdout = redactingWriter((text) => process.stdout.write(text));
 const stderr = redactingWriter((text) => process.stderr.write(text));
 

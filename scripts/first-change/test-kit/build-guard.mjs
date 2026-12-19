@@ -188,7 +188,7 @@ export function checkoutState(manifest, base, tools) {
 const checkoutOf = (build) =>
   (build.checkout ??= checkoutState(build.manifest, build.base, build.tools));
 
-// Git runs a filter driver's command as it writes or compares files, and no setting turns them all off.
+// No Git setting turns off every filter driver at once.
 function noFilterDriver({ tools }) {
   const result = runGit(tools.clone, ["config", "--name-only", "--get-regexp", "^filter\\."], {
     exec: tools.exec,
@@ -225,7 +225,6 @@ function noTrackedEdit(build) {
   const changed = entries(["status", "--porcelain=v1", "-z", "--untracked-files=no"]).map((entry) =>
     entry.slice(3),
   );
-  // Git status does not look at a file marked assume-unchanged or skip-worktree.
   const hidden = entries(["ls-files", "-v", "-z"])
     .filter((entry) => !entry.startsWith("H "))
     .map((entry) => entry.slice(2));
