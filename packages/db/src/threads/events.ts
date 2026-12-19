@@ -89,6 +89,7 @@ import {
   createPendingSteeringRun,
   hasChannelMessage,
   releaseUnreadHandovers,
+  settleCompletedRunSteering,
   settleFailedRunSteering,
 } from "./thread-steering.js";
 import type {
@@ -968,13 +969,7 @@ async function finalizeRunOnce(
       ]);
     }
     if (input.outcome === "completed") {
-      await tx.steeringMessage.deleteMany({
-        where: { runId: input.runId, claimedAt: { not: null } },
-      });
-      await tx.steeringMessage.updateMany({
-        where: { runId: input.runId },
-        data: { runId: null },
-      });
+      await settleCompletedRunSteering(tx, input.runId);
     } else {
       await releaseUnreadHandovers(tx, input.runId);
     }
