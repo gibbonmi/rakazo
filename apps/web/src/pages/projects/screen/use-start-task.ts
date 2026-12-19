@@ -1,5 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import type { DevTaskDetail } from "@rakazo/contracts";
+import { devWorkspaceRpc } from "@rakazo/contracts";
 import { credentialForModel, modelDefaultThinkingLevel, modelThinkingLevels } from "@rakazo/core";
 import { localizeModelEntry } from "@rakazo/i18n/model-provider";
 import { useQuery } from "@tanstack/react-query";
@@ -20,6 +21,10 @@ import { draftKeyOf, useSubmission } from "../first-run/submission";
 import { taskTitle } from "../first-run/task-title";
 import type { RailRepository } from "../rail/rail-model";
 import { projectToCreate } from "../rail/rail-model";
+
+const PROMPT_LIMIT =
+  devWorkspaceRpc.devWorkspace.tasks.create["~orpc"].inputSchema?.shape.initialPrompt.unwrap()
+    .maxLength ?? Number.POSITIVE_INFINITY;
 
 export const openProject = (client: RpcClient, repository: RailRepository) =>
   client.devWorkspace.projects.create(projectToCreate(repository));
@@ -104,6 +109,7 @@ export function useStartTask({
       onStarted(created);
     },
   });
+  const over = Math.max(0, text.trim().length - PROMPT_LIMIT);
 
   return {
     text,
@@ -112,6 +118,7 @@ export function useStartTask({
       setText(next);
     },
     pending: submission.sending,
+    over,
     refused:
       submission.last?.outcome.state === "refused" && submission.last.sent.text === text
         ? submission.last.outcome.reason

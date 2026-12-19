@@ -886,6 +886,20 @@ describe("The Projects frame", () => {
     expect([...made.values()]).toEqual(["Format counts"]);
   });
 
+  it("shows how far a description is over the limit and holds Send until it fits", async () => {
+    await open("/app/projects/proj-1");
+    const box = await describeChange("x".repeat(20_003));
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toContain(
+      "3",
+    );
+    expect(sendButton()?.disabled).toBe(true);
+
+    await describeChange("x".repeat(20_000));
+    expect(box.getAttribute("aria-invalid")).toBeNull();
+    expect(sendButton()?.disabled).toBe(false);
+  });
+
   it("puts the cursor in the message box of the repository you pick", async () => {
     answer("devWorkspace/projects/list", [sampleProject, secondProject]);
     answer("devWorkspace/tasks/list", []);

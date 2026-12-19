@@ -1,3 +1,4 @@
+import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type { DevTaskDetail } from "@rakazo/contracts";
 import { thinkingLevelLabel } from "@rakazo/i18n/thinking-level";
@@ -52,7 +53,12 @@ export function FirstRun({
         label={question}
         placeholder={question}
         pending={start.pending}
-        disabled={!start.botId}
+        disabled={!start.botId || start.over > 0}
+        error={
+          start.over > 0
+            ? t`${plural(start.over, { one: "# character over the limit", other: "# characters over the limit" })}`
+            : null
+        }
         chips={
           <div className="flex items-center gap-3 px-1 font-mono text-body-sm">
             <span className="flex min-w-0 items-center gap-1.5">

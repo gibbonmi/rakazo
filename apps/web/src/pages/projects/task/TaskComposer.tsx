@@ -1,7 +1,8 @@
 import { useLingui } from "@lingui/react/macro";
-import { Spinner, Textarea } from "@rakazo/ui-web";
+import { FieldError, Spinner, Textarea } from "@rakazo/ui-web";
 import { ArrowUp } from "lucide-react";
 import type { ReactNode, Ref } from "react";
+import { useId } from "react";
 import { IconAction } from "../IconAction";
 
 export function TaskComposer({
@@ -14,6 +15,7 @@ export function TaskComposer({
   disabled,
   chips,
   footer,
+  error,
   inputRef,
 }: {
   value: string;
@@ -25,9 +27,11 @@ export function TaskComposer({
   disabled: boolean;
   chips: ReactNode;
   footer: ReactNode;
+  error: string | null;
   inputRef: Ref<HTMLTextAreaElement>;
 }) {
   const { t } = useLingui();
+  const errorId = useId();
   const sendable = Boolean(value.trim()) && !pending && !disabled;
   const send = () => {
     if (sendable) onSend();
@@ -45,6 +49,8 @@ export function TaskComposer({
         <Textarea
           ref={inputRef}
           aria-label={label}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
           placeholder={placeholder}
           rows={2}
           value={value}
@@ -69,6 +75,11 @@ export function TaskComposer({
           />
         )}
       </div>
+      {error ? (
+        <FieldError id={errorId} className="px-1 text-body-sm">
+          {error}
+        </FieldError>
+      ) : null}
       {footer}
     </form>
   );
