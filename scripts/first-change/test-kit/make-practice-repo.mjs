@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { PRACTICE, shown } from "./practice-reference.mjs";
 
 const IDENTITY = { name: "Practice Repo", email: "practice@example.com" };
 const DATE = "2026-01-05T09:00:00+00:00";
@@ -20,14 +21,21 @@ const packageJson = `${JSON.stringify(
   2,
 )}\n`;
 
-function readme(exports, functions) {
-  const sections = functions.map(
-    ([rule, examples]) => `${rule}
+function readme(functions) {
+  const sections = functions.map((id) => {
+    const { rule, describeInputs, examples, reference } = PRACTICE[id];
+    const lines = examples.map(
+      (args) =>
+        `${id}(${args.map(shown).join(", ")}); // ${shown(reference(...structuredClone(args)))}`,
+    );
+    return `${rule}
+
+It is defined for ${describeInputs}.
 
 \`\`\`js
-${examples.join("\n")}
-\`\`\``,
-  );
+${lines.join("\n")}
+\`\`\``;
+  });
   return `# report-helpers
 
 Small helpers for printing reports.
@@ -35,8 +43,10 @@ Small helpers for printing reports.
 ## Use
 
 \`\`\`js
-import { ${exports.join(", ")} } from "./src/index.js";
+import { ${[...functions].sort().join(", ")} } from "./src/index.js";
 \`\`\`
+
+Each rule is defined for the inputs listed with it, and for nothing else.
 
 ${sections.join("\n\n")}
 
@@ -55,51 +65,23 @@ ${body}`;
 
 export const VARIANTS = {
   A: {
-    seed: "6c3c2c9a05e8a3c271ed3cc7754298634c4cac5f",
+    seed: "439ce4217cd44bd9ac01399366c4edef92d6d45b",
     faults: [
       {
         id: "formatDuration",
-        stated: [[125], "2m 5s"],
+        stated: [125],
       },
       {
         id: "pageCount",
-        stated: [[20, 10], 2],
+        stated: [20, 10],
       },
       {
         id: "plural",
-        stated: [[0, "file"], "0 files"],
+        stated: [0, "file"],
       },
     ],
     files: {
-      "README.md": readme(
-        ["formatDuration", "pageCount", "pageItems", "plural"],
-        [
-          [
-            "`formatDuration(seconds)` returns the time in whole hours, minutes and seconds, each number followed by its unit: h, m or s. It leaves out the hours when they are zero, and the minutes too when the hours and the minutes are both zero.",
-            [
-              'formatDuration(45); // "45s"',
-              'formatDuration(125); // "2m 5s"',
-              'formatDuration(3723); // "1h 2m 3s"',
-            ],
-          ],
-          [
-            "`pageCount(total, perPage)` returns how many pages it takes to show `total` items with at most `perPage` items on each page.",
-            ["pageCount(20, 10); // 2", "pageCount(25, 10); // 3"],
-          ],
-          [
-            "`pageItems(items, page, perPage)` returns the items on page number `page`, counting from 1, with `perPage` items on each page.",
-            ['pageItems(["a", "b", "c", "d", "e"], 3, 2); // ["e"]'],
-          ],
-          [
-            "`plural(count, word)` returns the count, a space and the word, with an s added to the word unless the count is exactly 1.",
-            [
-              'plural(0, "file"); // "0 files"',
-              'plural(1, "file"); // "1 file"',
-              'plural(2, "file"); // "2 files"',
-            ],
-          ],
-        ],
-      ),
+      "README.md": readme(["formatDuration", "pageCount", "pageItems", "plural"]),
       "src/index.js": `export { formatDuration, plural } from "./format.js";
 export { pageCount, pageItems } from "./pages.js";
 `,
@@ -151,60 +133,31 @@ test("a partial last page counts as a page", () => {
 });
 
 test("the items on a page", () => {
-  const items = ["a", "b", "c", "d", "e"];
-  assert.deepEqual(pageItems(items, 1, 2), ["a", "b"]);
-  assert.deepEqual(pageItems(items, 3, 2), ["e"]);
+  assert.deepEqual(pageItems(["a", "b", "c", "d", "e"], 1, 2), ["a", "b"]);
+  assert.deepEqual(pageItems(["a", "b", "c", "d", "e"], 3, 2), ["e"]);
 });
 `,
       ),
     },
   },
   B: {
-    seed: "104a7d324c0482a8f46d0e606366e4c382883117",
+    seed: "742e5e89c1e0bba9a1cf38d0e0220bb44987aedf",
     faults: [
       {
         id: "truncate",
-        stated: [["Summary", 7], "Summary"],
+        stated: ["Summary", 7],
       },
       {
         id: "initials",
-        stated: [["Plato"], "P"],
+        stated: ["Plato"],
       },
       {
         id: "percent",
-        stated: [[0, 0], "0%"],
+        stated: [0, 0],
       },
     ],
     files: {
-      "README.md": readme(
-        ["initials", "percent", "total", "truncate"],
-        [
-          [
-            '`truncate(text, max)` returns the text as it is when it has at most `max` characters, and otherwise its first `max - 1` characters followed by "…".',
-            [
-              'truncate("Quarterly report", 10); // "Quarterly…"',
-              'truncate("Summary", 7); // "Summary"',
-              'truncate("Notes", 10); // "Notes"',
-            ],
-          ],
-          [
-            "`initials(name)` returns the first letters of the first and the last word of the name, in upper case, and only one letter when the name is one word.",
-            [
-              'initials("Ada Lovelace"); // "AL"',
-              'initials("grace brewster hopper"); // "GH"',
-              'initials("Plato"); // "P"',
-            ],
-          ],
-          [
-            '`percent(part, whole)` returns `part` as a share of `whole`, rounded to a whole percent and followed by %. When `whole` is 0, it returns "0%".',
-            ['percent(0, 0); // "0%"', 'percent(1, 4); // "25%"', 'percent(2, 3); // "67%"'],
-          ],
-          [
-            "`total(values)` returns the sum of the values, and 0 for an empty list.",
-            ["total([2, 3, 5]); // 10"],
-          ],
-        ],
-      ),
+      "README.md": readme(["truncate", "initials", "percent", "total"]),
       "src/index.js": `export { initials, truncate } from "./text.js";
 export { percent, total } from "./numbers.js";
 `,
@@ -259,52 +212,23 @@ test("the sum of a list", () => {
     },
   },
   C: {
-    seed: "759b99fc03752e34c5bc42d5ed0e00f2424e41b6",
+    seed: "52f02c4e8063b09664e551d79dd5462e7a12e770",
     faults: [
       {
         id: "median",
-        stated: [[[4, 1, 3, 2]], 2.5],
+        stated: [[4, 1, 3, 2]],
       },
       {
         id: "ordinal",
-        stated: [[11], "11th"],
+        stated: [11],
       },
       {
         id: "slugify",
-        stated: [["Draft!"], "draft"],
+        stated: ["Draft!"],
       },
     ],
     files: {
-      "README.md": readme(
-        ["average", "median", "ordinal", "slugify"],
-        [
-          [
-            "`median(values)` returns the middle value of the values in sorted order, and the mean of the two middle values when there is an even number of values.",
-            ["median([3, 1, 2]); // 2", "median([4, 1, 3, 2]); // 2.5", "median([7]); // 7"],
-          ],
-          [
-            "`average(values)` returns the sum of the values divided by how many values there are.",
-            ["average([2, 4, 9]); // 5"],
-          ],
-          [
-            "`ordinal(n)` returns `n` followed by its English suffix: th when `n` ends in 11, 12 or 13; otherwise st, nd or rd when it ends in 1, 2 or 3; and th for every other `n`.",
-            [
-              'ordinal(1); // "1st"',
-              'ordinal(22); // "22nd"',
-              'ordinal(11); // "11th"',
-              'ordinal(4); // "4th"',
-            ],
-          ],
-          [
-            "`slugify(title)` returns the title in lower case, with each run of characters other than a to z and 0 to 9 replaced by one hyphen, and no hyphen at the start or the end.",
-            [
-              'slugify("Draft!"); // "draft"',
-              'slugify("Release notes"); // "release-notes"',
-              'slugify("Q3: Sales & Costs"); // "q3-sales-costs"',
-            ],
-          ],
-        ],
-      ),
+      "README.md": readme(["median", "average", "ordinal", "slugify"]),
       "src/index.js": `export { average, median } from "./stats.js";
 export { ordinal, slugify } from "./words.js";
 `,

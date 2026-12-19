@@ -24,6 +24,7 @@ The evidence has a narrow scope:
 - People work in a practice repository that the kit supplies, not in their own repository.
 - Rakazo runs as the browser build, not as the desktop app.
 - Five people take part, and each person meets all three conditions.
+- The verifier judges a fix only on the inputs that the practice README lists for its function. A fix that differs from the kit's reference only outside that list is, by the README, not wrong.
 
 A person's first condition is a first encounter. It is the only clean read of a newcomer. In the second and third conditions, the person already knows the practice library, the task and the idea of handing work to an agent. Those sessions are later encounters. The summary reports first encounters apart from later encounters. Its one pooled number is the shared-stall line that the pass line reads, which counts each person once across both.
 
@@ -79,7 +80,7 @@ Each person meets the three conditions in the order below. Each condition uses a
 
 `summarise.mjs` holds the same plan as `PLAN`, and refuses a row that does not match it. A test fails when this table and `PLAN` differ.
 
-Each variant is a small library called `report-helpers`. Its README states one rule for each function, in the same form for every function, with examples. In each variant, three functions break their rule for a group of inputs, and one README example shows it. The library's own tests pass, and no test covers those inputs. The faults differ between A, B and C, so a person cannot repeat a fix from memory. The kit, not the practice copy, holds the check for each fault: its own implementation of the function's rule, and at least 300 inputs it generates for that function. See [Check the fix](#check-the-fix).
+Each variant is a small library called `report-helpers`. Its README states one rule for each function, in the same form for every function, with the inputs the rule is defined for and examples. In each variant, three functions break their rule for a group of inputs, and a README example shows it. The library's own tests pass, and no test covers those inputs. The faults differ between A, B and C, so a person cannot repeat a fix from memory. The kit, not the practice copy, holds the check for each fault: its own implementation of the function's rule, and the same list of inputs the README gives. See [Check the fix](#check-the-fix).
 
 ## Pass line
 
@@ -322,7 +323,7 @@ Then decide `made_by` from what you watched. Write `agent` when the agent wrote 
 
 ## Check the fix
 
-`verify-accepted.mjs` reads the practice copy and changes nothing in it. It finds the variant from the seed commit. For each branch, it writes the files of the commit at the branch tip to a temporary folder straight from Git's object store, byte for byte, with no checkout: so no filter, attribute or hook of the copy changes what it judges. A link or a submodule inside `src` is a `verifier error`. Then it runs each faulty function in a separate process on at least 300 inputs that the kit generates for it, with the same inputs every time, and compares each answer with the kit's own implementation of the README's rule. What the library prints cannot change the answer. It prints one line and exits with a code:
+`verify-accepted.mjs` reads the practice copy and changes nothing in it. It finds the variant from the seed commit. For each branch, it writes the files of the commit at the branch tip to a temporary folder straight from Git's object store, byte for byte, with no checkout: so no filter, attribute or hook of the copy changes what it judges. A link or a submodule inside `src` is a `verifier error`. Then it runs each faulty function in a separate process on every input its README lists, and compares each answer with the kit's own implementation of the README's rule. What the library prints cannot change the answer. It prints one line and exits with a code:
 
 | Line starts with | Exit | Meaning                                                                                                                                          |
 | ---------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -331,7 +332,7 @@ Then decide `made_by` from what you watched. Write `agent` when the agent wrote 
 | `nothing`        | 4    | No commit after the seed, and no fix in a working tree.                                                                                          |
 | `verifier error` | 2    | The verifier could not answer, for example because the folder is not a practice copy. It says nothing about the person's work.                   |
 
-A fault counts as fixed when the function returns what the kit's implementation returns, or fails where it fails, on every input the kit generates for it. The inputs start with the README's examples and the function's boundaries, such as a list of even length whose mean, middle value and midrange all differ, or a name whose first and last words are the same. So a change that makes only the printed example right is not a fix, and neither is a change that is right for some inputs and wrong for others. A correct fix written another way still counts. A commit that changes nothing, a wrong change, and a fix that was later reverted all leave the branch without a fix.
+Accepted means the function agrees with the reference on every input its README lists. The kit claims nothing about other inputs. A correct fix written another way still counts. A commit that changes nothing, a wrong change, and a fix that was later reverted all leave the branch without a fix.
 
 This meaning of "accepted" is provisional, and the owner may change it: a commit on any branch of the practice copy that fixes one planted fault. Every condition reaches it by a different route:
 

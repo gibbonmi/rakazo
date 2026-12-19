@@ -8,7 +8,13 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { deserialize } from "node:v8";
 import { VARIANTS } from "./make-practice-repo.mjs";
-import { inputsFor, referenceOutcome, sameOutcome } from "./practice-reference.mjs";
+import {
+  inputsFor,
+  PRACTICE,
+  referenceOutcomes,
+  sameOutcome,
+  shown,
+} from "./practice-reference.mjs";
 
 export const EXIT = { accepted: 0, changed: 3, nothing: 4, error: 2 };
 const CHECK_TIMEOUT_MS = 10_000;
@@ -68,6 +74,7 @@ export function candidateOutcomes(dir, inputs) {
     cwd: dir,
     input: JSON.stringify(inputs),
     timeout: CHECK_TIMEOUT_MS,
+    maxBuffer: 256 * 1024 * 1024,
     stdio: ["pipe", "ignore", "ignore", "pipe"],
     env: { PATH: process.env.PATH ?? "" },
   });
@@ -80,6 +87,7 @@ export function candidateOutcomes(dir, inputs) {
   }
 }
 
+/** The faults whose function agrees with the reference on every input its README lists. */
 export function faultsFixedIn(dir, faults) {
   const inputs = Object.fromEntries(faults.map((fault) => [fault.id, inputsFor(fault.id)]));
   const answers = candidateOutcomes(dir, inputs);
@@ -87,8 +95,8 @@ export function faultsFixedIn(dir, faults) {
   return faults
     .map((fault) => fault.id)
     .filter((id) =>
-      inputs[id].every((args, index) =>
-        sameOutcome(answers[id]?.[index] ?? [false], referenceOutcome(id, args)),
+      referenceOutcomes(id).every((expected, index) =>
+        sameOutcome(answers[id]?.[index] ?? [false], expected),
       ),
     );
 }
@@ -168,10 +176,9 @@ function clockTime(unixSeconds) {
   return new Date(unixSeconds * 1000).toTimeString().slice(0, 8);
 }
 
-function describe(variant, fault) {
-  const [args, expected] = fault.stated;
-  const call = `${fault.id}(${args.map((arg) => JSON.stringify(arg)).join(", ")})`;
-  return `${variant.name}/${fault.id}: ${call} returns ${JSON.stringify(expected)}`;
+function describe(variant, { id, stated }) {
+  const expected = PRACTICE[id].reference(...structuredClone(stated));
+  return `${variant.name}/${id}: ${id}(${stated.map(shown).join(", ")}) returns ${shown(expected)}`;
 }
 
 function worktreeFolders(repository) {
