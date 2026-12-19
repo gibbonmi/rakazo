@@ -68,7 +68,6 @@ export function ProjectsScreen() {
   const spacePolicyModel = useMemberLimits().model;
 
   const [openProjectOpen, setOpenProjectOpen] = useState(false);
-  // Kept after closing, so a retried create reuses the dialog's operation key.
   const [newTask, setNewTask] = useState<{ projectId: string; open: boolean } | null>(null);
   const [preferencesProjectId, setPreferencesProjectId] = useState<string | null>(null);
   const [activePane, setActivePane] = useState<NarrowPane>(() => (taskId ? "chat" : "tasks"));
@@ -78,7 +77,6 @@ export function ProjectsScreen() {
   const project = projectId ? projects.find((item) => item.id === projectId) : projects[0];
   const summary = tasks.find((item) => item.id === taskId && item.projectId === projectId);
 
-  // The address names the open task, so a bare address moves on to the first one the server lists.
   const newest = taskId
     ? undefined
     : tasks.find((item) => !projectId || item.projectId === projectId);
@@ -106,7 +104,6 @@ export function ProjectsScreen() {
   const openNewTask = (inProject: string) => setNewTask({ projectId: inProject, open: true });
   const repositories = railRepositories(projects, tasks, detail);
 
-  // A narrow screen offers only the columns that have something in them.
   const offered: Record<NarrowPane, boolean> = {
     tasks: repositories.length > 0,
     chat: true,

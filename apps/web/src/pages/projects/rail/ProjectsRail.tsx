@@ -68,7 +68,6 @@ export function ProjectsRail({
   onSelectRepository: (projectId: string) => void;
   onNewTask: (projectId: string) => void;
   onShowPreferences: (projectId: string) => void;
-  /** Left out while nothing can be opened. */
   onOpenProject?: () => void;
 }) {
   const { t } = useLingui();

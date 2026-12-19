@@ -3,7 +3,6 @@ import type { LucideIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { IconTooltip } from "../../components/IconTooltip";
 
-/** A control known by its symbol: its name stays as the accessible name and the tooltip. */
 export function IconAction({
   icon: Icon,
   name,
