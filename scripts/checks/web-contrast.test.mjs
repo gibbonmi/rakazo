@@ -80,6 +80,7 @@ test("text on a translucent surface is measured on what that surface shows", () 
   const failing = { ...themes.light, "sidebar-accent": "#1c1c1c33" };
   assert.deepEqual(paletteFailures(failing, botViolet, "light"), [
     "faint-foreground on sidebar-accent over sidebar, a timestamp on a selected row, is 4.08:1, needs 4.5:1",
+    "destructive on sidebar-accent over sidebar, a failed bot's selected chat row, is 4.45:1, needs 4.5:1",
   ]);
 });
 
@@ -90,6 +91,8 @@ test("a label on a tint is held at the opacity its own theme draws", () => {
     "destructive on destructive-fill/30 over card, a hovered destructive button, is 4.09:1, needs 4.5:1",
     "destructive on destructive-fill/15 over card, a failed step's badge, is 4.42:1, needs 4.5:1",
     "destructive on destructive-fill/10 over card, a delete waiting to be confirmed, is 4.48:1, needs 4.5:1",
+    "destructive on accent over background, a failed run in a routine's history, is 4.13:1, needs 4.5:1",
+    "destructive on destructive-fill/20 over popover, a highlighted delete menu item, is 4.30:1, needs 4.5:1",
   ]);
 });
 
