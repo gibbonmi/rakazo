@@ -6,6 +6,7 @@ import { canRetryRun, normalizeRunError, runErrorOffersRetry } from "@rakazo/cor
 import { translateRunError } from "@rakazo/i18n/run-error";
 import { Button, Disclosure, FormActions, Spinner } from "@rakazo/ui-web";
 import { CircleSlash, RotateCw, StepForward } from "lucide-react";
+import type { RefObject } from "react";
 import { useEffect, useRef } from "react";
 import { AskCard } from "../../../components/messages/AskCard";
 import { SubagentCard } from "../../../components/messages/SubagentCard";
@@ -135,7 +136,7 @@ function TimelineRow({
           task={task}
           item={item}
           approve={
-            view.phase === "plan_ready" || view.phase === "failed"
+            view.next === "approve" || view.phase === "failed"
               ? { ...approval, primary: view.next === "approve" }
               : null
           }
@@ -145,7 +146,7 @@ function TimelineRow({
     case "edit":
       return <EditRow file={item.file} />;
     case "check":
-      return <CheckRow run={item.run} />;
+      return <CheckRow run={item.run} defaultOpen={item.run.status === "failed"} />;
     case "tail":
       return <LiveMark since={item.since} />;
   }
@@ -195,6 +196,7 @@ export function TaskTimeline({
   thread,
   approval,
   activeOnNarrow,
+  composer,
 }: {
   task: DevTaskDetail;
   view: TaskView;
@@ -202,10 +204,10 @@ export function TaskTimeline({
   thread: TaskThread;
   approval: Approval;
   activeOnNarrow: boolean;
+  composer: RefObject<HTMLTextAreaElement | null>;
 }) {
   const { t } = useLingui();
   const refusal = useRefusal(task.id);
-  const composer = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -220,14 +222,14 @@ export function TaskTimeline({
   // A run that left nothing to look at leaves only words to add.
   useEffect(() => {
     if (stoppedEmpty && document.activeElement === document.body) composer.current?.focus();
-  }, [stoppedEmpty]);
+  }, [stoppedEmpty, composer]);
 
   return (
     <section
       aria-label={t`Task conversation`}
       data-pane="chat"
       data-pane-active={activeOnNarrow ? "true" : "false"}
-      className={`${activeOnNarrow ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col border-border bg-background lg:border-e`}
+      className={`${activeOnNarrow ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 col-start-1 row-start-1 flex-col border-border bg-background lg:row-span-2 lg:border-e`}
     >
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4">

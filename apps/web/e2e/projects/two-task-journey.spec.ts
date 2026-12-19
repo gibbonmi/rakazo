@@ -80,25 +80,23 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
 
   for (const task of [alpha, beta]) {
     await openTask(page, task);
-    await expect(inspector(page).getByRole("tab", { name: "Changes (0)" })).toBeVisible();
+    await expect(review(page).getByRole("region", { name: task.file })).toHaveCount(0);
     await clickAndWaitForRpc(
       page,
       planCard(page).getByRole("button", { name: "Approve", exact: true }),
       "threads/send",
     );
-    await inspector(page).getByRole("tab", { name: "Changes (1)" }).click();
-    await expect(inspector(page).getByRole("button", { name: task.line })).toBeVisible();
+    await expect(review(page).getByRole("button", { name: task.line })).toBeVisible();
   }
   await expectTaskIsolated(page, alpha, beta);
   await expectTaskIsolated(page, beta, alpha);
 
   await openTask(page, alpha);
-  await inspector(page).getByRole("tab", { name: "Changes (1)" }).click();
-  await inspector(page).getByRole("button", { name: alpha.line }).click();
-  await inspector(page).getByLabel("Line feedback comment").fill(feedback);
+  await review(page).getByRole("button", { name: alpha.line }).click();
+  await review(page).getByRole("textbox", { name: "Comment" }).fill(feedback);
   await clickAndWaitForRpc(
     page,
-    inspector(page).getByRole("button", { name: "Send feedback", exact: true }),
+    review(page).getByRole("button", { name: "Comment", exact: true }),
     "devWorkspace/feedback/submit",
   );
   await expect(conversation(page).getByText(`Noted on ${alpha.file}: ${feedback}`)).toBeVisible();
@@ -129,8 +127,8 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
   expect(await git(repository.path, "rev-parse", "HEAD")).toBe(repository.head);
 });
 
-function inspector(page: Page) {
-  return page.getByRole("complementary", { name: "Task workspace" });
+function review(page: Page) {
+  return page.getByRole("complementary", { name: "Review" });
 }
 
 function planCard(page: Page) {
@@ -159,32 +157,35 @@ async function expectTaskIsolated(
   await expect(conversation(page).getByText(task.marker).first()).toBeVisible();
   for (const text of [other.marker, ...foreignText])
     await expect(conversation(page).getByText(text)).toHaveCount(0);
-  await inspector(page).getByRole("tab", { name: "Changes (1)" }).click();
-  await expect(inspector(page).getByRole("button", { name: task.file })).toBeVisible();
-  await expect(inspector(page).getByRole("button", { name: task.line })).toBeVisible();
-  await expect(inspector(page).getByRole("button", { name: other.file })).toHaveCount(0);
+  await expect(review(page).getByRole("region", { name: task.file })).toBeVisible();
+  await expect(review(page).getByRole("button", { name: task.line })).toBeVisible();
+  await expect(review(page).getByRole("region", { name: other.file })).toHaveCount(0);
 }
 
 async function expectFeedbackAnchored(page: Page, task: ProjectTask, comment: string) {
-  await inspector(page).getByRole("tab", { name: "Changes (1)" }).click();
-  await expect(inspector(page).getByText(`${task.file}, line 1 (Added)`)).toBeVisible();
-  await expect(inspector(page).getByText(comment, { exact: true })).toBeVisible();
+  const file = review(page).getByRole("region", { name: task.file });
+  await expect(file.getByText(comment, { exact: true })).toBeVisible();
 }
 
 async function runBuiltInCheck(page: Page, expectedReceipts: number) {
-  await inspector(page).getByRole("tab", { name: "Checks" }).click();
   await clickAndWaitForRpc(
     page,
-    inspector(page).getByRole("button", { name: "Run", exact: true }),
+    review(page).getByRole("button", { name: "Run patch-whitespace", exact: true }),
     "devWorkspace/checks/run",
   );
-  await expect(inspector(page).getByText("Passed", { exact: true })).toHaveCount(expectedReceipts);
+  // The thread keeps every run; the strip beside the diff shows the latest.
+  await expect(conversation(page).getByRole("img", { name: "Passed" })).toHaveCount(
+    expectedReceipts,
+  );
+  await expect(review(page).getByRole("img", { name: "Passed" })).toHaveCount(1);
 }
 
 async function exportPatch(page: Page) {
-  await inspector(page).getByRole("tab", { name: "Changes (1)" }).click();
   const download = page.waitForEvent("download");
-  await inspector(page).getByRole("button", { name: "Export patch", exact: true }).click();
+  await page
+    .getByRole("region", { name: "Change actions" })
+    .getByRole("button", { name: "Download patch" })
+    .click();
   return readFile(await (await download).path(), "utf8");
 }
 

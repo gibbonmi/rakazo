@@ -1,7 +1,7 @@
 import type { DevTaskDetail, RunStatus } from "@rakazo/contracts";
 import { DEV_TASK_PHASE_TURN, DevTaskPhaseSchema } from "@rakazo/contracts";
 import { isRunWaitingOnUser, isRunWorking } from "@rakazo/core";
-import { approvedCurrentPlan, hasActiveGrant, latestPlanRevision } from "./inspector-helpers";
+import { approvedCurrentPlan, hasActiveGrant, latestPlanRevision } from "./plan-state";
 
 export const TASK_PHASES = DevTaskPhaseSchema.options;
 export type TaskPhase = (typeof TASK_PHASES)[number];

@@ -1,5 +1,5 @@
 import type { DevTaskDetail } from "@rakazo/contracts";
-import { hasActiveGrant, latestPlanRevision, planApprovalKey } from "../inspector-helpers";
+import { hasActiveGrant, latestPlanRevision, planApprovalKey } from "../plan-state";
 
 /** The grants approving the current plan still needs, each with the key that makes a retry safe. */
 export function approvalGrants(task: DevTaskDetail) {

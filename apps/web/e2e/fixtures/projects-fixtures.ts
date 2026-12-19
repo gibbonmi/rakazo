@@ -16,7 +16,7 @@ import type {
   ThreadMessage,
   ThreadSnapshot,
 } from "@rakazo/contracts";
-import { planApprovalKey } from "../../src/pages/projects/inspector-helpers";
+import { planApprovalKey } from "../../src/pages/projects/plan-state";
 import type { TaskPhase } from "../../src/pages/projects/task-phase";
 
 export const now = "2026-12-18T00:00:00.000Z";
@@ -169,17 +169,7 @@ const samplePatch = [
   " }",
 ].join("\n");
 
-export const secondFilePatch = [
-  "diff --git a/src/units.js b/src/units.js",
-  "--- a/src/units.js",
-  "+++ b/src/units.js",
-  "@@ -1,2 +1,3 @@",
-  " export const UNITS = [",
-  "+  'PB',",
-  " ];",
-].join("\n");
-
-export const sampleCandidate = {
+const sampleCandidate = {
   id: "cand-1",
   taskId: "task-1",
   sequence: 1,

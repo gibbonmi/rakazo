@@ -8,7 +8,12 @@ import type {
   ThreadSnapshot,
 } from "@rakazo/contracts";
 import { isRunWorking } from "@rakazo/core";
-import { approvedCurrentPlan, hasActiveGrant, latestPlanRevision } from "../inspector-helpers";
+import {
+  approvedCurrentPlan,
+  hasActiveGrant,
+  latestPlanRevision,
+  planBeforeStartOver,
+} from "../plan-state";
 
 type Block<Kind extends MessageBlock["kind"]> = Extract<MessageBlock, { kind: Kind }>;
 
@@ -67,22 +72,24 @@ function saidItems(snapshot: ThreadSnapshot | null): TimelineItem[] {
   });
 }
 
+function planItem(plan: DevPlanRevision, approved: boolean): TimelineItem {
+  return {
+    kind: "plan",
+    // One card for the task's plan: a revision replaces its content, not the row.
+    key: "plan",
+    at: plan.createdAt,
+    plan,
+    revision: plan.version > 1 ? plan.version : null,
+    standing: approved ? "approved" : "draft",
+  };
+}
+
 function planItems(task: DevTaskDetail): TimelineItem[] {
   const plan = latestPlanRevision(task);
   if (!plan) return [];
   const approved =
     approvedCurrentPlan(task)?.id === plan.id && hasActiveGrant(task, plan, "workspace.write");
-  return [
-    {
-      kind: "plan",
-      // One card for the task's plan: a revision replaces its content, not the row.
-      key: "plan",
-      at: plan.createdAt,
-      plan,
-      revision: plan.version > 1 ? plan.version : null,
-      standing: approved ? "approved" : "draft",
-    },
-  ];
+  return [planItem(plan, approved)];
 }
 
 /** A candidate holds the whole change so far, so an edit is what differs from the one before. */
@@ -142,6 +149,9 @@ export function timelineItems(
     ...editItems(task),
     ...checkItems(task),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  // Waiting for a yes again, it goes where the next move is made rather than where it was written.
+  const again = planBeforeStartOver(task);
+  if (again) items.push(planItem(again, false));
   if (quietSince === null) return items;
   const at = new Date(quietSince).toISOString();
   return [...items, { key: "tail", at, kind: "tail", since: quietSince }];
