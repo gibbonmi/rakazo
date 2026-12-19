@@ -43,7 +43,7 @@ export function OptionRow({
         aria-hidden
         className={cn(
           "grid size-7 shrink-0 place-items-center rounded-md border border-border bg-muted text-body-sm text-muted-foreground",
-          selected && "border-ring bg-primary text-primary-foreground",
+          selected && "border-transparent bg-primary text-primary-foreground",
           dimmed && "bg-foreground/5 text-foreground/40",
         )}
       >

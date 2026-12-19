@@ -115,7 +115,7 @@ html[data-platform="darwin"] .titlebar {
 }
 
 .choice:has(input:checked) {
-  border-color: var(--ring);
+  border-color: var(--primary);
   background: var(--accent);
 }
 
@@ -126,7 +126,7 @@ html[data-platform="darwin"] .titlebar {
 
 .choice input {
   margin: 0;
-  accent-color: var(--ring);
+  accent-color: var(--primary);
   flex: none;
 }
 
@@ -253,7 +253,7 @@ html[data-platform="darwin"] .titlebar {
   height: 100%;
   width: 0;
   border-radius: inherit;
-  background: var(--ring);
+  background: var(--primary);
   transition: width 400ms ease-out;
 }
 

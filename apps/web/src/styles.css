@@ -152,7 +152,7 @@ body,
   background-color: color-mix(in oklab, var(--foreground) 18%, transparent);
 }
 [data-finding] ::highlight(rk-find-current) {
-  background-color: var(--ring);
+  background-color: var(--foreground);
   color: var(--background);
 }
 

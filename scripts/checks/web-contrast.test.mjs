@@ -95,17 +95,22 @@ test("a label on a tint is held at the opacity its own theme draws", () => {
   ]);
 });
 
-test("a shape that marks a state by its edge or fill is held to 3:1 on what it sits on", () => {
-  const failing = { ...themes.light, ring: themes.light.primary };
-  assert.deepEqual(
-    paletteFailures(failing, botViolet, "light").filter((line) => line.endsWith("needs 3:1")),
-    [
-      "ring on background is 1.91:1, needs 3:1",
-      "ring on card is 1.71:1, needs 3:1",
-      "ring on sidebar is 1.76:1, needs 3:1",
-      "ring on sidebar-accent over sidebar, the edge of the current organization, is 1.51:1, needs 3:1",
-      "ring on muted, a progress bar on its track, is 1.71:1, needs 3:1",
-      "ring on foreground/18 over card, the current find match beside the other matches, is 1.18:1, needs 3:1",
-    ],
-  );
+test("the purple fill is held to 3:1 wherever it marks a state on its own", () => {
+  // A fill pale enough for a dark label, as the light theme first had it.
+  const failing = {
+    ...themes.light,
+    primary: "#bcb4f4",
+    "primary-hover": "#c9c3f9",
+    "primary-foreground": "#1d1b2a",
+  };
+  assert.deepEqual(paletteFailures(failing, botViolet, "light"), [
+    "primary on background, the purple fill on the page, is 1.91:1, needs 3:1",
+    "primary on card, the purple fill on a card or a track, is 1.71:1, needs 3:1",
+    "primary on sidebar, the purple fill on the sidebar, is 1.76:1, needs 3:1",
+    "primary on sidebar-accent over sidebar, the purple fill on a selected sidebar row, is 1.51:1, needs 3:1",
+    "primary on secondary over background, a pressed button beside a quiet one, is 1.71:1, needs 3:1",
+    "primary on secondary over card, a pressed button beside a quiet one on a card, is 1.52:1, needs 3:1",
+    "primary-hover on background, a hovered main button on the page, is 1.66:1, needs 3:1",
+    "primary-hover on card, a hovered main button on a card, is 1.48:1, needs 3:1",
+  ]);
 });

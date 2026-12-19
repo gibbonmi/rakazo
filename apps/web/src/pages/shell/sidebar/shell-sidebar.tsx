@@ -312,7 +312,7 @@ export function ShellSidebar({
                       <span
                         data-testid="activity-filter-indicator"
                         aria-hidden="true"
-                        className="absolute end-1 top-1 size-1.5 rounded-full bg-ring"
+                        className="absolute end-1 top-1 size-1.5 rounded-full bg-primary"
                       />
                     ) : null}
                   </InputGroupButton>

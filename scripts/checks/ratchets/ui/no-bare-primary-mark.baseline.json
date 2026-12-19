@@ -1,9 +1,0 @@
-{
-  "apps/desktop/src/offline-renderer/offline.css": 1,
-  "apps/desktop/src/setup-renderer/setup.css": 2,
-  "apps/web/src/components/pages/SharePopover.tsx": 1,
-  "apps/web/src/pages/shell/sidebar/PointAskOffer.tsx": 1,
-  "packages/ui-web/src/components/ui/badge.tsx": 1,
-  "packages/ui-web/src/components/ui/button.tsx": 1,
-  "packages/ui-web/src/components/ui/stepper.tsx": 1
-}

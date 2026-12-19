@@ -85,8 +85,10 @@ Unread and working states use `unread` and `status-working`.
 [DESIGN.md](../../../../DESIGN.md#purple) gives purple's role and what it means for `link`,
 `ring`, `unread` and `status-working`. As a
 [working assumption](../../../../docs/context/first-change.md#working-assumptions), the light
-theme stays and uses a deeper step of the same purple for purple text, such as links. A label on a
-purple fill is dark in both themes. Purple stays distinct from the status colours and from the
+theme stays and uses a deeper step of the same purple for the fill, with a white label, and for
+purple text, such as links. The dark theme's fill is light purple with a dark label. A purple fill
+reads at 3:1 or more against every surface and quiet fill it can sit on, so it can mark a pressed
+button or the current item on its own. Purple stays distinct from the status colours and from the
 default bot violet `#A97EFE`, under colour-blindness simulation too.
 
 Status inks (`destructive`, `success`, `warning`) always come with an icon or a label, never

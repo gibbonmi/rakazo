@@ -58,7 +58,7 @@ function DesktopAppIconPicker({ bridge }: { bridge: NonNullable<RakazoDesktop["a
               key={option}
               value={option}
               aria-label={appIconLabel(option)}
-              className="h-auto rounded-xl p-0.5 aria-pressed:bg-transparent aria-pressed:ring-2 aria-pressed:ring-ring"
+              className="h-auto rounded-xl p-0.5 aria-pressed:bg-transparent aria-pressed:ring-2 aria-pressed:ring-primary"
             >
               <img
                 src={`/app-icons/${option}.webp`}

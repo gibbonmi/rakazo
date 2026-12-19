@@ -293,8 +293,9 @@ export const purpleRamp = {
 /**
  * The app's chrome on web and Electron: values for the tokens it draws differently from
  * `darkTokens` / `lightTokens`, which follow the iOS system design for mobile. Web reads
- * `tokens.css`, rendered from these merged palettes. Dark is light purple on medium-dark gray;
- * light keeps white surfaces and uses a deeper purple where it carries text or an edge.
+ * `tokens.css`, rendered from these merged palettes. Dark is light purple on medium-dark gray
+ * with a dark label on the purple; light keeps white surfaces and uses the deep step of the same
+ * purple for the fill, text and edges, with a white label on it.
  * Surfaces are opaque; text, borders, hover and selection are the ink at an opacity, so one value
  * serves every surface. `scripts/checks/web-contrast.mjs` holds each to its floor per surface.
  */
@@ -344,11 +345,12 @@ export const webDarkOverrides = {
 } as const satisfies Partial<WebColorTokens>;
 
 export const webLightOverrides = {
-  // The main action's purple fill and the ink on it.
-  primary: purpleRamp[400],
-  primaryHover: purpleRamp[300],
-  primaryDisabled: `${purpleRamp[500]}66`,
-  primaryForeground: "#1D1B2A",
+  // The main action's purple fill and the ink on it. A fill pale enough for a dark label reads
+  // under 2:1 on white, so it could not mark a pressed button or today's date; the deep step can.
+  primary: purpleRamp[800],
+  primaryHover: purpleRamp[900],
+  primaryDisabled: `${purpleRamp[800]}26`,
+  primaryForeground: "#FFFFFF",
   // Working is shown by motion, not by a hue.
   statusWorking: "#1C1C1C",
 

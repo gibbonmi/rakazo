@@ -136,17 +136,24 @@ const DRAWN = [
   ["a delete waiting to be confirmed", "destructive", ["card", "destructive-fill/10"], "dark"],
   ["a label on a hovered main button", "primary-foreground", ["primary-hover"]],
   ["a hovered badge", "primary-foreground", ["card", "primary/80"]],
-  ["the current find match", "background", ["ring"]],
+  ["the current find match", "background", ["foreground"]],
   ["text in an error box", "foreground", ["card", "destructive/10"]],
   ["text in a warning box", "foreground", ["card", "warning/10"]],
   ["a warning button", "foreground", ["card", "warning/15"]],
   ["a hovered warning button", "foreground", ["card", "warning/25"]],
 ];
-// Shapes that carry a state by their edge or fill alone, held to 3:1 against what they sit on.
+// The purple fill marks a pressed button, today's date and a checked box with no edge of its own,
+// so it is held to 3:1 against every surface and quiet fill it sits on or beside.
 const MARKS = [
-  ["the edge of the current organization", "ring", ["sidebar", "sidebar-accent"]],
-  ["a progress bar on its track", "ring", ["muted"]],
-  ["the current find match beside the other matches", "ring", ["card", "foreground/18"]],
+  ["the purple fill on the page", "primary", ["background"]],
+  ["the purple fill on a card or a track", "primary", ["card"]],
+  ["the purple fill on the sidebar", "primary", ["sidebar"]],
+  ["the purple fill on a selected sidebar row", "primary", ["sidebar", "sidebar-accent"]],
+  ["a pressed button beside a quiet one", "primary", ["background", "secondary"]],
+  ["a pressed button beside a quiet one on a card", "primary", ["card", "secondary"]],
+  ["a hovered main button on the page", "primary-hover", ["background"]],
+  ["a hovered main button on a card", "primary-hover", ["card"]],
+  ["the current find match beside the other matches", "foreground", ["card", "foreground/18"]],
 ];
 const PURPLES = ["primary", "link", "ring"];
 // Unread is the one other hue that marks state in the chrome, so it is kept apart like a status.

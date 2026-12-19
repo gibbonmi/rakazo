@@ -71,8 +71,8 @@
   --popover-foreground: #1c1c1c;
   --glass-fill: #ffffff;
   --glass-stroke: #14141416;
-  --primary: #bcb4f4;
-  --primary-foreground: #1d1b2a;
+  --primary: #504386;
+  --primary-foreground: #ffffff;
   --secondary: #1c1c1c0f;
   --secondary-foreground: #1c1c1c;
   --chat-user: #1c1c1c;
@@ -111,8 +111,8 @@
   --page-tile: #ececee;
   --page-tile-edge: #dadadd;
   --page-tile-line: #a1a1a6;
-  --primary-hover: #c9c3f9;
-  --primary-disabled: #9d91e266;
+  --primary-hover: #382f60;
+  --primary-disabled: #50438626;
   --logo: #1c1c1c;
   --logo-foreground: #fcfcfc;
   --logo-plate: #f2f2f2;

@@ -180,7 +180,7 @@ function OrganizationButton({
       >
         <span
           aria-hidden="true"
-          className={`flex size-7 items-center justify-center rounded-md text-body-sm font-medium ${current ? "bg-primary text-primary-foreground ring-1 ring-ring" : "bg-muted text-muted-foreground"}`}
+          className={`flex size-7 items-center justify-center rounded-md text-body-sm font-medium ${current ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}
         >
           {Array.from(organization.name.trim())[0]?.toUpperCase() ?? ""}
         </span>

@@ -24,7 +24,7 @@ ink:
   foreground: primary text
   muted-foreground: secondary text
   faint-foreground: tertiary text # web and desktop: at least 4.5:1 on every surface it sits on, in both themes
-  primary: the one strong action # web and desktop: a label on a purple fill is dark
+  primary: the one strong action # web and desktop: purple; the label is dark on the dark theme's light purple, white on the light theme's deep purple
   link: link text # web and desktop: see "Purple"
   ring: focus ring # web and desktop: see "Purple"
 status: [destructive, success, warning] # web and desktop: each always with an icon or a label

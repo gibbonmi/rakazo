@@ -57,7 +57,7 @@ function Stepper({
               >
                 <span
                   className={cn(
-                    "absolute inset-0 origin-top bg-ring transition-transform duration-300 ease-out motion-reduce:transition-none",
+                    "absolute inset-0 origin-top bg-primary transition-transform duration-300 ease-out motion-reduce:transition-none",
                     complete ? "scale-y-100 delay-300" : "scale-y-0",
                   )}
                 />
@@ -72,7 +72,7 @@ function Stepper({
                   "relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-full text-body font-medium",
                   step.status === "upcoming"
                     ? "border border-border text-muted-foreground"
-                    : "border-2 border-ring text-foreground",
+                    : "border-2 border-primary text-foreground",
                 )}
               >
                 <span

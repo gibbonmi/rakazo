@@ -330,7 +330,7 @@ export function CalendarPage() {
                       <span
                         className={`inline-flex size-6 items-center justify-center rounded-full text-caption tabular-nums ${
                           isToday
-                            ? "bg-primary font-medium text-primary-foreground ring-1 ring-ring"
+                            ? "bg-primary font-medium text-primary-foreground"
                             : "text-muted-foreground"
                         }`}
                       >

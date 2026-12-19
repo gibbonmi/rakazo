@@ -403,7 +403,7 @@ export function AvatarStudioPopover({
                 onClick={() => fileInputRef.current?.click()}
                 className={`flex w-full flex-col items-center justify-center rounded-xl border border-dashed p-6 text-center transition-colors ${
                   dragOver
-                    ? "border-ring bg-primary/10"
+                    ? "border-primary bg-primary/10"
                     : "border-border bg-muted hover:border-foreground/30"
                 }`}
               >
