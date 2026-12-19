@@ -271,7 +271,7 @@ A progress event is one of these:
 - The person runs a command in the terminal.
 - The agent shows new output: a plan, a message, a changed file, or a command it runs.
 
-A stall is a gap of 30 seconds or more of working time between two progress events. It starts at the last progress event and ends at the next one. The clock's start counts as a progress event, so a person who sits at the first screen is stalled from `start`. The end of the condition closes an open stall: log it up to that moment if it reached 30 seconds. The condition ends when the verifier prints `accepted`, at the cap, or when you end it from the ladder. Log one stall row for each stall, with its start and end. `summarise.mjs` refuses a row that lasts under 30 seconds of working time.
+A stall is a gap of 30 seconds or more of working time between two progress events. It starts at the last progress event and ends at the next one. The clock's start counts as a progress event, so a person who sits at the first screen is stalled from `start`. The end of the condition closes an open stall: log it up to that moment if it reached 30 seconds. The condition ends when the verifier prints `accepted`, at the cap, or when you end it from the ladder. Log one stall row for each stall, with its start and end. Each gap belongs to one step, so two stalls of one session never overlap. `summarise.mjs` refuses a row that lasts under 30 seconds of working time.
 
 Another example. You finish reading the task at 14:05:00. The person reads the screen and opens a new page at 14:05:50: log a stall at `open`, from 14:05:00 to 14:05:50. Later, the agent shows its last output at 14:14:30, and the person has already seen the change. Nothing happens until the cap at 14:17:00. You said the Level 1 line at 14:16:30, which is not a progress event. Log a stall at `accept`, from 14:14:30 to 14:17:00.
 
@@ -398,7 +398,7 @@ Fill one sheet row per person per condition, one stall row per stall, and one pa
 | `end`                      | The clock time you went on.                                |
 | `reason`                   | What the verifier printed, in short, and what resolved it. |
 
-`summarise.mjs` refuses a sheet or a log with a problem, and names the row. For example, it refuses a time before `start` or past the cap, milestones out of order, a plan or an approval before the first request, an empty `build`, `model`, `task` or `made_by`, a `build` that does not start with the condition's one name, a `start_state` the condition does not have, a row that does not match the plan, a stall at a step done before the clock started, a stall under 30 seconds of working time, two pauses that overlap, and a stall count that differs from the stall log.
+`summarise.mjs` refuses a sheet or a log with a problem, and names the row. For example, it refuses a time before `start` or past the cap, milestones out of order, a plan or an approval before the first request, an empty `build`, `model`, `task` or `made_by`, a `build` that does not start with the condition's one name, a `start_state` the condition does not have, a row that does not match the plan, a stall at a step done before the clock started, a stall under 30 seconds of working time, two pauses or two stalls of one session that overlap (one may end where the next starts), a pause or a stall that ends after `accepted`, and a stall count that differs from the stall log.
 
 ### Keep study data out of the repository
 

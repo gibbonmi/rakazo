@@ -313,37 +313,45 @@ function sessionOf(sessions, row, fail) {
   return session;
 }
 
-function span(row, session, fail) {
-  const start = seconds(row.start);
-  const end = seconds(row.end);
-  if (start === null || end === null) fail("start and end must be clock times such as 14:07:10");
-  if (end <= start) fail(`end ${row.end} is not after start ${row.start}`);
-  if (start < session.at.start)
-    fail(`start ${row.start} is before the session's start ${session.start}`);
-  return [start, end];
+/** Pauses or stalls: each inside its session, end after start, and none overlapping another. */
+function intervals(rows, sessions, label, kind) {
+  for (const row of rows) {
+    const fail = (problem) => refuse(label, row, problem);
+    const session = sessionOf(sessions, row, fail);
+    const start = seconds(row.start);
+    const end = seconds(row.end);
+    if (start === null || end === null) fail("start and end must be clock times such as 14:07:10");
+    if (end <= start) fail(`end ${row.end} is not after start ${row.start}`);
+    if (start < session.at.start)
+      fail(`start ${row.start} is before the session's start ${session.start}`);
+    if (session.at.accepted !== undefined && end > session.at.accepted)
+      fail(`end ${row.end} is after the session's accepted ${session.accepted}`);
+    const other = rows.find(
+      (earlier) => earlier.session === session && start < earlier.span[1] && earlier.span[0] < end,
+    );
+    if (other)
+      fail(
+        `it overlaps the ${kind} in ${label} row ${other.line} of ${row.participant} ${row.condition}`,
+      );
+    Object.assign(row, { session, span: [start, end] });
+  }
+  return rows;
 }
 
 export function readPauses(text, sessions, label = "pauses") {
-  const pauses = records(text, PAUSE_COLUMNS, label);
-  for (const session of sessions) session.pauses = [];
-  for (const row of pauses) {
-    const fail = (problem) => refuse(label, row, problem);
-    const session = sessionOf(sessions, row, fail);
-    const [start, end] = span(row, session, fail);
-    if (session.pauses.some(([from, to]) => start < to && from < end))
-      fail(`it overlaps another pause of ${row.participant} ${row.condition}`);
-    session.pauses.push([start, end]);
-  }
+  const pauses = intervals(records(text, PAUSE_COLUMNS, label), sessions, label, "pause");
+  for (const session of sessions)
+    session.pauses = pauses.filter((row) => row.session === session).map((row) => row.span);
   for (const session of sessions) checkWorkingTime(session, "sheet");
   return pauses;
 }
 
 export function readStalls(text, sessions, label = "stalls") {
-  const stalls = records(text, STALL_COLUMNS, label);
+  const stalls = intervals(records(text, STALL_COLUMNS, label), sessions, label, "stall");
   for (const row of stalls) {
     const fail = (problem) => refuse(label, row, problem);
-    const session = sessionOf(sessions, row, fail);
-    const [start, end] = span(row, session, fail);
+    const { session } = row;
+    const [start, end] = row.span;
     const { seconds: length, paused } = working(start, end, session.pauses);
     row.duration = length;
     if (length < 30)
@@ -363,9 +371,7 @@ export function readStalls(text, sessions, label = "stalls") {
     row.firstEncounter = session.order_position === "1";
   }
   for (const session of sessions) {
-    const logged = stalls.filter(
-      (row) => row.participant === session.participant && row.condition === session.condition,
-    ).length;
+    const logged = stalls.filter((row) => row.session === session).length;
     if (logged !== session.stallCount)
       refuse(
         "sheet",

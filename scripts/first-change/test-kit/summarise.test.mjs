@@ -260,12 +260,6 @@ test("time the clock was paused does not count toward the cap or the seconds to 
     () => summarise(sheet(fullSheet(late)), stalls([])),
     /accepted 10:12:30 is 750 s of working time after start, past the 720 s cap/,
   );
-  assert.match(
-    summarise(sheet(fullSheet()), stalls([]), {
-      pauses: pauses([pause("P1", "new", "10:05:00", "10:05:40")]),
-    }),
-    /seconds to the agent's unaided fix: P1 300/,
-  );
   const refused = (rows, message) =>
     assert.throws(
       () => summarise(sheet(fullSheet()), stalls([]), { pauses: pauses(rows) }),
@@ -273,13 +267,17 @@ test("time the clock was paused does not count toward the cap or the seconds to 
     );
   refused(
     [pause("P1", "new", "10:02:00", "10:03:00"), pause("P1", "new", "10:02:30", "10:03:30")],
-    /pauses row 3 \(P1\): it overlaps another pause of P1 new/,
+    /pauses row 3 \(P1\): it overlaps the pause in pauses row 2 of P1 new/,
   );
   refused(
     [pause("P1", "new", "09:59:00", "10:00:30")],
     /start 09:59:00 is before the session's start 10:00:00/,
   );
   refused([pause("P1", "new", "10:03:00", "10:03:00")], /end 10:03:00 is not after start 10:03:00/);
+  refused(
+    [pause("P1", "new", "10:05:00", "10:05:40")],
+    /end 10:05:40 is after the session's accepted 10:05:00/,
+  );
   refused(
     [pause("P6", "new", "10:03:00", "10:04:00")],
     /pauses row 2 \(P6\): no sheet row for P6 new/,
@@ -346,6 +344,36 @@ test("the stall log must match the sheet's stall counts", () => {
   );
 });
 
+test("review 4, medium 5: a stall that overlaps or repeats another of its session is refused; one may end where the next starts", () => {
+  const twoStalls = (second) =>
+    summarise(
+      sheet(fullSheet({ "P1 new": { stalls_over_30s: "2" } })),
+      stalls([stall("P1", "new", { start: "10:01:00", end: "10:02:00", step: "review" }), second]),
+    );
+  const overlap = /stalls row 3 \(P1\): it overlaps the stall in stalls row 2 of P1 new/;
+  assert.throws(
+    () => twoStalls(stall("P1", "new", { start: "10:01:30", end: "10:02:40", step: "accept" })),
+    overlap,
+  );
+  assert.throws(
+    () => twoStalls(stall("P1", "new", { start: "10:01:00", end: "10:02:00", step: "review" })),
+    overlap,
+  );
+  assert.match(
+    twoStalls(stall("P1", "new", { start: "10:02:00", end: "10:02:40", step: "accept" })),
+    /^15 sessions from 5 participants, 2 stalls\./,
+  );
+  assert.match(
+    summarise(sheet(fullSheet()), stalls([]), {
+      pauses: pauses([
+        pause("P1", "new", "10:02:00", "10:03:00"),
+        pause("P1", "new", "10:03:00", "10:03:30"),
+      ]),
+    }),
+    /seconds to the agent's unaided fix: P1 210/,
+  );
+});
+
 test("times outside the session or running backwards are refused", () => {
   const refused = (fields, message) =>
     assert.throws(() => summarise(sheet(fullSheet({ "P1 new": fields })), stalls([])), message);
@@ -377,7 +405,7 @@ test("times outside the session or running backwards are refused", () => {
   assert.throws(
     () =>
       summarise(
-        sheet(fullSheet({ "P1 new": { stalls_over_30s: "1" } })),
+        sheet(fullSheet({ "P1 new": { outcome: "unfinished", stalls_over_30s: "1" } })),
         stalls([stall("P1", "new", { start: "10:11:00", seconds: 61 })]),
       ),
     /stalls row 2 \(P1\): the stall ends 721 s of working time after start, past the 720 s cap/,
