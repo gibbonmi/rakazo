@@ -425,7 +425,7 @@ describe("The Projects frame", () => {
     expect(composer()?.value).toBe("Only for petabytes");
   });
 
-  it("opens an authorized repository from the rail", async () => {
+  it("opens an authorized repository with one click on its row", async () => {
     answer("devWorkspace/projects/list", []);
     answer("devWorkspace/tasks/list", []);
     answer("devWorkspace/projects/create", () => {
@@ -434,11 +434,7 @@ describe("The Projects frame", () => {
     });
     await open("/app/projects");
 
-    await click("Open project", rail());
-    await press(
-      document.body.querySelector('[role="dialog"] button[type="submit"]'),
-      "dialog submit",
-    );
+    await press(repository("sample-repo").querySelector("button"), "repository row");
 
     expect(sentTo("devWorkspace/projects/create")).toEqual([
       { name: "sample-repo", repositoryKey: "root0:sample-repo", defaultBaseRef: "main" },
@@ -446,6 +442,30 @@ describe("The Projects frame", () => {
     expect(repository("sample-repo")).toBeTruthy();
     expect(address).toBe("/app/projects/proj-1");
     expect(host.textContent).toContain("Create your first task in sample-repo");
+  });
+
+  it("opens a repository first when a new task is asked of one not opened yet", async () => {
+    answer("devWorkspace/projects/list", []);
+    answer("devWorkspace/tasks/list", []);
+    answer("devWorkspace/projects/create", () => {
+      answer("devWorkspace/projects/list", [sampleProject]);
+      return sampleProject;
+    });
+    await open("/app/projects");
+
+    await click("New task", repository("sample-repo"));
+
+    expect(sentTo("devWorkspace/projects/create")).toHaveLength(1);
+    expect(field("#dev-task-title")).toBeTruthy();
+  });
+
+  it("shows the line that lets the Space use workspaces, naming the Space", async () => {
+    answer("devWorkspace/capabilities", { ...sampleCapabilities, spaceAllowed: false });
+    answer("me", { spaceId: "space-7" });
+    await open("/app/projects");
+
+    expect(rail().querySelector("code")?.textContent).toContain("space-7");
+    expect(rail().querySelector("section")).toBeNull();
   });
 
   it("creates a task in the repository it was asked from, keeping the words over a failed attempt", async () => {

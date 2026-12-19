@@ -649,5 +649,21 @@ export const SETUP_FIXTURES: Record<
   },
   "no-repository": { capabilities: noRepositories, projects: [] },
   "no-project": { capabilities: sampleCapabilities, projects: [] },
-  "no-tasks": { capabilities: sampleCapabilities, projects: [{ ...sampleProject, taskCount: 0 }] },
+  // One repository opened and another the server authorizes that is not opened yet.
+  "no-tasks": {
+    capabilities: {
+      ...sampleCapabilities,
+      authorizedRepositories: [
+        ...sampleCapabilities.authorizedRepositories,
+        {
+          repositoryKey: "root0:docs-site",
+          displayName: "docs-site",
+          defaultBaseRef: "trunk",
+          defaultBaseCommit: sampleProject.defaultBaseCommit,
+          detectedChecks: [],
+        },
+      ],
+    },
+    projects: [{ ...sampleProject, taskCount: 0 }],
+  },
 };

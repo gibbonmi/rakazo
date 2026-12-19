@@ -7,13 +7,7 @@ import type { Page } from "@playwright/test";
 import { test as base, expect } from "@playwright/test";
 import type { DedicatedApi } from "../helpers/dedicated-api";
 import { startDedicatedApi } from "../helpers/dedicated-api";
-import {
-  chooseOption,
-  clickAndWaitForRpc,
-  completeOnboarding,
-  rpc,
-  signup,
-} from "../helpers/helpers";
+import { clickAndWaitForRpc, completeOnboarding, rpc, signup } from "../helpers/helpers";
 
 const execute = promisify(execFile);
 
@@ -70,14 +64,12 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
 
   await projectsApi.serve(page);
   await page.goto("/app/projects");
-  await page.getByRole("button", { name: "Open project", exact: true }).first().click();
-  const openDialog = page.getByRole("dialog");
-  await chooseOption(openDialog.locator("#dev-project-repo"), `${repository.name} (main)`);
   await clickAndWaitForRpc(
     page,
-    openDialog.getByRole("button", { name: "Open project", exact: true }),
+    page.getByRole("button", { name: `Open ${repository.name}`, exact: true }),
     "devWorkspace/projects/create",
   );
+  await expect(page.getByText(`Create your first task in ${repository.name}`)).toBeVisible();
 
   for (const task of [alpha, beta]) {
     await page.getByRole("button", { name: "New task", exact: true }).first().click();

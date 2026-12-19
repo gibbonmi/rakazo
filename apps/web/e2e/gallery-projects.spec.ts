@@ -11,9 +11,9 @@ test.use({ viewport: { width: 1440, height: 900 } });
 
 const SETUP_TEXT: Record<SetupState, string> = {
   "space-not-enabled": "Development workspaces are disabled by this Space policy.",
-  "no-workspace-roots": "Open an authorized project",
-  "no-repository": "Open an authorized project",
-  "no-project": "Open an authorized project",
+  "no-workspace-roots": "No repository to open",
+  "no-repository": "No repository to open",
+  "no-project": "Open sample-repo",
   "no-tasks": "Create your first task in sample-repo",
 };
 

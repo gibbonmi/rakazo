@@ -1,4 +1,10 @@
-import type { DevProject, DevTaskDetail, DevTaskSummary } from "@rakazo/contracts";
+import type {
+  AuthorizedRepository,
+  DevProject,
+  DevTaskDetail,
+  DevTaskSummary,
+  DevWorkspaceCapabilities,
+} from "@rakazo/contracts";
 import type { TaskPhase } from "../task-phase";
 import { TASK_PHASE_TURN } from "../task-phase";
 
@@ -16,7 +22,8 @@ export type RailTask = {
 
 export type RailRepository = {
   key: string;
-  projectId: string;
+  /** Null until opened: the server authorizes it, but the Space has not opened it yet. */
+  projectId: string | null;
   name: string;
   branch: string;
   tasks: RailTask[];
@@ -41,19 +48,61 @@ function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask
   };
 }
 
-/** One group per opened project, holding its tasks in the server's order. */
+/**
+ * The opened projects, each holding its tasks in the server's order, then the repositories the
+ * server authorizes that are not opened yet.
+ */
 export function railRepositories(
   projects: readonly DevProject[],
   tasks: readonly DevTaskSummary[],
   open: DevTaskDetail | null,
+  authorized: readonly AuthorizedRepository[],
 ): RailRepository[] {
-  return projects.map((project) => ({
-    key: project.repositoryKey,
-    projectId: project.id,
-    name: project.name,
-    branch: project.defaultBaseRef,
-    tasks: tasks
-      .filter((task) => task.projectId === project.id)
-      .map((task) => railTask(task, open)),
-  }));
+  const opened = new Set(projects.map((project) => project.repositoryKey));
+  return [
+    ...projects.map((project) => ({
+      key: project.repositoryKey,
+      projectId: project.id,
+      name: project.name,
+      branch: project.defaultBaseRef,
+      tasks: tasks
+        .filter((task) => task.projectId === project.id)
+        .map((task) => railTask(task, open)),
+    })),
+    ...authorized
+      .filter((repository) => !opened.has(repository.repositoryKey))
+      .map((repository) => ({
+        key: repository.repositoryKey,
+        projectId: null,
+        name: repository.displayName,
+        branch: repository.defaultBaseRef,
+        tasks: [],
+      })),
+  ];
+}
+
+export type SetupLine = { kind: "env" | "command"; text: string };
+
+/**
+ * What an operator has to type before a repository can be opened, in the order to type it. The
+ * command names the Space, so it waits until the Space is known.
+ */
+export function setupLines(
+  capabilities: DevWorkspaceCapabilities,
+  spaceId: string | undefined,
+): SetupLine[] {
+  const lines: SetupLine[] = [];
+  // The server lists no repository for a Space that has Projects off, whatever the roots are.
+  const rootsFindNothing =
+    capabilities.spaceAllowed && capabilities.authorizedRepositories.length === 0;
+  if (!capabilities.workspaceConfigured || rootsFindNothing) {
+    lines.push({ kind: "env", text: "RAKAZO_WORKSPACE_ROOTS=/path/to/your/repository" });
+  }
+  if (!capabilities.spaceAllowed && spaceId) {
+    lines.push({
+      kind: "command",
+      text: `pnpm --filter @rakazo/api exec tsx src/cli/admin.ts space projects ${spaceId} enable`,
+    });
+  }
+  return lines;
 }

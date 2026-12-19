@@ -18,13 +18,14 @@ import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
-import { useSpaceQueries } from "../../../lib/query/query";
+import { useSave, useSpaceQueries } from "../../../lib/query/query";
 import { errorText } from "../../../lib/query/user-error";
 import { useMemberLimits } from "../../../lib/spaces/space-policy";
-import { CreateTaskDialog, OpenProjectDialog } from "../project-dialogs";
+import { CreateTaskDialog } from "../project-dialogs";
 import { ProjectPreferences } from "../rail/ProjectPreferences";
 import { ProjectsRail } from "../rail/ProjectsRail";
-import { railRepositories } from "../rail/rail-model";
+import type { RailRepository } from "../rail/rail-model";
+import { railRepositories, setupLines } from "../rail/rail-model";
 import type { NarrowPane } from "./TaskPanes";
 import { TaskPanes } from "./TaskPanes";
 import { useProjectsData, useTaskDetail } from "./use-projects-data";
@@ -67,7 +68,6 @@ export function ProjectsScreen() {
   const modelCatalogQuery = useQuery(queries.models.list.queryOptions());
   const spacePolicyModel = useMemberLimits().model;
 
-  const [openProjectOpen, setOpenProjectOpen] = useState(false);
   // Kept after closing, so a retried create reuses the dialog's operation key.
   const [newTask, setNewTask] = useState<{ projectId: string; open: boolean } | null>(null);
   const [preferencesProjectId, setPreferencesProjectId] = useState<string | null>(null);
@@ -100,11 +100,23 @@ export function ProjectsScreen() {
     !blocked &&
     !loadError &&
     (data.projects.isPending || (data.tasks.isPending && !data.tasks.error));
+  const capabilities = data.capabilities.data;
+  // Only the command that lets a Space use workspaces needs to name it.
+  const me = useQuery({
+    ...queries.me.queryOptions(),
+    enabled: capabilities?.spaceAllowed === false,
+  });
+  const repositories = railRepositories(
+    projects,
+    tasks,
+    detail,
+    blocked ? [] : (capabilities?.authorizedRepositories ?? []),
+  );
+  const unopened = repositories.find((item) => item.projectId === null);
   const newTaskProject = projects.find((item) => item.id === newTask?.projectId);
   const preferencesProject = projects.find((item) => item.id === preferencesProjectId);
 
   const openNewTask = (inProject: string) => setNewTask({ projectId: inProject, open: true });
-  const repositories = railRepositories(projects, tasks, detail);
 
   // A narrow screen offers only the columns that have something in them.
   const offered: Record<NarrowPane, boolean> = {
@@ -113,6 +125,28 @@ export function ProjectsScreen() {
     review: Boolean(detail),
   };
   const pane = offered[activePane] ? activePane : "chat";
+
+  // One click opens a repository with its defaults.
+  const openRepository = useSave({
+    save: (input: { repository: RailRepository; thenNewTask: boolean }, client) =>
+      client.devWorkspace.projects.create({
+        name: input.repository.name,
+        repositoryKey: input.repository.key,
+        defaultBaseRef: input.repository.branch,
+      }),
+    stale: [queries.devWorkspace.projects.list.key()],
+    onSaved: (created, { thenNewTask }) => {
+      const key = queries.devWorkspace.projects.list.queryKey({ input: {} });
+      queryClient.setQueryData<DevProject[]>(key, (current) => addFirst(current, created));
+      data.refresh();
+      void navigate(`/app/projects/${created.id}`);
+      if (thenNewTask) openNewTask(created.id);
+    },
+    failed: t`Could not open project`,
+  });
+  const openingKey = openRepository.pending ? (openRepository.input?.repository.key ?? null) : null;
+  const open = (repository: RailRepository, thenNewTask: boolean) =>
+    openRepository.run({ repository, thenNewTask });
 
   function centre(): ReactNode {
     if (loadError) {
@@ -151,11 +185,16 @@ export function ProjectsScreen() {
       );
     }
     if (!project) {
+      if (!unopened) return <Start title={<Trans>No repository to open</Trans>} />;
       return (
-        <Start title={<Trans>Open an authorized project</Trans>}>
-          <Button onClick={() => setOpenProjectOpen(true)}>
-            <Plus className="size-4" data-icon="inline-start" />
-            <Trans>Open project</Trans>
+        <Start>
+          <Button disabled={openRepository.pending} onClick={() => open(unopened, false)}>
+            {openingKey ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <Plus className="size-4" data-icon="inline-start" />
+            )}
+            <Trans>Open {unopened.name}</Trans>
           </Button>
         </Start>
       );
@@ -238,6 +277,8 @@ export function ProjectsScreen() {
       <div className="flex min-h-0 min-w-0 flex-1">
         <ProjectsRail
           repositories={repositories}
+          openingKey={openingKey}
+          setup={capabilities ? setupLines(capabilities, me.data?.spaceId) : []}
           selectedTaskId={summary?.id ?? null}
           loading={loading}
           className={pane === "tasks" ? "flex" : "hidden lg:flex"}
@@ -245,27 +286,20 @@ export function ProjectsScreen() {
             setActivePane("chat");
             void navigate(taskPath(inProject, selected));
           }}
-          onSelectRepository={(selected) => void navigate(`/app/projects/${selected}`)}
-          onNewTask={openNewTask}
+          onSelectRepository={(repository) => {
+            if (repository.projectId) void navigate(`/app/projects/${repository.projectId}`);
+            else open(repository, false);
+          }}
+          onNewTask={(repository) => {
+            if (repository.projectId) openNewTask(repository.projectId);
+            else open(repository, true);
+          }}
           onShowPreferences={setPreferencesProjectId}
-          onOpenProject={blocked ? undefined : () => setOpenProjectOpen(true)}
         />
         <main className={`${pane === "tasks" ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 lg:flex`}>
           {centre()}
         </main>
       </div>
-
-      <OpenProjectDialog
-        open={openProjectOpen}
-        onOpenChange={setOpenProjectOpen}
-        repositories={data.capabilities.data?.authorizedRepositories ?? []}
-        onCreated={(created) => {
-          const key = queries.devWorkspace.projects.list.queryKey({ input: {} });
-          queryClient.setQueryData<DevProject[]>(key, (current) => addFirst(current, created));
-          setActivePane("tasks");
-          void navigate(`/app/projects/${created.id}`);
-        }}
-      />
 
       {newTaskProject && newTask ? (
         <CreateTaskDialog
@@ -319,7 +353,7 @@ function Problem({ tone, children }: { tone: "error" | "warning"; children: Reac
   );
 }
 
-function Start({ title, children }: { title: ReactNode; children: ReactNode }) {
+function Start({ title, children }: { title?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex flex-1 items-center justify-center p-6">
       <Empty>
@@ -327,9 +361,9 @@ function Start({ title, children }: { title: ReactNode; children: ReactNode }) {
           <EmptyMedia variant="icon">
             <FolderGit2 />
           </EmptyMedia>
-          <EmptyTitle>{title}</EmptyTitle>
+          {title ? <EmptyTitle>{title}</EmptyTitle> : null}
         </EmptyHeader>
-        <EmptyContent>{children}</EmptyContent>
+        {children ? <EmptyContent>{children}</EmptyContent> : null}
       </Empty>
     </div>
   );

@@ -8,12 +8,13 @@ import {
   DropdownMenuTrigger,
   Spinner,
 } from "@rakazo/ui-web";
-import { Check, Ellipsis, FolderGit2, FolderPlus, Plus, Sparkles, X } from "lucide-react";
+import { Check, Ellipsis, FolderGit2, Plus, Sparkles, X } from "lucide-react";
+import { CopyButton } from "../../../components/CopyButton";
 import { IconTooltip } from "../../../components/IconTooltip";
 import { IconAction } from "../IconAction";
 import { LineCounts } from "../task/LineCounts";
 import { TurnMark } from "../task/TurnMark";
-import type { RailRepository, RailTask } from "./rail-model";
+import type { RailRepository, RailTask, SetupLine } from "./rail-model";
 
 function TaskRow({
   task,
@@ -49,27 +50,106 @@ function TaskRow({
   );
 }
 
+/** One repository and its tasks. One not opened yet looks the same and opens on a click. */
+function RepositoryGroup({
+  repository,
+  opening,
+  selectedTaskId,
+  onSelectTask,
+  onSelect,
+  onNewTask,
+  onShowPreferences,
+}: {
+  repository: RailRepository;
+  opening: boolean;
+  selectedTaskId: string | null;
+  onSelectTask: (projectId: string, taskId: string) => void;
+  onSelect: () => void;
+  onNewTask: () => void;
+  onShowPreferences: (projectId: string) => void;
+}) {
+  const { t } = useLingui();
+  const { projectId, tasks } = repository;
+  return (
+    <section aria-label={repository.name}>
+      <div className="flex items-center">
+        <button
+          type="button"
+          onClick={onSelect}
+          className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-start text-body-sm hover:bg-accent"
+        >
+          {opening ? (
+            <Spinner className="size-4 shrink-0" />
+          ) : (
+            <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          )}
+          <span className="truncate font-medium" title={repository.name}>
+            {repository.name}
+          </span>
+          <span className="max-w-24 shrink-0 truncate font-mono text-caption text-faint-foreground">
+            {repository.branch}
+          </span>
+        </button>
+        {projectId ? (
+          <DropdownMenu>
+            <IconTooltip label={t`More actions`}>
+              <DropdownMenuTrigger
+                render={<Button variant="ghost" size="icon" aria-label={t`More actions`} />}
+              >
+                <Ellipsis aria-hidden />
+              </DropdownMenuTrigger>
+            </IconTooltip>
+            <DropdownMenuContent align="end" className="w-auto min-w-40">
+              <DropdownMenuItem onClick={() => onShowPreferences(projectId)}>
+                <Sparkles aria-hidden />
+                <Trans>Preferences</Trans>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+        <IconAction icon={Plus} name={t`New task`} onClick={onNewTask} />
+      </div>
+      {projectId && tasks.length > 0 ? (
+        <ul className="mt-0.5 space-y-0.5">
+          {tasks.map((task) => (
+            <TaskRow
+              key={task.id}
+              task={task}
+              selected={task.id === selectedTaskId}
+              onSelect={() => onSelectTask(projectId, task.id)}
+            />
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 export function ProjectsRail({
   repositories,
   selectedTaskId,
   loading,
+  openingKey,
+  setup,
   className,
   onSelectTask,
   onSelectRepository,
   onNewTask,
   onShowPreferences,
-  onOpenProject,
 }: {
+  /** Opened repositories first, then those not opened yet. */
   repositories: readonly RailRepository[];
   selectedTaskId: string | null;
   loading: boolean;
+  /** The repository being opened right now. */
+  openingKey: string | null;
+  /** The lines to type while the server has nothing to open. */
+  setup: readonly SetupLine[];
   className?: string;
   onSelectTask: (projectId: string, taskId: string) => void;
-  onSelectRepository: (projectId: string) => void;
-  onNewTask: (projectId: string) => void;
+  onSelectRepository: (repository: RailRepository) => void;
+  onNewTask: (repository: RailRepository) => void;
   onShowPreferences: (projectId: string) => void;
-  /** Left out while nothing can be opened. */
-  onOpenProject?: () => void;
 }) {
   const { t } = useLingui();
   return (
@@ -86,63 +166,31 @@ export function ProjectsRail({
         </div>
       ) : (
         repositories.map((repository) => (
-          <section key={repository.key} aria-label={repository.name}>
-            <div className="flex items-center">
-              <button
-                type="button"
-                onClick={() => onSelectRepository(repository.projectId)}
-                className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-start text-body-sm hover:bg-accent"
-              >
-                <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate font-medium" title={repository.name}>
-                  {repository.name}
-                </span>
-                <span className="max-w-24 shrink-0 truncate font-mono text-caption text-faint-foreground">
-                  {repository.branch}
-                </span>
-              </button>
-              <IconAction
-                icon={Plus}
-                name={t`New task`}
-                onClick={() => onNewTask(repository.projectId)}
-              />
-              <DropdownMenu>
-                <IconTooltip label={t`More actions`}>
-                  <DropdownMenuTrigger
-                    render={<Button variant="ghost" size="icon" aria-label={t`More actions`} />}
-                  >
-                    <Ellipsis aria-hidden />
-                  </DropdownMenuTrigger>
-                </IconTooltip>
-                <DropdownMenuContent align="end" className="w-auto min-w-40">
-                  <DropdownMenuItem onClick={() => onShowPreferences(repository.projectId)}>
-                    <Sparkles aria-hidden />
-                    <Trans>Preferences</Trans>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-            {repository.tasks.length > 0 ? (
-              <ul className="mt-0.5 space-y-0.5">
-                {repository.tasks.map((task) => (
-                  <TaskRow
-                    key={task.id}
-                    task={task}
-                    selected={task.id === selectedTaskId}
-                    onSelect={() => onSelectTask(repository.projectId, task.id)}
-                  />
-                ))}
-              </ul>
-            ) : null}
-          </section>
+          <RepositoryGroup
+            key={repository.key}
+            repository={repository}
+            opening={repository.key === openingKey}
+            selectedTaskId={selectedTaskId}
+            onSelectTask={onSelectTask}
+            onSelect={() => onSelectRepository(repository)}
+            onNewTask={() => onNewTask(repository)}
+            onShowPreferences={onShowPreferences}
+          />
         ))
       )}
-      {onOpenProject ? (
-        <Button variant="ghost" size="sm" className="justify-start" onClick={onOpenProject}>
-          <FolderPlus aria-hidden data-icon="inline-start" />
-          <Trans>Open project</Trans>
-        </Button>
-      ) : null}
+      {setup.map((line) => (
+        <div key={line.text} className="rounded-lg border border-sidebar-border">
+          <div className="flex items-center justify-between gap-2 ps-2.5">
+            <span className="font-mono text-caption text-faint-foreground">
+              {line.kind === "env" ? ".env" : "$"}
+            </span>
+            <CopyButton text={line.text} iconOnly />
+          </div>
+          <code className="block px-2.5 pb-2 font-mono text-caption wrap-anywhere">
+            {line.text}
+          </code>
+        </div>
+      ))}
     </aside>
   );
 }
