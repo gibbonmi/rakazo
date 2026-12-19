@@ -751,6 +751,7 @@ export class PiAgentRuntime implements AgentRuntime {
                 terminalMessage,
                 [...turnMessageIds],
                 request.sourceMessageId,
+                contextPolicy.turnCache(),
               );
           if (transcript) request.onTranscript(transcript);
         }
