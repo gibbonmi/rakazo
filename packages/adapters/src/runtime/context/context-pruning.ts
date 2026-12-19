@@ -193,7 +193,6 @@ export function shortenResult(
 ): Message {
   const source = messageText(message);
   if (source.length <= 1024) return message;
-  // The model read this result on an earlier step, so mark it as shortened after use.
   const shortened = shortenToolResultText(
     source,
     1024,

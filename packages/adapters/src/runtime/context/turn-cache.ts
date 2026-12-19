@@ -101,7 +101,6 @@ export interface TurnDiagnostic {
   historyChanged?: boolean;
 }
 
-/** A rebuild breaks the cached prefix, so it must drop at least this much stale content (estimated). */
 export const REBUILD_MIN_SAVED_TOKENS = 16_384;
 /**
  * Images a run may carry beyond what a rebuild keeps before rebuilding pays off anyway. Cache

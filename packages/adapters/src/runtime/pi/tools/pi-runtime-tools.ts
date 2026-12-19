@@ -510,7 +510,7 @@ function toAgentTool(
                 if (host.request.executeTool) {
                   const result = await host.request.executeTool(tool.name, args, executionId);
                   if (isAgentToolExecutionResult(result)) {
-                    if (isToolPauseResult(result)) pauseForResume(host);
+                    if (isToolPauseResult(result)) pauseAndRefundPendingCall(host);
                     return result;
                   }
                   return {
@@ -583,7 +583,7 @@ function toAgentTool(
                       return shortening ? recovery.notice(toolCallId, text) : undefined;
                     });
                 if (agentResult) {
-                  if (isToolPauseResult(result)) pauseForResume(host);
+                  if (isToolPauseResult(result)) pauseAndRefundPendingCall(host);
                   return keepToolResultWhole(tool.name, args)
                     ? result
                     : boundAgentToolResult(result, handling);
@@ -833,10 +833,8 @@ export function redactAskUserDetailInMessage(
   }
 }
 
-function pauseForResume(host: ToolHost) {
+function pauseAndRefundPendingCall(host: ToolHost) {
   host.pausePending = true;
-  // The checkpoint predates this call. Count it when it runs after approval,
-  // even when the same worker picks the turn back up.
   host.toolCallBudget.count--;
 }
 
