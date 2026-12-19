@@ -4,8 +4,9 @@ Rules a check cannot hold. `pnpm checks`, `pnpm lint`, typecheck and the PR meta
 
 ## Product
 
+- The job: an engineer new to agent development opens Rakazo, adds a local Git repository and gets one agent-made change accepted into it, unaided. Judge every change on that path against the [first-change map](docs/context/first-change.md): its seven steps, its questions and its working assumptions.
 - Public repository: never commit secrets, `.env` files, private URLs, personal or customer data, or real production data; use fake placeholders. If private data appears, stop and alert the maintainer.
-- One product across web, Electron (hosts the web UI) and Expo mobile. Shared behavior, contracts, API logic and reusable UI go in packages; only native navigation, storage, permissions and interactions stay per platform. A core workflow covers every applicable surface or degrades safely for a stated reason. Exact (the Rust app) is alpha: change it only when required.
+- One product across web, Electron (hosts the web UI) and Expo mobile. Shared behavior, contracts, API logic and reusable UI go in packages; only native navigation, storage, permissions and interactions stay per platform. A core workflow covers every applicable surface or degrades safely for a stated reason. The first-change path is web and desktop only: mobile, the mobile tokens, the logo and the app icon stay as they are, and the missing mobile path is a stated gap, not a parity failure, because the path starts from a local Git repository on a computer. Exact (the Rust app) is alpha: change it only when required.
 - No hosted vendor is required to run the core product. A vendor service is welcome when it meets a general need, sits behind a provider-neutral interface in `packages/adapters/src/providers/<family>/<id>/`, and stays off until configured; build the feature behind the interface rather than dropping it. No one-off integrations with a niche company's own API. Outside adapters, declare capabilities in the provider's descriptor and render labels and defaults the server sends. User-picked names (messaging apps, model providers, the integrations catalog) are product data in `packages/core/src` catalogs. Rarely used packages load with dynamic `import()` once configured.
 - Configure providers and models through the shared connection settings and standard protocol capabilities, never provider- or model-specific environment variables.
 - A/B tests: register in `packages/contracts/src/experiments.ts` (first variant is the control), read with `experiments.variant(key, subjectId)`, tag judged events with `experiments.tags(...)`. They run only when `EXPERIMENTS` lists the key.
@@ -15,12 +16,15 @@ Rules a check cannot hold. `pnpm checks`, `pnpm lint`, typecheck and the PR meta
 ## UI
 
 - Use the `ui-design` skill for any UI work.
+- On web and desktop, show the real thing (the plan, the diff, the check output, the running command) in place of a summary of it, and never hide whether the agent is working, waiting or stuck. Words are the last resort. Whenever a word is removed, a signifier or a live state does its job, and a screenshot shows it does.
 - Start by asking what can be removed. Show advanced capability only when relevant; no explainer text that repeats the interface. Minimal never means unexplained: a newcomer can tell what each control acts on, a picker carries a label, one job uses one kind of control, and no raw id reaches the screen. Order lists by what matters most to users.
 - On mobile use native controls (Expo UI SwiftUI, native header items, menus, alerts, pickers, switches) wherever they exist.
 
 ## Architecture
 
 - [Projects context map](docs/context/projects.md) for local Git workspaces, task isolation and check recovery.
+- [First-change context map](docs/context/first-change.md) for the job, the questions every screen on its path answers, and the rules it replaced.
+- Working assumption until maintainers say otherwise: this fork owns its web UI. Change `apps/api`, `packages/adapters`, `packages/contracts` or the database only when the job needs it, and say why in the PR, so upstream backend fixes keep applying.
 - Frontends express intent and render state; the backend owns orchestration, authorization, validation, retries, recovery and provider translation.
 - Work starts at once in the process that has it: never wait on a queue, worker slot, global cap or polling loop. Graphile Worker is only the durable backup: record a keyed backup job in the same transaction (run-at = attempt timeout plus margin), do the work after commit, delete the job on success, move it to now on a clean failure. Limit only the specific resource that needs it; coordinate across processes with Postgres transactions, leases and notifications. Sweeps are a slow safety net. Delivery is at-least-once, so make side effects idempotent.
 - Clients never poll: read once, then re-read when the server publishes a content-free signal on a narrow topic over `notifications.subscribe` after the write commits. Reconnect, focus and foreground are the catch-up.
