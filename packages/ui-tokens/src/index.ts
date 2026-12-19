@@ -184,13 +184,7 @@ export type WebColorTokens = ColorTokens & {
   primaryDisabled: string;
 };
 
-/**
- * Web and Electron values for the tokens they draw differently from the palettes above, which
- * follow the iOS system design for mobile. Mobile reads `darkTokens` / `lightTokens`; web reads
- * `tokens.css`, rendered from these merged palettes. Surfaces are opaque; text, borders, hover
- * and selection are the ink at an opacity, so they read the same on every surface.
- */
-export const webDarkOverrides = {
+const pageDarkOverrides = {
   background: "#0A0A0A",
   dialog: "#161616",
   foreground: "#F5F5F5",
@@ -232,7 +226,7 @@ export const webDarkOverrides = {
   scrollbarHover: "#F5F5F580",
 } as const satisfies Partial<WebColorTokens>;
 
-export const webLightOverrides = {
+const pageLightOverrides = {
   background: "#FFFFFF",
   foreground: "#1C1C1C",
   card: "#F2F2F2",
@@ -271,8 +265,126 @@ export const webLightOverrides = {
   scrollbarHover: "#1C1C1C85",
 } as const satisfies Partial<WebColorTokens>;
 
-export const webDarkTokens: WebColorTokens = { ...darkTokens, ...webDarkOverrides };
-export const webLightTokens: WebColorTokens = { ...lightTokens, ...webLightOverrides };
+export const pageDarkTokens: WebColorTokens = { ...darkTokens, ...pageDarkOverrides };
+export const pageLightTokens: WebColorTokens = { ...lightTokens, ...pageLightOverrides };
+
+export const purpleRamp = {
+  50: "#F6F6FF",
+  100: "#ECEAFE",
+  200: "#DBD7FD",
+  300: "#C9C3F9",
+  400: "#BCB4F4",
+  500: "#9D91E2",
+  600: "#8374C9",
+  700: "#695AAA",
+  800: "#504386",
+  900: "#382F60",
+  950: "#262141",
+} as const;
+
+export const webDarkOverrides = {
+  primary: purpleRamp[400],
+  primaryHover: purpleRamp[300],
+  primaryDisabled: `${purpleRamp[400]}33`,
+  primaryForeground: "#1D1B2A",
+  statusWorking: "#F4F3F8",
+
+  background: "#333237",
+  dialog: "#3F3F44",
+  foreground: "#F4F3F8",
+  card: "#3F3F44",
+  cardForeground: "#F4F3F8",
+  popover: "#3F3F44",
+  popoverForeground: "#F4F3F8",
+  secondary: "#F4F3F814",
+  secondaryForeground: "#F4F3F8",
+  chatUser: "#4C4C51",
+  chatUserForeground: "#F4F3F8",
+  muted: "#3F3F44",
+  mutedForeground: "#F4F3F8C8",
+  faintForeground: "#F4F3F89A",
+  accent: "#F4F3F81A",
+  accentForeground: "#F4F3F8",
+  destructive: "#FF9B96",
+  destructiveFill: "#CF2B35",
+  border: "#F4F3F81A",
+  input: "#F4F3F838",
+  ring: purpleRamp[400],
+  sidebar: "#26262A",
+  sidebarForeground: "#F4F3F8",
+  sidebarBorder: "#F4F3F80F",
+  sidebarAccent: "#F4F3F814",
+  sidebarAccentForeground: "#F4F3F8",
+  link: purpleRamp[400],
+  success: "#23C573",
+  warning: "#F49628",
+  unread: "#4D9BFF",
+  workingDot: "#0E9F5A",
+  overlay: "#000000B2",
+  scrollbar: "#F4F3F838",
+  scrollbarHover: "#F4F3F880",
+} as const satisfies Partial<WebColorTokens>;
+
+export const webLightOverrides = {
+  primary: purpleRamp[800],
+  primaryHover: purpleRamp[900],
+  primaryDisabled: `${purpleRamp[800]}26`,
+  primaryForeground: "#FFFFFF",
+  statusWorking: "#1C1C1C",
+
+  background: "#FFFFFF",
+  foreground: "#1C1C1C",
+  card: "#F2F2F2",
+  cardForeground: "#1C1C1C",
+  popoverForeground: "#1C1C1C",
+  secondary: "#1C1C1C0F",
+  secondaryForeground: "#1C1C1C",
+  chatUser: "#1C1C1C",
+  muted: "#F2F2F2",
+  mutedForeground: "#1C1C1CAD",
+  faintForeground: "#1C1C1CA1",
+  accent: "#1C1C1C0F",
+  accentForeground: "#1C1C1C",
+  destructive: "#AC1422",
+  destructiveFill: "#E72E3B",
+  border: "#1C1C1C1F",
+  input: "#1C1C1C3D",
+  ring: purpleRamp[800],
+  sidebar: "#F5F5F5",
+  sidebarForeground: "#1C1C1C",
+  sidebarBorder: "#1C1C1C1F",
+  sidebarAccent: "#1C1C1C14",
+  sidebarAccentForeground: "#1C1C1C",
+  link: purpleRamp[800],
+  success: "#007F45",
+  warning: "#A45D00",
+  unread: "#0B6DD3",
+  workingDot: "#10AB61",
+  overlay: "#00000080",
+  scrollbar: "#1C1C1C3D",
+  scrollbarHover: "#1C1C1C85",
+} as const satisfies Partial<WebColorTokens>;
+
+type ChromeColorTokens = WebColorTokens & {
+  logo: string;
+  logoForeground: string;
+  logoPlate: string;
+};
+
+export const webDarkTokens: ChromeColorTokens = {
+  ...darkTokens,
+  ...webDarkOverrides,
+  logo: "#F5F5F5",
+  logoForeground: "#121212",
+  logoPlate: "#232323",
+};
+export const webLightTokens: ChromeColorTokens = {
+  ...lightTokens,
+  ...webLightOverrides,
+  logo: "#1C1C1C",
+  logoForeground: "#FCFCFC",
+  logoPlate: "#F2F2F2",
+};
 
 /** Dark palette. Prefer `tokensForAppearance` when theme-aware. */
 export const tokens = darkTokens;
@@ -501,9 +613,13 @@ export function tokensForAppearance(appearance: ResolvedAppearance): ColorTokens
   return appearance === "light" ? lightTokens : darkTokens;
 }
 
-/** The web and Electron palette; `tokensForAppearance` is the mobile one. */
-export function webTokensForAppearance(appearance: ResolvedAppearance): WebColorTokens {
+/** The app's chrome on web and Electron; `tokensForAppearance` is the mobile one. */
+export function chromeTokensForAppearance(appearance: ResolvedAppearance): WebColorTokens {
   return appearance === "light" ? webLightTokens : webDarkTokens;
+}
+
+export function webTokensForAppearance(appearance: ResolvedAppearance): WebColorTokens {
+  return appearance === "light" ? pageLightTokens : pageDarkTokens;
 }
 
 function readStoredAppearance(storage: Pick<Storage, "getItem"> | null | undefined): string | null {
@@ -527,11 +643,10 @@ function renderBlock(selector: string, colorScheme: ResolvedAppearance, palette:
   return `${selector} {\n  color-scheme: ${colorScheme};\n${lines.join("\n")}\n  --radius: ${RADIUS};\n}`;
 }
 
-/** The CSS in `tokens.css` (web and Electron). Generated from the web palettes so both stay in sync. */
-export function renderTokensCss(): string {
+export function renderTokensCss(dark: WebColorTokens, light: WebColorTokens): string {
   return `${[
     "/* Generated by `pnpm --filter @rakazo/ui-tokens generate`. Edit src/index.ts instead. */",
-    renderBlock(':root,\n[data-theme="dark"]', "dark", webDarkTokens),
-    renderBlock('[data-theme="light"]', "light", webLightTokens),
+    renderBlock(':root,\n[data-theme="dark"]', "dark", dark),
+    renderBlock('[data-theme="light"]', "light", light),
   ].join("\n\n")}\n`;
 }

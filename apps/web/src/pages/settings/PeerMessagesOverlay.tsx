@@ -9,7 +9,7 @@ import {
   peerConversations,
   resolvePersonaColorDef,
 } from "@rakazo/core";
-import { webTokensForAppearance } from "@rakazo/ui-tokens";
+import { chromeTokensForAppearance } from "@rakazo/ui-tokens";
 import {
   BotAvatar,
   Button,
@@ -61,7 +61,7 @@ export function PeerMessagesOverlay({
   onClose: () => void;
 }) {
   const { t } = useLingui();
-  const tokens = webTokensForAppearance(useAppTheme());
+  const tokens = chromeTokensForAppearance(useAppTheme());
   const botTint = botNameColor(resolvePersonaColorDef(botId, botColor).hex, tokens);
   const peerTint = botNameColor(resolvePersonaColorDef(peerBotId, peerBotColor).hex, tokens);
   const desktop = desktopBridge();

@@ -3,9 +3,14 @@
 Bot replies in the web app and the Electron desktop app can show a small card listing the
 tools the bot called during the run.
 
+In the task view the running command and its output always show, whatever the setting says,
+because the person needs to see the work to judge it. The setting below applies to ordinary bot
+chats. Status: task threads in Projects already list each step whatever the setting says, but
+they do not yet show a command's output.
+
 ## Behavior
 
-- Off by default, so chats stay clean. **Settings → General → Chat → Show tool activity and thinking** turns it on. Nothing stored counts as off; only a saved "on" shows the cards.
+- In bot chats it is off by default. **Settings → General → Chat → Show tool activity and thinking** turns it on. Nothing stored counts as off; only a saved "on" shows the cards.
 - The choice is stored in the browser's local storage (`rakazo.showToolActivity`), so it
   applies to that browser or desktop install only. It is not saved to the account and does
   not sync between devices.
@@ -17,11 +22,11 @@ tools the bot called during the run.
   run finishes.
 - Collapsing a live card keeps it collapsed while that card stays mounted. If a tools-only
   message gains narration text, the card moves into a reply bubble and opens again.
-- When the run finishes, the card folds to one line with the tool count and duration.
-  Expanding it lists every step.
+- In a bot chat, when the run finishes, the card folds to one line with the tool count and
+  duration. Expanding it lists every step.
 - A bot message that so far contains only tool calls renders as a slim line between
   messages, not as a chat bubble.
-- With the setting off, tool calls are hidden and only the bot's written reply shows.
+- In a bot chat with the setting off, tool calls are hidden and only the bot's written reply shows.
 
 The setting only changes what the client renders. The thread events, stored messages, and
 API responses are the same with it on or off.
@@ -43,4 +48,5 @@ API responses are the same with it on or off.
 - UI E2E with fake data and screenshots:
   [tool-activity.spec.ts](../apps/web/e2e/chat/tool-activity.spec.ts) checks live and finished
   runs with tool activity enabled at desktop and mobile widths. A separate desktop-width test
-  checks that tool activity is hidden by default and appears after turning the setting on.
+  checks that tool activity is hidden by default in a bot chat and appears after turning the
+  setting on.

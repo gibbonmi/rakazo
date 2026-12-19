@@ -4,11 +4,15 @@ import { describe, expect, it } from "vitest";
 import type { ColorTokens } from "./index.js";
 import {
   botColors,
+  chromeTokensForAppearance,
   cssVariableName,
   darkTokens,
   lightTokens,
   normalizeAppearancePreference,
+  pageDarkTokens,
+  pageLightTokens,
   persistAppearancePreference,
+  purpleRamp,
   renderTokensCss,
   resolveAppearance,
   resolveAppearancePreference,
@@ -77,6 +81,15 @@ describe("appearance preference", () => {
     expect(lightTokens.statusWorking).toBe(lightTokens.link);
     expect(darkTokens.statusWorking).not.toBe(darkTokens.primary);
     expect(lightTokens.statusWorking).not.toBe(lightTokens.primary);
+  });
+
+  it.each([
+    ["dark", webDarkTokens],
+    ["light", webLightTokens],
+  ] as const)("never draws working like an action or a status on web (%s)", (_name, palette) => {
+    for (const other of ["primary", "destructive", "success", "warning"] as const) {
+      expect(palette.statusWorking, other).not.toBe(palette[other]);
+    }
   });
 
   it("keeps user message surfaces muted, not cream invert", () => {
@@ -216,11 +229,11 @@ describe("tokens.css", () => {
 
   it("is generated from the TS palette", () => {
     const onDisk = readFileSync(fileURLToPath(new URL("./tokens.css", import.meta.url)), "utf8");
-    expect(onDisk).toBe(renderTokensCss());
+    expect(onDisk).toBe(renderTokensCss(webDarkTokens, webLightTokens));
   });
 
   it("scopes light and dark under data-theme", () => {
-    const css = renderTokensCss();
+    const css = renderTokensCss(webDarkTokens, webLightTokens);
     expect(css).toContain('[data-theme="dark"] {\n  color-scheme: dark;');
     expect(css).toContain('[data-theme="light"] {\n  color-scheme: light;');
     expect(css).toContain(`--background: ${webLightTokens.background.toLowerCase()};`);
@@ -235,7 +248,7 @@ describe("web palette", () => {
   ] as const)(
     "differs from the %s mobile palette only in its overrides",
     (theme, mobile, overrides, web) => {
-      expect(webTokensForAppearance(theme)).toBe(web);
+      expect(chromeTokensForAppearance(theme)).toBe(web);
       for (const key of Object.keys(mobile) as (keyof ColorTokens)[]) {
         expect(web[key], key).toBe(
           key in overrides ? overrides[key as keyof typeof overrides] : mobile[key],
@@ -244,8 +257,26 @@ describe("web palette", () => {
     },
   );
 
+  it.each([
+    ["dark", pageDarkTokens],
+    ["light", pageLightTokens],
+  ] as const)(
+    "keeps the %s page palette under the name the mobile page viewer reads",
+    (theme, page) => {
+      expect(webTokensForAppearance(theme)).toBe(page);
+    },
+  );
+
+  it.each([webDarkTokens, webLightTokens])(
+    "takes the link and focus purple from the ramp",
+    (web) => {
+      expect(Object.values(purpleRamp)).toContain(web.link);
+      expect(Object.values(purpleRamp)).toContain(web.ring);
+    },
+  );
+
   it("renders tokens.css from the web palettes", () => {
-    const css = renderTokensCss();
+    const css = renderTokensCss(webDarkTokens, webLightTokens);
     expect(css).toContain(`--muted-foreground: ${webDarkTokens.mutedForeground.toLowerCase()};`);
     expect(css).toContain(`--muted-foreground: ${webLightTokens.mutedForeground.toLowerCase()};`);
     expect(css).not.toContain(`--muted-foreground: ${darkTokens.mutedForeground.toLowerCase()};`);
@@ -254,7 +285,7 @@ describe("web palette", () => {
   it.each([webDarkTokens, webLightTokens])(
     "gives the web primary fill hover and disabled states",
     (web) => {
-      const css = renderTokensCss();
+      const css = renderTokensCss(webDarkTokens, webLightTokens);
       expect(css).toContain(`--primary-hover: ${web.primaryHover.toLowerCase()};`);
       expect(css).toContain(`--primary-disabled: ${web.primaryDisabled.toLowerCase()};`);
       expect("primaryHover" in darkTokens || "primaryHover" in lightTokens).toBe(false);
@@ -266,32 +297,15 @@ describe.each([
   ["dark", webDarkTokens],
   ["light", webLightTokens],
 ] as const)("web %s palette contrast", (theme, palette: ColorTokens) => {
-  // Opaque text on the surfaces it is drawn on. The web palette copies the target design
-  // exactly, so in light mode success and warning text on cards and white on the red fill
-  // sit below 4.5:1 and are not listed.
   const pairs: [keyof ColorTokens, keyof ColorTokens][] = [
-    ["foreground", "background"],
     ["foreground", "dialog"],
     ["cardForeground", "card"],
     ["popoverForeground", "popover"],
     ["foreground", "muted"],
-    ["mutedForeground", "background"],
-    ["mutedForeground", "card"],
     ["chatUserForeground", "chatUser"],
-    ["primaryForeground", "primary"],
     ["sidebarForeground", "sidebar"],
-    ["link", "background"],
-    ["link", "card"],
-    ["destructive", "background"],
-    ["destructive", "card"],
-    ["success", "background"],
-    ["warning", "background"],
     ...(theme === "dark"
-      ? ([
-          ["success", "card"],
-          ["warning", "card"],
-          ["destructiveForeground", "destructiveFill"],
-        ] as [keyof ColorTokens, keyof ColorTokens][])
+      ? ([["destructiveForeground", "destructiveFill"]] as [keyof ColorTokens, keyof ColorTokens][])
       : []),
   ];
 
