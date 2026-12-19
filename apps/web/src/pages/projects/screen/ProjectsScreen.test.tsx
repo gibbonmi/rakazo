@@ -365,17 +365,21 @@ describe("The Projects frame", () => {
     expect(composer()?.getAttribute("aria-label")).toContain(sampleTaskDetail.title);
   });
 
-  it("keeps you where you are when a list read reorders the repositories or adds a task", async () => {
+  it("keeps you, the box, its words and the focus when a list read reorders the repositories or adds a task", async () => {
     answer("devWorkspace/projects/list", [sampleProject, secondProject]);
     answer("devWorkspace/tasks/list", []);
     await open("/app/projects");
-    expect(describeBox()?.getAttribute("aria-label")).toContain("sample-repo");
+    const box = await describeChange("Half a thought");
+    expect(box.getAttribute("aria-label")).toContain("sample-repo");
+    expect(document.activeElement).toBe(box);
 
     answer("devWorkspace/projects/list", [secondProject, sampleProject]);
     serveTasks({ ...formatTask, projectId: secondProject.id, project: secondProject });
     await rereadEverything();
     expect(address).toBe("/app/projects");
-    expect(describeBox()?.getAttribute("aria-label")).toContain("sample-repo");
+    expect(describeBox()).toBe(box);
+    expect(box.value).toBe("Half a thought");
+    expect(document.activeElement).toBe(box);
   });
 
   it("does not show a different task when opening a stale link", async () => {
