@@ -17,6 +17,7 @@
     "check": "turbo check",
     "lint": "biome check .",
     "checks": "node --test scripts/checks/*.test.mjs",
+    "first-change:words": "node scripts/first-change/path-words.mjs",
     "format": "biome check --write .",
     "db:generate": "pnpm --filter @rakazo/db generate",
     "db:migrate": "pnpm --filter @rakazo/api db:migrate",
