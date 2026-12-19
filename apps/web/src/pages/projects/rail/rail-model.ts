@@ -90,7 +90,7 @@ export function projectToCreate(repository: RailRepository) {
 export type SetupLine = {
   kind: "env" | "command";
   text: string;
-  filled?: { value: string; shown: string };
+  substitution?: { value: string; displayAs: string };
 };
 
 export function setupLines(
@@ -98,16 +98,16 @@ export function setupLines(
   space: { id: string; name: string } | undefined,
 ): SetupLine[] {
   const lines: SetupLine[] = [];
-  const rootsFindNothing =
+  const allowedButNoRepositoryListed =
     capabilities.spaceAllowed && capabilities.authorizedRepositories.length === 0;
-  if (!capabilities.workspaceConfigured || rootsFindNothing) {
+  if (!capabilities.workspaceConfigured || allowedButNoRepositoryListed) {
     lines.push({ kind: "env", text: "RAKAZO_WORKSPACE_ROOTS=/path/to/your/repository" });
   }
   if (!capabilities.spaceAllowed && space) {
     lines.push({
       kind: "command",
       text: `pnpm --filter @rakazo/api exec node --env-file="$PWD/.env" --import tsx src/cli/admin.ts space projects ${space.id} enable`,
-      filled: { value: space.id, shown: space.name },
+      substitution: { value: space.id, displayAs: space.name },
     });
   }
   return lines;

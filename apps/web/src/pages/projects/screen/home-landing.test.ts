@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createHomeLanding } from "./home-landing";
+import { createOneTimeHomeLanding } from "./home-landing";
 
-const at = (pathname: string, search = "") => createHomeLanding({ pathname, search });
+const at = (pathname: string, search = "") => createOneTimeHomeLanding({ pathname, search });
 
 describe("opening the app", () => {
   it.each(["/", "/app"])("starts on Projects, once, when opened at %s with the lab on", (path) => {

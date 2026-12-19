@@ -51,15 +51,16 @@ function TaskRow({
 }
 
 function SetupText({ line }: { line: SetupLine }) {
-  if (!line.filled) return line.text;
-  const at = line.text.indexOf(line.filled.value);
+  if (!line.substitution) return line.text;
+  const { value, displayAs } = line.substitution;
+  const at = line.text.indexOf(value);
   return (
     <>
       {line.text.slice(0, at)}
       <var className="rounded-sm bg-accent px-1 font-sans text-foreground not-italic">
-        {line.filled.shown}
+        {displayAs}
       </var>
-      {line.text.slice(at + line.filled.value.length)}
+      {line.text.slice(at + value.length)}
     </>
   );
 }

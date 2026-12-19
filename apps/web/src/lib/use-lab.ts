@@ -7,15 +7,19 @@ const EMPTY_LABS: readonly LabFeature[] = [];
 
 /** Whether a Labs feature is on right now, for useLab and async route decisions between renders. */
 export function readLabSnapshot(feature: LabFeature): boolean {
-  return getLabs().includes(feature);
+  return getLabs()?.includes(feature) ?? false;
 }
 
 /** Whether the account has a Labs feature on, following a Labs save made while the screen is open. */
 export function useLab(feature: LabFeature) {
+  return useLabOnceRead(feature) ?? false;
+}
+
+export function useLabOnceRead(feature: LabFeature) {
   return useSyncExternalStore(
     subscribeLabs,
-    () => readLabSnapshot(feature),
-    () => false,
+    () => getLabs()?.includes(feature) ?? null,
+    () => null,
   );
 }
 
@@ -23,7 +27,7 @@ export function useLab(feature: LabFeature) {
 export function useWorkspaceApps(): readonly WorkspaceAppDescriptor[] {
   const key = useSyncExternalStore(
     subscribeLabs,
-    () => getLabs().join(","),
+    () => getLabs()?.join(",") ?? "",
     () => "",
   );
   return useMemo(
