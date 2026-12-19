@@ -108,13 +108,14 @@ async function gitEnvWithoutConfigHooks(
   repoOrWorktreePath: string,
   extraEnv: Record<string, string> | undefined,
   timeout: number,
+  signal?: AbortSignal,
 ): Promise<NodeJS.ProcessEnv> {
   const env = safeGitEnv(extraEnv);
   const pattern = "^hook\\..*\\.(command|event)$";
   const listed = await execFileAsync(
     "git",
     safeGitArgs(repoOrWorktreePath, ["config", "-z", "--name-only", "--get-regexp", pattern]),
-    { env, timeout },
+    { env, timeout, signal },
   ).catch((error: { code?: unknown }) => {
     if (error.code === 1) return { stdout: "" }; // Nothing matched.
     throw error;
@@ -136,17 +137,19 @@ export async function execGit(
     timeoutMs?: number;
     extraEnv?: Record<string, string>;
     literalPathspecs?: boolean;
+    /** Kills the child when it aborts. */
+    signal?: AbortSignal;
   } = {},
 ): Promise<{ stdout: string; stderr: string }> {
+  const { signal } = options;
   const timeout = options.timeoutMs ?? 20_000;
+  const env = await gitEnvWithoutConfigHooks(repoOrWorktreePath, options.extraEnv, timeout, signal);
+  // Node would still start the child for a signal that has already aborted, and only then kill it.
+  signal?.throwIfAborted();
   const { stdout, stderr } = await execFileAsync(
     "git",
     safeGitArgs(repoOrWorktreePath, args, { literalPathspecs: options.literalPathspecs }),
-    {
-      env: await gitEnvWithoutConfigHooks(repoOrWorktreePath, options.extraEnv, timeout),
-      timeout,
-      maxBuffer: 8 * 1024 * 1024,
-    },
+    { env, timeout, maxBuffer: 8 * 1024 * 1024, signal },
   );
   return { stdout, stderr };
 }

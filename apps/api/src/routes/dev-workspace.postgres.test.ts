@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -24,6 +25,7 @@ import {
   returnHelperOutcome,
   runDevTaskCheck,
   SpaceMemoryProviderResolver,
+  undoDevTaskAccept,
 } from "@rakazo/adapters";
 import type { Actor, DevTaskDetail } from "@rakazo/contracts";
 import { BACKGROUND_HELPER_TRIGGER, HELPER_RESULT_TRIGGER, pollUntil } from "@rakazo/core";
@@ -1796,6 +1798,12 @@ describePostgres(
     const acceptedBranch = (slug: string, candidateId: string) =>
       `refs/heads/rakazo/${slug}-${createHash("sha256").update(candidateId).digest("hex").slice(0, 8)}`;
     const lines = (text: string) => text.split("\n").filter(Boolean);
+    const titleSlug = (title: string) =>
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 48);
     const firstLine = (error: unknown) => String((error as Error).message).split("\n")[0] ?? "";
 
     async function startAcceptTask(
@@ -1831,17 +1839,24 @@ describePostgres(
       return { task, candidate };
     }
 
+    type AcceptRecord = { id: string; acceptedRef: string | null; acceptedCommit: string | null };
+
     function acceptInvariants(git: (...args: string[]) => string) {
       const firstNames = new Map<string, string>();
-      return (details: DevTaskDetail[]): string[] => {
+      return (details: DevTaskDetail[], rows: AcceptRecord[]): string[] => {
         const candidates = details.flatMap((detail) => detail.candidates);
         const violations: string[] = [];
         const broken = (rule: string, facts: object) =>
           violations.push(`${rule}: ${JSON.stringify(facts)}`);
-        for (const ref of lines(git("for-each-ref", "--format=%(refname)", "refs/heads/rakazo/"))) {
-          const oldest = lines(git("reflog", "show", "--format=%gs", ref, "--")).at(-1) ?? "";
-          if (!oldest.startsWith(ACCEPT_RECEIPT)) continue;
-          const owner = candidates.find((item) => item.id === oldest.slice(ACCEPT_RECEIPT.length));
+        const tips = new Map(
+          lines(git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/rakazo/")).map(
+            (line) => line.split(" ") as [string, string],
+          ),
+        );
+        for (const { id, acceptedRef: ref, acceptedCommit: commit } of rows) {
+          const tip = ref && tips.get(ref);
+          if (!tip || !commit || !holdsCommit(git, tip, commit)) continue;
+          const owner = candidates.find((item) => item.id === id);
           if (
             owner?.acceptedRef !== ref ||
             !owner.acceptedRefState ||
@@ -1849,15 +1864,17 @@ describePostgres(
           ) {
             broken("I1 nothing hidden", {
               branch: ref,
-              receiptOf: oldest.slice(ACCEPT_RECEIPT.length),
+              candidate: id,
               reported: owner && { ref: owner.acceptedRef, state: owner.acceptedRefState },
             });
           }
         }
+        const recordedName = new Map(rows.map((row) => [row.id, row.acceptedRef]));
         const reported = candidates.filter((item) => item.acceptedRef);
         for (const item of reported) {
           const sharing = reported.filter((other) => other.acceptedRef === item.acceptedRef);
-          if (sharing.length > 1 && sharing[0] === item) {
+          const names = new Set(sharing.map((other) => recordedName.get(other.id)));
+          if (sharing[0] === item && names.size > 1) {
             broken("I2 nothing shared", {
               branch: item.acceptedRef,
               candidates: sharing.map((other) => [other.id, other.acceptedRefState]),
@@ -1871,6 +1888,16 @@ describePostgres(
         }
         return violations;
       };
+    }
+
+    function holdsCommit(git: (...args: string[]) => string, tip: string, commit: string) {
+      if (tip === commit) return true;
+      try {
+        git("merge-base", "--is-ancestor", commit, tip);
+        return true;
+      } catch {
+        return false;
+      }
     }
 
     function gitRefusesDelete(repoPath: string, ref: string): boolean {
@@ -1890,25 +1917,34 @@ describePostgres(
       }
     }
 
-    function provenAccept(
+    function rebaseOrBisectInProgress(git: (...args: string[]) => string): boolean {
+      const common = git("rev-parse", "--path-format=absolute", "--git-common-dir");
+      const linked = path.join(common, "worktrees");
+      const dirs = [
+        common,
+        ...(existsSync(linked) ? readdirSync(linked) : []).map((id) => path.join(linked, id)),
+      ];
+      return dirs.some((dir) =>
+        ["rebase-merge", "rebase-apply", "BISECT_START"].some((name) =>
+          existsSync(path.join(dir, name)),
+        ),
+      );
+    }
+
+    /** I4: a direct ref at exactly the recorded commit, in use nowhere. */
+    function undoMayDelete(
+      repoPath: string,
       git: (...args: string[]) => string,
       ref: string,
       commit: string,
-      id: string,
-    ) {
-      const fails = (...args: string[]) => {
-        try {
-          git(...args);
-          return false;
-        } catch {
-          return true;
-        }
-      };
+    ): boolean {
+      const [listed] = lines(
+        git("for-each-ref", "--format=%(refname) %(objectname) %(symref)", ref),
+      );
       return (
-        fails("symbolic-ref", "-q", ref) &&
-        git("reflog", "show", "--format=%H %gs", ref, "--") ===
-          `${commit} ${ACCEPT_RECEIPT}${id}` &&
-        fails("rev-parse", "--verify", "-q", `${ref}@{1}`)
+        listed?.trim() === `${ref} ${commit}` &&
+        !gitRefusesDelete(repoPath, ref) &&
+        !rebaseOrBisectInProgress(git)
       );
     }
 
@@ -1916,7 +1952,7 @@ describePostgres(
       repoPath: string,
       git: (...args: string[]) => string,
       step: () => Promise<unknown>,
-      undoing?: { ref: string; commit: string; candidateId: string },
+      undoing?: { ref: string; commit: string },
     ): Promise<string> {
       const tips = () =>
         new Map(
@@ -1925,11 +1961,7 @@ describePostgres(
           ),
         );
       const before = tips();
-      const deletable =
-        undoing &&
-        before.get(undoing.ref) === undoing.commit &&
-        provenAccept(git, undoing.ref, undoing.commit, undoing.candidateId) &&
-        !gitRefusesDelete(repoPath, undoing.ref);
+      const deletable = undoing && undoMayDelete(repoPath, git, undoing.ref, undoing.commit);
       const outcome = await step().then(
         () => "done",
         (error) => `refused: ${firstLine(error)}`,
@@ -1975,33 +2007,47 @@ describePostgres(
       }
     }
 
-    function gateBranchWrite(mode: "fail" | "pause") {
+    /** Stops the first Git command whose arguments contain `pattern`: it fails, or waits for release. */
+    function gateGit(pattern: string, mode: "fail" | "pause") {
       const dir = mkdtempSync(path.join(rootTmp, "git-gate-"));
       const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
       const reached = path.join(dir, "reached");
       const go = path.join(dir, "go");
-      const [pattern, stop] =
-        mode === "fail"
-          ? ["' check-ref-format refs/heads/rakazo/'", "exit 1"]
-          : [
-              "' update-ref --no-deref --create-reflog '",
-              `while [ ! -f '${go}' ]; do sleep 0.02; done`,
-            ];
+      const pid = path.join(dir, "pid");
+      const stop = mode === "fail" ? "exit 1" : `while [ ! -f '${go}' ]; do sleep 0.02; done`;
       writeFileSync(
         path.join(dir, "git"),
-        `#!/bin/sh\ncase " $* " in *${pattern}*) touch '${reached}'; ${stop} ;; esac\nexec '${real}' "$@"\n`,
+        `#!/bin/sh\ncase " $* " in *'${pattern}'*) if mkdir '${dir}/once' 2>/dev/null; then echo $$ > '${pid}'; touch '${reached}'; ${stop}; fi ;; esac\nexec '${real}' "$@"\n`,
         { mode: 0o755 },
       );
       const outer = process.env.PATH;
       process.env.PATH = `${dir}:${outer}`;
       return {
         reached: () => existsSync(reached),
+        /** Whether the stopped command's process still runs. */
+        running: () => {
+          try {
+            process.kill(Number(readFileSync(pid, "utf8")), 0);
+            return true;
+          } catch {
+            return false;
+          }
+        },
         release: () => writeFileSync(go, ""),
         close: () => {
           process.env.PATH = outer;
           writeFileSync(go, "");
         },
       };
+    }
+
+    function gateBranchWrite(mode: "fail" | "pause") {
+      return gateGit(
+        mode === "fail"
+          ? " check-ref-format refs/heads/rakazo/"
+          : " update-ref --no-deref --create-reflog ",
+        mode,
+      );
     }
 
     async function acceptFixture(name: string) {
@@ -2051,6 +2097,15 @@ describePostgres(
         runAsSystem("read a candidate's acceptance", () =>
           system.devTaskCandidate.findUniqueOrThrow({ where: { id } }),
         );
+      const records = () =>
+        runAsSystem("read the recorded acceptances", () =>
+          system.devTaskCandidate.findMany({
+            where: { taskId: { in: taskIds } },
+            select: { id: true, acceptedRef: true, acceptedCommit: true },
+          }),
+        );
+      const judge = async (holdLease: boolean) =>
+        invariants(await readTasks(holdLease), await records());
       return {
         ownerActor,
         client,
@@ -2073,9 +2128,9 @@ describePostgres(
           taskIds.push(added.task.id);
           return added;
         },
-        check: async (step: string) => held(step, invariants(await readTasks(false))),
-        observe: async (step: string) => held(step, invariants(await readTasks(true))),
-        violations: async (settled: boolean) => invariants(await readTasks(!settled)),
+        check: async (step: string) => held(step, await judge(false)),
+        observe: async (step: string) => held(step, await judge(true)),
+        violations: (settled: boolean) => judge(!settled),
         seenStates,
         checkedUndo: async (key: string, candidateId = candidate.id, taskId = task.id) => {
           const recorded = await row(candidateId);
@@ -2084,7 +2139,7 @@ describePostgres(
             git,
             () => client.devWorkspace.candidates.undoAccept(operation(key, candidateId, taskId)),
             recorded.acceptedRef && recorded.acceptedCommit
-              ? { ref: recorded.acceptedRef, commit: recorded.acceptedCommit, candidateId }
+              ? { ref: recorded.acceptedRef, commit: recorded.acceptedCommit }
               : undefined,
           );
         },
@@ -2097,6 +2152,23 @@ describePostgres(
         },
       };
     }
+
+    const waitFor = (waitingFor: string, done: () => boolean) =>
+      pollUntil(done, { intervalMs: 20, timeoutMs: 10_000, waitingFor });
+
+    /** Deps whose task lease lapses a second after its last renewal. */
+    const shortLease = (repoPath: string) => ({
+      prisma: db.prisma,
+      events,
+      jobs,
+      config: { authorizedRoots: [repoPath], stateDir, leaseTtlMs: 1_000 },
+    });
+
+    const loseLease = (taskId: string) =>
+      runAsSystem(
+        "take the task from its writer",
+        () => system.$executeRaw`DELETE FROM "leases" WHERE "key" = ${`dev-task-writer:${taskId}`}`,
+      );
 
     async function failCandidateWrites(candidateId: string, allowed: string) {
       expect(candidateId).toMatch(/^[a-z0-9]+$/);
@@ -2322,8 +2394,8 @@ describePostgres(
       expect(merged.activeCandidate?.acceptedRefState).toBe("gone");
       const [listed] = await client.devWorkspace.tasks.list({ projectId: fixture.project.id });
       expect(listed!.acceptedRef).toBe(branch);
-      expect((await fixture.accept("accept-3")).activeCandidate?.acceptedRefState).toBe("gone");
-      expect(branches()).toBe("");
+      expect((await fixture.accept("accept-3")).activeCandidate?.acceptedRefState).toBe("present");
+      expect(branches()).toBe(branch);
       const next = await client.devWorkspace.workspace.applyEdit({
         taskId: task.id,
         planVersion: 1,
@@ -2339,15 +2411,14 @@ describePostgres(
           operationKey: "accept-2",
         }),
       ).rejects.toThrow(/already used/);
-      expect(branches()).toBe("");
+      expect(branches()).toBe(branch);
       expect(candidate.id).not.toBe(next.id);
     });
 
-    it("keeps the person's branch when the record after a Git change fails and the call is replayed", async () => {
+    it("settles a replayed accept whose record failed, and says what each undo did", async () => {
       const fixture = await acceptFixture("accept-failed-record");
       const { client, git, task, candidate, branch, branches } = fixture;
       const name = branch.slice("refs/heads/".length);
-      const theirs = () => git("reflog", "show", "--format=%gs", branch);
 
       let restore = await failCandidateWrites(candidate.id, '"acceptedAt" IS NULL');
       await expect(fixture.accept("accept-1")).rejects.toThrow();
@@ -2360,26 +2431,14 @@ describePostgres(
         acceptedRef: branch,
         acceptedCommit: commit,
         acceptedAt: expect.any(String),
-        acceptedRefState: "unproven",
-      });
-      await expect(fixture.undo("undo-0")).rejects.toThrow(`git branch -D ${name}`);
-      expect(git("rev-parse", branch)).toBe(commit);
-      expect(theirs()).toMatch(/^branch: Created from/);
-      expect((await fixture.accept("accept-2")).activeCandidate).toMatchObject({
-        acceptedRef: branch,
-        acceptedRefState: "unproven",
-      });
-      expect(branches()).toBe(branch);
-
-      git("branch", "-D", name);
-      await fixture.undo("undo-1");
-      expect((await fixture.accept("accept-3")).activeCandidate).toMatchObject({
-        acceptedRef: branch,
-        acceptedCommit: commit,
         acceptedRefState: "present",
       });
+      expect((await fixture.undo("undo-0")).undone).toBe("deleted");
+      expect(branches()).toBe("");
+
+      await fixture.accept("accept-2");
       restore = await failCandidateWrites(candidate.id, '"acceptedAt" IS NOT NULL');
-      await expect(fixture.undo("undo-2")).rejects.toThrow();
+      await expect(fixture.undo("undo-1")).rejects.toThrow();
       await restore();
       expect(branches()).toBe("");
       const undone = await client.devWorkspace.tasks.get({ taskId: task.id });
@@ -2387,48 +2446,31 @@ describePostgres(
         acceptedRef: branch,
         acceptedRefState: "gone",
       });
-      git("branch", name, commit);
-      expect((await fixture.undo("undo-2")).activeCandidate?.acceptedRef).toBe(branch);
-      await expect(fixture.undo("undo-3")).rejects.toThrow(`git branch -D ${name}`);
-      expect(branches()).toBe(branch);
-      expect(theirs()).toMatch(/^branch: Created from/);
-      const detail = await client.devWorkspace.tasks.get({ taskId: task.id });
-      expect(detail.activeCandidate).toMatchObject({
-        acceptedRef: branch,
-        acceptedRefState: "unproven",
-      });
+      const again = await fixture.undo("undo-2");
+      expect(again.undone).toBe("already_gone");
+      expect(again.activeCandidate).toMatchObject({ acceptedRef: null, acceptedAt: null });
+      expect((await fixture.undo("undo-3")).undone).toBeNull();
     });
 
-    it("keeps a branch on its change when a writer that lost the task makes it late", async () => {
-      const fixture = await acceptFixture("accept-lost-lease");
+    it("stops an accept that lost the task before its branch write lands", async () => {
+      const fixture = await acceptFixture("accept-stalled-create");
       const { task, candidate, observe, check } = fixture;
-      const shortLease = {
-        prisma: db.prisma,
-        events,
-        jobs,
-        config: { authorizedRoots: [fixture.repoPath], stateDir, leaseTtlMs: 1_000 },
-      };
       const gate = gateBranchWrite("pause");
+      let next: { id: string };
       try {
         const stalled = runAsTenant(fixture.ownerActor, () =>
-          acceptDevTaskCandidate(shortLease, fixture.ownerActor, {
+          acceptDevTaskCandidate(shortLease(fixture.repoPath), fixture.ownerActor, {
             taskId: task.id,
             candidateId: candidate.id,
             operationKey: "accept-1",
           }),
         ).then(() => "done", firstLine);
-        await pollUntil(gate.reached, {
-          intervalMs: 20,
-          timeoutMs: 10_000,
-          waitingFor: "accept's branch write",
-        });
-        await runAsSystem(
-          "take the task from the stalled writer",
-          () =>
-            system.$executeRaw`DELETE FROM "leases" WHERE "key" = ${`dev-task-writer:${task.id}`}`,
-        );
+        await waitFor("accept's branch write", gate.reached);
+        await loseLease(task.id);
+        expect(await stalled).toMatch(/lease expired/);
+        await waitFor("the stalled branch write to stop", () => !gate.running());
         await observe("the stalled writer lost the task");
-        await fixture.client.devWorkspace.workspace.applyEdit({
+        next = await fixture.client.devWorkspace.workspace.applyEdit({
           taskId: task.id,
           planVersion: 1,
           workspaceGeneration: 1,
@@ -2437,18 +2479,291 @@ describePostgres(
           content: "export const formatSize = (bytes) => String(bytes);\n",
         });
         await observe("another edit replaced the change");
-        await check("a read of the task");
         gate.release();
-        expect(await stalled).not.toBe("done");
-        await pollUntil(() => fixture.branches(), {
-          intervalMs: 20,
-          timeoutMs: 10_000,
-          waitingFor: "the stalled branch write",
-        });
       } finally {
         gate.close();
       }
-      await check("the stalled writer's branch write landed");
+      await check("the stalled writer was released");
+      expect(fixture.branches()).toBe("");
+      await fixture.accept("accept-2", next.id);
+      await check("the new change was accepted");
+      expect(fixture.branches()).toBe(acceptedBranch("add-petabyte-formatting", next.id));
+    });
+
+    it("stops an undo that lost the task before it deletes the branch a later accept made", async () => {
+      const fixture = await acceptFixture("accept-stalled-undo");
+      const { task, candidate, branch, git } = fixture;
+      const commit = (await fixture.accept("accept-1")).activeCandidate!.acceptedCommit!;
+      const gate = gateGit(" update-ref --no-deref -d ", "pause");
+      try {
+        const stalled = runAsTenant(fixture.ownerActor, () =>
+          undoDevTaskAccept(shortLease(fixture.repoPath), fixture.ownerActor, {
+            taskId: task.id,
+            candidateId: candidate.id,
+            operationKey: "undo-1",
+          }),
+        ).then(() => "done", firstLine);
+        await waitFor("undo's delete", gate.reached);
+        await loseLease(task.id);
+        expect(await stalled).toMatch(/lease expired/);
+        await waitFor("the stalled delete to stop", () => !gate.running());
+        expect((await fixture.undo("undo-2")).undone).toBe("deleted");
+        await fixture.accept("accept-2");
+        gate.release();
+      } finally {
+        gate.close();
+      }
+      await fixture.check("the stalled undo was released");
+      expect(git("rev-parse", branch)).toBe(commit);
+      const read = await fixture.client.devWorkspace.tasks.get({ taskId: task.id });
+      expect(read.activeCandidate?.acceptedRefState).toBe("present");
+    });
+
+    for (const change of ["recreates it", "expires its log"]) {
+      it(`undoes a branch at its recorded commit when the person ${change} as undo starts`, async () => {
+        const fixture = await acceptFixture(`accept-undo-${change.replaceAll(" ", "-")}`);
+        const { git, branch } = fixture;
+        const name = branch.slice("refs/heads/".length);
+        const commit = (await fixture.accept("accept-1")).activeCandidate!.acceptedCommit!;
+        const gate = gateGit(" update-ref --no-deref -d ", "pause");
+        try {
+          const undo = fixture.undo("undo-1");
+          await waitFor("undo's delete", gate.reached);
+          if (change === "recreates it") {
+            git("branch", "-D", name);
+            git("branch", name, commit);
+          } else {
+            git("reflog", "expire", "--expire=all", branch);
+          }
+          expect(git("rev-parse", branch)).toBe(commit);
+          gate.release();
+          expect((await undo).undone).toBe("deleted");
+        } finally {
+          gate.close();
+        }
+        expect(fixture.branches()).toBe("");
+        await fixture.check("undo");
+      });
+    }
+
+    it("leaves a branch the person renamed or copied under rakazo/ to them", async () => {
+      for (const how of ["-m", "-c"]) {
+        const fixture = await acceptFixture(`accept-alias${how}`);
+        const { git, branch } = fixture;
+        const commit = (await fixture.accept("accept-1")).activeCandidate!.acceptedCommit!;
+        git("branch", how, branch.slice("refs/heads/".length), "rakazo/reviewed");
+        const read = await fixture.client.devWorkspace.tasks.get({ taskId: fixture.task.id });
+        const renamed = how === "-m";
+        expect(read.activeCandidate?.acceptedRefState, how).toBe(renamed ? "gone" : "present");
+        await fixture.check(`git branch ${how}`);
+        const undone = await fixture.undo("undo-1");
+        expect(undone.undone, how).toBe(renamed ? "already_gone" : "deleted");
+        expect(fixture.branches(), how).toBe("refs/heads/rakazo/reviewed");
+        expect(git("rev-parse", "rakazo/reviewed"), how).toBe(commit);
+        await fixture.check(`undo after git branch ${how}`);
+      }
+    });
+
+    it("refuses a name the person's branch holds before the first accept, and accepts once it is free", async () => {
+      const fixture = await acceptFixture("accept-occupied");
+      const { git, branch, head } = fixture;
+      const name = branch.slice("refs/heads/".length);
+      git("branch", name, "main");
+      await expect(fixture.accept("accept-1")).rejects.toThrow(`Branch "${name}" is in the way`);
+      expect(git("rev-parse", branch)).toBe(head);
+      expect(await fixture.row()).toMatchObject({
+        acceptedRef: null,
+        acceptedCommit: null,
+        acceptedAt: null,
+      });
+      await fixture.check("the refused accept");
+      git("branch", "-m", name, "kept");
+      expect((await fixture.accept("accept-2")).activeCandidate).toMatchObject({
+        acceptedRef: branch,
+        acceptedRefState: "present",
+      });
+      expect(git("rev-parse", "kept")).toBe(head);
+    });
+
+    it("refuses the second of two changes whose names clash, whatever the person does to the branch", async () => {
+      const token = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 8);
+      const pairs: Array<[string, string]> = [];
+      const seen = new Map<string, string>();
+      for (let n = 0; pairs.length < 2; n += 1) {
+        const id = `cclash${n.toString(36)}`;
+        const other = seen.get(token(id));
+        if (other) pairs.push([other, id]);
+        else seen.set(token(id), id);
+      }
+      for (const [index, second] of ["never recorded", "recorded first"].entries()) {
+        const [first, clashing] = pairs[index]!;
+        const fixture = await acceptFixture(`accept-clash-${index}`);
+        const other = await fixture.addTask(
+          "Add petabyte formatting",
+          "export const formatSize = String;\n",
+        );
+        const giveId = (from: string, to: string, taskId: string) =>
+          runAsSystem("give a change a chosen id", async () => {
+            await system.devTaskCandidate.update({ where: { id: from }, data: { id: to } });
+            await system.devTask.update({ where: { id: taskId }, data: { activeCandidateId: to } });
+          });
+        await giveId(fixture.candidate.id, first, fixture.task.id);
+        await giveId(other.candidate.id, clashing, other.task.id);
+        const name = acceptedBranch("add-petabyte-formatting", first);
+        expect(acceptedBranch("add-petabyte-formatting", clashing)).toBe(name);
+        const acceptSecond = (key: string) => fixture.accept(key, clashing, other.task.id);
+        if (second === "recorded first") {
+          const gate = gateBranchWrite("fail");
+          try {
+            await expect(acceptSecond("accept-b0")).rejects.toThrow();
+          } finally {
+            gate.close();
+          }
+          expect((await fixture.row(clashing)).acceptedRef).toBe(name);
+        }
+
+        await fixture.accept("accept-a", first);
+        await expect(acceptSecond("accept-b"), second).rejects.toThrow("is in the way");
+        await fixture.check(`${second}: the second change was refused`);
+        fixture.git("reflog", "expire", "--expire=all", name);
+        await fixture.check(`${second}: the person expired the branch's log`);
+        fixture.git("branch", "-D", name.slice("refs/heads/".length));
+        fixture.git("branch", name.slice("refs/heads/".length), "main");
+        await expect(acceptSecond("accept-b2"), second).rejects.toThrow("is in the way");
+        await fixture.check(
+          `${second}: the second change was refused after the person replaced the branch`,
+        );
+      }
+    });
+
+    it("tells a caller from another Space nothing about a task, whether or not it is busy", async () => {
+      const fixture = await acceptFixture("accept-stranger");
+      await fixture.accept("accept-1");
+      const { ownerActor: stranger } = await seedSpaceAndBot();
+      const client = makeClient(stranger, { workspaceRoots: [fixture.repoPath] });
+      const undo = (taskId: string) =>
+        client.devWorkspace.candidates
+          .undoAccept({
+            taskId,
+            candidateId: fixture.candidate.id,
+            operationKey: `stranger-${randomUUID()}`,
+          })
+          .then(() => "done", firstLine);
+      const both = async () => [await undo(fixture.task.id), await undo("no-such-task")];
+      const idle = await both();
+      const lease = `dev-task-writer:${fixture.task.id}`;
+      const busy = await withLease(db.prisma, lease, { ttlMs: 30_000 }, both);
+      expect([...idle, ...busy]).toEqual(Array(4).fill("Resource not found"));
+      expect(fixture.branches()).toBe(fixture.branch);
+    });
+
+    it("lets reads of a task with an unfinished accept leave the writer lease to the person", async () => {
+      const fixture = await acceptFixture("accept-pending-reads");
+      const gate = gateBranchWrite("fail");
+      try {
+        await expect(fixture.accept("accept-1")).rejects.toThrow();
+      } finally {
+        gate.close();
+      }
+      expect(await fixture.row()).toMatchObject({ acceptedRef: fixture.branch, acceptedAt: null });
+      await fixture.client.devWorkspace.workspace.applyEdit({
+        taskId: fixture.task.id,
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operationKey: "edit-2",
+        path: "src/formatter.mjs",
+        content: "export const formatSize = 2;\n",
+      });
+      const outcomes = new Map<string, number>();
+      for (let i = 0; i < 80; i += 1) {
+        const read = fixture.client.devWorkspace.tasks.get({ taskId: fixture.task.id });
+        await new Promise((resolve) => setTimeout(resolve, (i % 20) * 3));
+        const outcome = await fixture.accept(`accept-old-${i}`).then(() => "accepted", firstLine);
+        await read;
+        outcomes.set(outcome, (outcomes.get(outcome) ?? 0) + 1);
+      }
+      expect([...outcomes]).toEqual([
+        ["Only the task's current change can be accepted. Refresh to review the latest diff.", 80],
+      ]);
+    }, 120_000);
+
+    it("runs no program from the repository's config to accept, read or undo", async () => {
+      const fixture = await acceptFixture("accept-config-programs");
+      const { git, branch, task } = fixture;
+      const marker = path.join(rootTmp, "accept-config-programs-ran");
+      const program = path.join(rootTmp, "accept-config-programs.sh");
+      writeFileSync(program, `#!/bin/sh\necho "$*" >> '${marker}'\nexit 1\n`, { mode: 0o755 });
+      git("config", "log.showSignature", "true");
+      git("config", "gpg.program", program);
+      git("config", "commit.gpgSign", "true");
+      const restore = await failCandidateWrites(fixture.candidate.id, '"acceptedAt" IS NULL');
+      try {
+        await expect(fixture.accept("accept-1")).rejects.toThrow();
+      } finally {
+        await restore();
+      }
+      const commit = git("rev-parse", branch);
+      const signed = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], {
+        cwd: fixture.repoPath,
+        env: gitEnv,
+        encoding: "utf8",
+        input: `tree ${git("rev-parse", `${commit}^{tree}`)}\nparent ${commit}\nauthor t <t@e> 1 +0000\ncommitter t <t@e> 1 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\nsigned follow-up\n`,
+      }).trim();
+      git("update-ref", "-m", "commit: signed follow-up", branch, signed);
+      const read = await fixture.client.devWorkspace.tasks.get({ taskId: task.id });
+      expect(read.activeCandidate).toMatchObject({
+        acceptedRefState: "moved",
+        acceptedAt: expect.any(String),
+      });
+      await expect(fixture.undo("undo-1")).rejects.toThrow("has moved");
+      git("update-ref", branch, commit);
+      expect((await fixture.undo("undo-2")).undone).toBe("deleted");
+      await fixture.accept("accept-2");
+      expect(existsSync(marker) ? readFileSync(marker, "utf8") : "nothing ran").toBe("nothing ran");
+    });
+
+    it("refuses, naming it, a change made in a sparse checkout", async () => {
+      const { ownerActor, bot } = await seedSpaceAndBot();
+      const { repoPath } = createTempRepo(rootTmp, "accept-sparse");
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: repoPath, env: gitEnv, encoding: "utf8" }).trim();
+      mkdirSync(path.join(repoPath, "docs"));
+      writeFileSync(path.join(repoPath, "docs/readme.md"), "# Sample\n");
+      git("add", "docs");
+      git("commit", "-q", "-m", "Add docs");
+      git("sparse-checkout", "set", "--cone", "src");
+      const client = makeClient(ownerActor, { workspaceRoots: [repoPath] });
+      const [repository] = (await client.devWorkspace.capabilities()).authorizedRepositories;
+      const project = await client.devWorkspace.projects.create({
+        name: "accept-sparse",
+        repositoryKey: repository!.repositoryKey,
+      });
+      // The task's sparse worktree reads as drift until that drift is captured.
+      await expect(
+        startAcceptTask(client, project.id, bot.id, "Add petabyte formatting"),
+      ).rejects.toThrow(/drift/i);
+      const [task] = await client.devWorkspace.tasks.list({ projectId: project.id });
+      await client.devWorkspace.workspace.recover({
+        taskId: task!.id,
+        action: "capture_drift",
+        operationKey: "capture",
+      });
+      const candidate = await client.devWorkspace.workspace.applyEdit({
+        taskId: task!.id,
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operationKey: "edit-2",
+        path: "src/formatter.mjs",
+        content: "export const formatSize = String;\n",
+      });
+      await expect(
+        client.devWorkspace.candidates.accept({
+          taskId: task!.id,
+          candidateId: candidate.id,
+          operationKey: "accept-1",
+        }),
+      ).rejects.toThrow(/sparse checkout/);
+      expect(git("for-each-ref", "refs/heads/rakazo/")).toBe("");
     });
 
     for (const change of ["commit on it", "expire its log"]) {
@@ -2477,7 +2792,8 @@ describePostgres(
         await check("accept with a fresh key");
         await fixture.checkedUndo("undo-1");
         await check("undo");
-        expect(git("rev-parse", branch)).toBe(theirs);
+        expect(fixture.branches()).toBe(change === "commit on it" ? branch : "");
+        if (change === "commit on it") expect(git("rev-parse", branch)).toBe(theirs);
       });
     }
 
@@ -2654,17 +2970,67 @@ describePostgres(
           if (activeCandidateId && random() < 0.75) return activeCandidateId;
           return ids.length ? pick(ids).id : null;
         };
-        const acceptWith = async (taskId: string, candidateId: string | null, key: string) => {
+        const tipOf = (ref: string) => lines(git("for-each-ref", "--format=%(objectname)", ref))[0];
+        const acceptance = ({
+          acceptedRef,
+          acceptedCommit,
+          acceptedAt,
+        }: Awaited<ReturnType<typeof fixture.row>>) => ({
+          ref: acceptedRef,
+          commit: acceptedCommit,
+          accepted: Boolean(acceptedAt),
+          tip: acceptedRef && tipOf(acceptedRef),
+        });
+        /** A new accept that succeeds leaves its name holding the change, unless the person moved an accepted branch. */
+        const acceptWith = async (
+          taskId: string,
+          candidateId: string | null,
+          key: string,
+          isNew = false,
+        ) => {
           if (!candidateId) return "no change to accept";
           used.push({ taskId, candidateId, action: "accept", key });
-          return `accept ${candidateId} ${key}: ${await withoutLoss(repoPath, git, () =>
+          const before = acceptance(await fixture.row(candidateId));
+          const outcome = await withoutLoss(repoPath, git, () =>
             client.devWorkspace.candidates.accept({ taskId, candidateId, operationKey: key }),
-          )}`;
+          );
+          const after = acceptance(await fixture.row(candidateId));
+          const mustHold = !before.accepted || !before.tip;
+          if (
+            isNew &&
+            outcome === "done" &&
+            (!after.accepted ||
+              !after.tip ||
+              (mustHold && !holdsCommit(git, after.tip, after.commit!)))
+          ) {
+            throw new Error(
+              `C1 accept lands: ${JSON.stringify({ candidate: candidateId, before, after })}`,
+            );
+          }
+          return `accept ${candidateId} ${key}: ${outcome}`;
         };
-        const undoWith = async (taskId: string, candidateId: string | null, key: string) => {
+        /** A new undo of a branch I4 lets it delete deletes it. */
+        const undoWith = async (
+          taskId: string,
+          candidateId: string | null,
+          key: string,
+          isNew = false,
+        ) => {
           if (!candidateId) return "no change to undo";
           used.push({ taskId, candidateId, action: "undo", key });
-          return `undo ${candidateId} ${key}: ${await fixture.checkedUndo(key, candidateId, taskId)}`;
+          const before = acceptance(await fixture.row(candidateId));
+          const deletable =
+            isNew &&
+            before.accepted &&
+            !(await taskRow(taskId)).archivedAt &&
+            undoMayDelete(repoPath, git, before.ref!, before.commit!);
+          const outcome = await fixture.checkedUndo(key, candidateId, taskId);
+          if (deletable && (outcome !== "done" || tipOf(before.ref!))) {
+            throw new Error(
+              `C2 undo lands: ${JSON.stringify({ candidate: candidateId, before, outcome })}`,
+            );
+          }
+          return `undo ${candidateId} ${key}: ${outcome}`;
         };
         const replay = (action: "accept" | "undo") => {
           if (!used.length) return null;
@@ -2676,7 +3042,7 @@ describePostgres(
           if (!activeCandidateId) return "no current change";
           const restore = await failCandidateWrites(activeCandidateId, allowed);
           try {
-            return await acceptWith(taskId, activeCandidateId, fresh("accept"));
+            return await acceptWith(taskId, activeCandidateId, fresh("accept"), true);
           } finally {
             await restore();
           }
@@ -2687,7 +3053,11 @@ describePostgres(
         };
 
         const steps: Array<[weight: number, run: (taskId: string) => Promise<string> | string]> = [
-          [3, async (taskId) => acceptWith(taskId, await chooseCandidate(taskId), fresh("accept"))],
+          [
+            3,
+            async (taskId) =>
+              acceptWith(taskId, await chooseCandidate(taskId), fresh("accept"), true),
+          ],
           [
             1,
             async () => {
@@ -2708,7 +3078,7 @@ describePostgres(
               const candidateId = withRecord.length
                 ? pick(withRecord).id
                 : await chooseCandidate(taskId);
-              return undoWith(taskId, candidateId, fresh("undo"));
+              return undoWith(taskId, candidateId, fresh("undo"), true);
             },
           ],
           [
@@ -2819,7 +3189,7 @@ describePostgres(
               const { activeCandidateId } = await taskRow(taskId);
               const gate = gateBranchWrite("fail");
               try {
-                return `stalled branch write; ${await acceptWith(taskId, activeCandidateId, fresh("accept"))}`;
+                return `stalled branch write; ${await acceptWith(taskId, activeCandidateId, fresh("accept"), true)}`;
               } finally {
                 gate.close();
               }
@@ -2861,12 +3231,56 @@ describePostgres(
           [
             1,
             () =>
+              [
+                person("reflog", "expire", "--expire=all", "--all"),
+                person("gc", "-q", ...(random() < 0.5 ? ["--prune=now"] : [])),
+              ].join("; "),
+          ],
+          [
+            1,
+            () =>
               onBranch((ref) => {
-                const to = fresh("elsewhere");
+                const tip = git("rev-parse", ref);
+                return [
+                  person("branch", "-D", branchName(ref)),
+                  person("branch", branchName(ref), tip),
+                ].join("; ");
+              }),
+          ],
+          [
+            1,
+            async (taskId) => {
+              const { title } = await taskRow(taskId);
+              const unaccepted = (await candidateRows()).filter(
+                (row) => row.taskId === taskId && !row.acceptedRef,
+              );
+              if (!unaccepted.length) return "every change has a recorded name";
+              const name = branchName(acceptedBranch(titleSlug(title), pick(unaccepted).id));
+              const at = pick(["main", ...rakazoBranches()]);
+              return `before the first accept: ${person("branch", name, at)}`;
+            },
+          ],
+          [
+            1,
+            () =>
+              onBranch((ref) => {
+                const to = random() < 0.5 ? fresh("elsewhere") : `rakazo/${fresh("kept")}`;
                 const done = person("branch", "-m", branchName(ref), to);
                 if (!done.includes(":")) renamed.push({ from: branchName(ref), to });
                 return done;
               }),
+          ],
+          [
+            1,
+            () =>
+              onBranch((ref) =>
+                person(
+                  "branch",
+                  "-c",
+                  branchName(ref),
+                  random() < 0.5 ? fresh("copy") : `rakazo/${fresh("copy")}`,
+                ),
+              ),
           ],
           [
             1,
@@ -2904,7 +3318,7 @@ describePostgres(
           const outcome = await Promise.resolve()
             .then(() => run(taskId))
             .catch((error) => {
-              if (firstLine(error).startsWith("I4")) record(step, [firstLine(error)]);
+              if (/^(I4|C1|C2) /.test(firstLine(error))) record(step, [firstLine(error)]);
               return `step threw: ${firstLine(error)}`;
             });
           history.push(`${step} task ${taskIds.indexOf(taskId) + 1}: ${outcome}`);
@@ -2921,7 +3335,7 @@ describePostgres(
             `Seed ${seed}, ${total} steps, broke ${[...firstBreaks.keys()].join(", ")}\n\n${[...firstBreaks.values()].join("\n\n")}`,
           );
         }
-        expect([...fixture.seenStates].sort()).toEqual(["gone", "moved", "present", "unproven"]);
+        expect([...fixture.seenStates].sort()).toEqual(["gone", "moved", "present"]);
       }, 1_800_000);
     }
   },

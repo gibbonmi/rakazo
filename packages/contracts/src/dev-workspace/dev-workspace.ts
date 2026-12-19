@@ -164,17 +164,15 @@ export const DevTaskCandidateSchema = z.object({
   acceptedRef: z.string().nullable().default(null),
   acceptedCommit: z.string().nullable().default(null),
   /**
-   * When a branch not made for another change was found at the name; cleared by undo. Null beside
-   * a ref while such a branch is there but not yet recorded, which says nothing about who made it.
+   * When the name was found holding the commit, or a branch built on it; cleared by undo. Null
+   * beside a ref while such a branch is there but not yet recorded.
    */
   acceptedAt: z.string().nullable().default(null),
   /**
-   * Read from the repository on the task detail. "present": the branch is at the commit and its
-   * history proves accept made it. "unproven": it is at the commit, but its history does not
-   * show that. "moved": it holds another commit, is a symbolic ref, or changed after accept made
-   * it. "gone": no such branch.
+   * Read from the repository on the task detail. "present": the branch is at the commit. "moved":
+   * it holds another commit or is a symbolic ref. "gone": no such branch.
    */
-  acceptedRefState: z.enum(["present", "unproven", "moved", "gone"]).nullable().default(null),
+  acceptedRefState: z.enum(["present", "moved", "gone"]).nullable().default(null),
   createdAt: z.string(),
 });
 export type DevTaskCandidate = z.infer<typeof DevTaskCandidateSchema>;

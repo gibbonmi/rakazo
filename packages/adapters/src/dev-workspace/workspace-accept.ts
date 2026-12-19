@@ -16,6 +16,8 @@ import { assertLeaseHeld, IsolationError } from "@rakazo/db";
 import * as z from "zod";
 import {
   acceptedBranchName,
+  assertNameFree,
+  assertNotSparse,
   buildAcceptedCommit,
   deleteAcceptedBranch,
   isAcceptedCommitIntact,
@@ -92,14 +94,15 @@ interface AcceptanceChange {
   lease: HeldLease;
 }
 
-async function changeAcceptance(
+/** `change` resolves false when it changed nothing. */
+async function changeAcceptance<T>(
   deps: DevWorkspaceDeps,
   actor: WorkspaceActor,
   input: AcceptanceInput,
   action: AcceptReceipt["action"],
-  change: (context: AcceptanceChange) => Promise<boolean>,
-): Promise<DevTaskDetail> {
-  const changed = await withTaskWriterLease(deps, input.taskId, async (lease) => {
+  change: (context: AcceptanceChange) => Promise<T | false>,
+): Promise<{ detail: DevTaskDetail; result: T | false }> {
+  const result = await withTaskWriterLease(deps, input.taskId, async (lease) => {
     const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
@@ -117,7 +120,7 @@ async function changeAcceptance(
           "This operationKey was already used for a different change or action.",
         );
       }
-      return false;
+      return false as const;
     }
     // Bound before accept or undo decides, so a call they refuse stays refused when replayed. A
     // refusal above this line binds nothing.
@@ -135,8 +138,8 @@ async function changeAcceptance(
     };
     return change({ task, candidate, save, lease });
   });
-  if (changed) await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
-  return getDevTaskDetail(deps, actor, input.taskId);
+  if (result !== false) await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
+  return { detail: await getDevTaskDetail(deps, actor, input.taskId), result };
 }
 
 /**
@@ -150,9 +153,16 @@ export async function acceptDevTaskCandidate(
 ): Promise<DevTaskDetail> {
   // Records drift that no read has noticed yet. It cannot do so while this holds the lease.
   await reconcileTaskWorkspace(deps, actor, input.taskId);
-  return changeAcceptance(deps, actor, input, "accept", async (context) => {
-    const { task, candidate, save, lease } = context;
-    if (candidate.acceptedAt) return false;
+  const accepted = await changeAcceptance(deps, actor, input, "accept", async (context) => {
+    const { task, candidate, save } = context;
+    const { signal } = context.lease;
+    const repoPath = task.project.repositoryPath;
+    const ref =
+      candidate.acceptedRef ?? acceptedBranchName(taskTitleSlug(task.title), candidate.id);
+    const branches = await readBranches(repoPath, signal);
+    const atName = branches.some((branch) => branch.name === ref);
+    // Accepted already: whatever is at the name now is the person's to keep.
+    if (candidate.acceptedAt && atName) return false;
     if (task.activeCandidateId !== candidate.id) {
       throw new ClientError(
         "CONFLICT",
@@ -171,22 +181,22 @@ export async function acceptDevTaskCandidate(
         "The task's files changed outside Rakazo. Capture those changes or reset the workspace, then accept.",
       );
     }
-    const repoPath = task.project.repositoryPath;
-    const ref =
-      candidate.acceptedRef ?? acceptedBranchName(taskTitleSlug(task.title), candidate.id);
-    const branches = await readBranches(repoPath);
+    // With nothing recorded, anything at the name or in its way cannot hold this change.
+    if (!candidate.acceptedCommit) await assertNameFree(repoPath, branches, ref, signal);
     let commit = candidate.acceptedCommit;
     // Replaced only while its object is gone and its branch absent: Git refuses a late write of it.
     if (
       !commit ||
-      (!branches.some((branch) => branch.name === ref) &&
+      (!atName &&
         !(await isAcceptedCommitIntact({
           repoPath,
           commit,
           treeId: candidate.treeId,
           baseCommit: candidate.baseCommit,
+          signal,
         })))
     ) {
+      await assertNotSparse(task.workspacePath, signal);
       const built = await buildAcceptedCommit({
         repoPath,
         baseCommit: candidate.baseCommit,
@@ -196,10 +206,15 @@ export async function acceptDevTaskCandidate(
         title: task.title,
         botName: task.bot.name,
         date: new Date(),
+        signal,
       });
       await save(
         { acceptedRef: ref, acceptedCommit: built },
-        { acceptedRef: candidate.acceptedRef, acceptedCommit: commit, acceptedAt: null },
+        {
+          acceptedRef: candidate.acceptedRef,
+          acceptedCommit: commit,
+          acceptedAt: candidate.acceptedAt,
+        },
       );
       commit = built;
     }
@@ -210,30 +225,35 @@ export async function acceptDevTaskCandidate(
       commit,
       candidateId: candidate.id,
       botName: task.bot.name,
-      signal: lease.signal,
+      signal,
     });
     await save({ acceptedAt: new Date() }, { acceptedRef: ref, acceptedCommit: commit });
     return true;
   });
+  return accepted.detail;
 }
 
 export async function undoDevTaskAccept(
   deps: DevWorkspaceDeps,
   actor: WorkspaceActor,
   input: AcceptanceInput,
-): Promise<DevTaskDetail> {
-  return changeAcceptance(deps, actor, input, "undo", async (context) => {
+): Promise<DevTaskDetail & { undone: "deleted" | "already_gone" | null }> {
+  // Before the lease, so a caller without access cannot learn that the task exists or is busy.
+  await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+    authorizedRoots: deps.config.authorizedRoots,
+  });
+  const { detail, result } = await changeAcceptance(deps, actor, input, "undo", async (context) => {
     const { task, candidate, save, lease } = context;
     const { acceptedRef: ref, acceptedCommit: commit } = candidate;
     if (!candidate.acceptedAt || !ref || !commit) return false;
-    lease.signal.throwIfAborted();
-    await deleteAcceptedBranch({
+    const undone = await deleteAcceptedBranch({
       repoPath: task.project.repositoryPath,
       ref,
       commit,
-      candidateId: candidate.id,
+      signal: lease.signal,
     });
     await save({ acceptedAt: null }, { acceptedRef: ref, acceptedCommit: commit });
-    return true;
+    return undone;
   });
+  return { ...detail, undone: result || null };
 }

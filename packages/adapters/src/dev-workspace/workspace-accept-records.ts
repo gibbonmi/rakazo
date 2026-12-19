@@ -9,52 +9,59 @@ import { ifTaskWriterFree } from "./workspace-service-shared.js";
 // Accept stopped between recording the branch and finishing: the branch may or may not exist.
 const PENDING = { acceptedAt: null, acceptedRef: { not: null }, acceptedCommit: { not: null } };
 
-/**
- * One whose branch is absent stays pending: its name belongs to no other change, and a write that
- * lands later shows on the next read.
- */
-export async function settlePendingAcceptances(
+/** Pending records whose name now holds their commit, the only ones a read has a time to write for. */
+async function settleable(
   deps: DevWorkspaceDeps,
   task: AuthorizedDevTask,
-  lease: HeldLease,
-): Promise<void> {
+  signal?: AbortSignal,
+): Promise<string[]> {
   const pending = await deps.prisma.devTaskCandidate.findMany({
     where: { taskId: task.id, ...PENDING },
     select: { id: true, acceptedRef: true, acceptedCommit: true },
   });
-  if (pending.length === 0) return;
+  if (pending.length === 0) return [];
   const repoPath = task.project.repositoryPath;
-  const branches = await readBranches(repoPath);
-  let changed = false;
+  const branches = await readBranches(repoPath, signal);
+  const ids: string[] = [];
   for (const row of pending) {
     const state = await readAcceptedBranch({
       repoPath,
       branches,
       ref: row.acceptedRef!,
       commit: row.acceptedCommit!,
-      candidateId: row.id,
+      accepted: false,
+      signal,
     });
-    if (state === "gone" || state === "foreign") continue;
+    if (state === "present" || state === "moved") ids.push(row.id);
+  }
+  return ids;
+}
+
+export async function settlePendingAcceptances(
+  deps: DevWorkspaceDeps,
+  task: AuthorizedDevTask,
+  lease: HeldLease,
+): Promise<void> {
+  const ids = await settleable(deps, task, lease.signal);
+  for (const id of ids) {
     lease.signal.throwIfAborted();
     await deps.prisma.$transaction(async (tx) => {
       await assertLeaseHeld(tx, lease);
       await tx.devTaskCandidate.updateMany({
-        where: { id: row.id, acceptedAt: null },
+        where: { id, acceptedAt: null },
         data: { acceptedAt: new Date() },
       });
     });
-    changed = true;
   }
-  if (changed) await deps.events?.publishSpaceChange?.(task.spaceId, "projects");
+  if (ids.length > 0) await deps.events?.publishSpaceChange?.(task.spaceId, "projects");
 }
 
+/** Takes the task's writer lease only to record a time, so other reads leave it to the person. */
 export async function settlePendingAcceptancesIfIdle(
   deps: DevWorkspaceDeps,
   task: AuthorizedDevTask,
 ): Promise<void> {
-  if (!(await deps.prisma.devTaskCandidate.count({ where: { taskId: task.id, ...PENDING } }))) {
-    return;
-  }
+  if ((await settleable(deps, task)).length === 0) return;
   await ifTaskWriterFree(deps, task.id, (lease) => settlePendingAcceptances(deps, task, lease));
 }
 
@@ -77,14 +84,15 @@ export async function readCandidateAcceptance(
     acceptedRefState: null,
   };
   if (!row.acceptedRef || !row.acceptedCommit) return none;
+  const accepted = row.acceptedAt !== null;
   const state = await readAcceptedBranch({
     repoPath,
     branches,
     ref: row.acceptedRef,
     commit: row.acceptedCommit,
-    candidateId: row.id,
+    accepted,
   });
-  if (state === "foreign" || (state === "gone" && !row.acceptedAt)) return none;
+  if (state === "unrelated" || (state === "gone" && !accepted)) return none;
   return {
     acceptedRef: row.acceptedRef,
     acceptedCommit: row.acceptedCommit,

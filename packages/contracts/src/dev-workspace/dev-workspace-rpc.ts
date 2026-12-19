@@ -187,7 +187,12 @@ export const devWorkspaceRpc = {
         .output(DevTaskDetailSchema),
       undoAccept: oc
         .input(z.object({ taskId: Id, candidateId: Id, operationKey: OperationKeySchema }))
-        .output(DevTaskDetailSchema),
+        .output(
+          DevTaskDetailSchema.extend({
+            /** What this call did to the branch; null when it changed nothing. */
+            undone: z.enum(["deleted", "already_gone"]).nullable(),
+          }),
+        ),
     },
     feedback: {
       submit: oc

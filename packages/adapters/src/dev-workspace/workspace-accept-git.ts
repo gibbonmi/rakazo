@@ -3,7 +3,7 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -14,6 +14,13 @@ import { safeGitArgs, safeGitEnv } from "./workspace-security.js";
 
 const execFileAsync = promisify(execFile);
 
+// A partial clone would fetch a missing object through a program its config names.
+const NO_FETCH = ["-c", "protocol.allow=never"];
+
+function acceptGit(repoPath: string, args: string[], options?: Parameters<typeof execGit>[2]) {
+  return execGit(repoPath, [...NO_FETCH, ...args], options);
+}
+
 const BRANCH_NAMESPACE = "refs/heads/rakazo";
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
 
@@ -23,22 +30,31 @@ function acceptedCommitIdentity(botName: string): { name: string; email: string 
   return { name, email: "bot@rakazo.invalid" };
 }
 
+const MAKE_IT_YOURSELF =
+  "To keep the change, make it yourself in your repository, using the diff as a guide.";
+
 function notReproducible(): ClientError {
   return new ClientError(
     "CONFLICT",
-    "This change cannot be rebuilt exactly from its saved diff, so nothing was accepted. Binary files and converted line endings are not supported: ask for the change to be made without them.",
+    `This change cannot be rebuilt exactly from its saved diff, so nothing was accepted. Binary files, text that is not UTF-8 and converted line endings are not supported. ${MAKE_IT_YOURSELF}`,
   );
 }
 
-async function digestTree(repoPath: string, baseCommit: string, tree: string): Promise<string> {
-  const { stdout } = await execGit(repoPath, [
-    "diff-tree",
-    "-r",
-    "-z",
-    "--no-renames",
-    baseCommit,
-    tree,
-  ]);
+/** Capture reads files outside a sparse checkout as deleted, so such a change cannot be rebuilt. */
+export async function assertNotSparse(worktreePath: string | null, signal?: AbortSignal) {
+  if (!worktreePath || !existsSync(path.join(worktreePath, ".git"))) return;
+  const args = ["config", "--type=bool", "--default=false", "core.sparseCheckout"];
+  const { stdout } = await acceptGit(worktreePath, args, { signal });
+  if (stdout.trim() !== "true") return;
+  throw new ClientError(
+    "CONFLICT",
+    `Accept does not support a repository that uses sparse checkout, so nothing was accepted. ${MAKE_IT_YOURSELF}`,
+  );
+}
+
+async function digestTree(repoPath: string, base: string, tree: string, signal?: AbortSignal) {
+  const args = ["diff-tree", "-r", "-z", "--no-renames", base, tree];
+  const { stdout } = await acceptGit(repoPath, args, { signal });
   // Records alternate ":<old mode> <new mode> <old id> <new id> <status>" and the path.
   const fields = stdout.split("\0");
   const changes = new Map<string, { mode: string; oid: string }>();
@@ -48,7 +64,7 @@ async function digestTree(repoPath: string, baseCommit: string, tree: string): P
   }
 
   const hash = createHash("sha256");
-  hash.update(`base:${baseCommit}\n`);
+  hash.update(`base:${base}\n`);
   for (const relPath of [...changes.keys()].sort()) {
     const { mode, oid } = changes.get(relPath)!;
     const isFile = mode === "100644" || mode === "100755";
@@ -58,8 +74,8 @@ async function digestTree(repoPath: string, baseCommit: string, tree: string): P
     }
     const { stdout: bytes } = await execFileAsync(
       "git",
-      safeGitArgs(repoPath, ["cat-file", "blob", oid]),
-      { env: safeGitEnv(), encoding: "buffer", timeout: 20_000, maxBuffer: MAX_BLOB_BYTES },
+      safeGitArgs(repoPath, [...NO_FETCH, "cat-file", "blob", oid]),
+      { env: safeGitEnv(), encoding: "buffer", timeout: 20_000, maxBuffer: MAX_BLOB_BYTES, signal },
     );
     const contentHash = createHash("sha256").update(bytes).digest("hex");
     hash.update(`${isFile ? "present" : "symlink"}:${relPath}:${contentHash}\n`);
@@ -76,6 +92,7 @@ export async function buildAcceptedCommit(input: {
   title: string;
   botName: string;
   date: Date;
+  signal?: AbortSignal;
 }): Promise<string> {
   if (!input.patchText) {
     throw new ClientError(
@@ -93,18 +110,18 @@ export async function buildAcceptedCommit(input: {
   try {
     const patchFile = path.join(scratch, "candidate.patch");
     writeFileSync(patchFile, input.patchText, "utf8");
-    const extraEnv = { GIT_INDEX_FILE: path.join(scratch, "index") };
-    await execGit(input.repoPath, ["read-tree", input.baseCommit], { extraEnv });
-    await execGit(input.repoPath, ["apply", "--cached", "--whitespace=nowarn", patchFile], {
-      extraEnv,
-    }).catch((error: { code?: unknown }) => {
+    const { signal } = input;
+    const scratchIndex = { extraEnv: { GIT_INDEX_FILE: path.join(scratch, "index") }, signal };
+    await acceptGit(input.repoPath, ["read-tree", input.baseCommit], scratchIndex);
+    const apply = ["apply", "--cached", "--whitespace=nowarn", patchFile];
+    await acceptGit(input.repoPath, apply, scratchIndex).catch((error: { code?: unknown }) => {
       throw typeof error.code === "number" ? notReproducible() : error;
     });
-    const { stdout: treeOutput } = await execGit(input.repoPath, ["write-tree"], { extraEnv });
+    const { stdout: treeOutput } = await acceptGit(input.repoPath, ["write-tree"], scratchIndex);
     const tree = treeOutput.trim();
     if (
       tree !== input.treeId ||
-      (await digestTree(input.repoPath, input.baseCommit, tree)) !== input.treeDigest
+      (await digestTree(input.repoPath, input.baseCommit, tree, signal)) !== input.treeDigest
     ) {
       throw notReproducible();
     }
@@ -112,7 +129,7 @@ export async function buildAcceptedCommit(input: {
     const identity = acceptedCommitIdentity(input.botName);
     const date = `@${Math.floor(input.date.getTime() / 1000)} +0000`;
     const subject = input.title.replace(/\s+/g, " ").trim();
-    const { stdout: commit } = await execGit(
+    const { stdout: commit } = await acceptGit(
       input.repoPath,
       [
         // The repository's own i18n.commitEncoding would otherwise change the commit.
@@ -135,6 +152,7 @@ export async function buildAcceptedCommit(input: {
           GIT_COMMITTER_EMAIL: identity.email,
           GIT_COMMITTER_DATE: date,
         },
+        signal,
       },
     );
     return commit.trim();
@@ -149,7 +167,7 @@ function assertAcceptedBranchName(ref: string): void {
   }
 }
 
-/** Candidates whose tokens clash get one name; the second is refused as another change's branch. */
+/** Candidates whose tokens clash get one name. */
 export function acceptedBranchName(titleSlug: string, candidateId: string): string {
   const token = createHash("sha256").update(candidateId).digest("hex").slice(0, 8);
   return `${BRANCH_NAMESPACE}/${titleSlug.replace(/-+$/, "") || "task"}-${token}`;
@@ -160,10 +178,12 @@ export async function isAcceptedCommitIntact(input: {
   commit: string;
   treeId: string | null;
   baseCommit: string;
+  signal?: AbortSignal;
 }): Promise<boolean> {
+  const { repoPath, commit, signal } = input;
   let text: string;
   try {
-    text = (await execGit(input.repoPath, ["cat-file", "commit", input.commit])).stdout;
+    text = (await acceptGit(repoPath, ["cat-file", "commit", commit], { signal })).stdout;
   } catch (error) {
     if (gitRefused(error)) return false;
     throw error;
@@ -177,17 +197,13 @@ export async function isAcceptedCommitIntact(input: {
   );
 }
 
-function acceptReceipt(candidateId: string): string {
-  return `rakazo: accepted candidate ${candidateId}`;
-}
-
 function gitRefused(error: unknown): boolean {
   return typeof (error as { code?: unknown }).code === "number";
 }
 
-async function gitSucceeds(repoPath: string, args: string[]): Promise<boolean> {
+async function gitSucceeds(repoPath: string, args: string[], signal?: AbortSignal) {
   try {
-    await execGit(repoPath, args);
+    await acceptGit(repoPath, args, { signal });
     return true;
   } catch (error) {
     if (gitRefused(error)) return false;
@@ -198,12 +214,9 @@ async function gitSucceeds(repoPath: string, args: string[]): Promise<boolean> {
 export type Branches = Array<{ name: string; commit: string; symbolic: boolean }>;
 
 /** Broken and dangling refs are not listed. */
-export async function readBranches(repoPath: string): Promise<Branches> {
-  const { stdout } = await execGit(repoPath, [
-    "for-each-ref",
-    "--format=%(refname)%00%(objectname)%00%(symref)",
-    "refs/heads",
-  ]);
+export async function readBranches(repoPath: string, signal?: AbortSignal): Promise<Branches> {
+  const format = "--format=%(refname)%00%(objectname)%00%(symref)";
+  const { stdout } = await acceptGit(repoPath, ["for-each-ref", format, "refs/heads"], { signal });
   return stdout
     .split("\n")
     .filter(Boolean)
@@ -214,10 +227,10 @@ export async function readBranches(repoPath: string): Promise<Branches> {
 }
 
 /** Whether anything, a dangling symbolic ref included, sits at exactly this name. */
-async function refExists(repoPath: string, ref: string): Promise<boolean> {
+async function refExists(repoPath: string, ref: string, signal?: AbortSignal): Promise<boolean> {
   return (
-    (await gitSucceeds(repoPath, ["symbolic-ref", "-q", ref])) ||
-    (await gitSucceeds(repoPath, ["rev-parse", "--verify", "-q", ref]))
+    (await gitSucceeds(repoPath, ["symbolic-ref", "-q", ref], signal)) ||
+    (await gitSucceeds(repoPath, ["rev-parse", "--verify", "-q", ref], signal))
   );
 }
 
@@ -242,8 +255,9 @@ function refNamesCollide(a: string, b: string): boolean {
   return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 }
 
-async function checkedOutBranches(repoPath: string): Promise<string[]> {
-  const { stdout } = await execGit(repoPath, ["worktree", "list", "--porcelain", "-z"]);
+async function checkedOutBranches(repoPath: string, signal?: AbortSignal): Promise<string[]> {
+  const args = ["worktree", "list", "--porcelain", "-z"];
+  const { stdout } = await acceptGit(repoPath, args, { signal });
   return stdout
     .split("\0")
     .filter((line) => line.startsWith("branch "))
@@ -262,12 +276,9 @@ function ifPresent<T>(read: () => T): T | null {
 
 // Any rebase or bisect in any checkout counts, whatever branch it names: a rebase can hold
 // branches it will update in state this code does not read, such as --update-refs.
-async function rebaseOrBisectInProgress(repoPath: string): Promise<boolean> {
-  const { stdout } = await execGit(repoPath, [
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-common-dir",
-  ]);
+async function rebaseOrBisectInProgress(repoPath: string, signal?: AbortSignal): Promise<boolean> {
+  const args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+  const { stdout } = await acceptGit(repoPath, args, { signal });
   const commonDir = stdout.trim();
   const linked = path.join(commonDir, "worktrees");
   const adminDirs = [
@@ -282,44 +293,47 @@ async function rebaseOrBisectInProgress(repoPath: string): Promise<boolean> {
 }
 
 /**
- * Judged first by the oldest reflog entry, where accept writes its receipt. "present" needs that
- * receipt as the only entry, creating a direct ref at `commit`; "foreign" is another candidate's.
+ * "unrelated": a name not yet accepted holds something that does not contain the commit. Once
+ * accepted, any other tip is "moved" without asking Git.
  */
 export async function readAcceptedBranch(input: {
   repoPath: string;
   branches: Branches;
   ref: string;
   commit: string;
-  candidateId: string;
-}): Promise<NonNullable<DevTaskCandidate["acceptedRefState"]> | "foreign"> {
-  const { repoPath, ref, commit } = input;
-  const found = input.branches.find((branch) => branch.name === ref);
+  accepted: boolean;
+  signal?: AbortSignal;
+}): Promise<NonNullable<DevTaskCandidate["acceptedRefState"]> | "unrelated"> {
+  const found = input.branches.find((branch) => branch.name === input.ref);
   if (!found) return "gone";
-  const { stdout } = await execGit(repoPath, ["reflog", "show", "--format=%H%x00%gs", ref, "--"]);
-  const entries = stdout.split("\n").filter(Boolean);
-  const oldest = entries.at(-1)?.split("\0")[1] ?? "";
-  const atCommit = !found.symbolic && found.commit === commit;
-  if (!oldest.startsWith(acceptReceipt(""))) return atCommit ? "unproven" : "moved";
-  if (oldest !== acceptReceipt(input.candidateId)) return "foreign";
-  if (!atCommit || entries.length !== 1 || entries[0] !== `${commit}\0${oldest}`) return "moved";
-  // Past the oldest entry Git answers with that entry's old value, unless it created the ref.
-  return (await gitSucceeds(repoPath, ["rev-parse", "--verify", "-q", `${ref}@{1}`]))
-    ? "moved"
-    : "present";
+  if (!found.symbolic && found.commit === input.commit) return "present";
+  if (input.accepted) return "moved";
+  const args = ["merge-base", "--is-ancestor", input.commit, found.commit];
+  return (await gitSucceeds(input.repoPath, args, input.signal)) ? "moved" : "unrelated";
 }
 
-async function assertNameFree(repoPath: string, branches: Branches, ref: string): Promise<void> {
-  const blocking =
-    [...branches.map((branch) => branch.name), ...(await checkedOutBranches(repoPath))].find(
-      (name) => refNamesCollide(name, ref),
-    ) ?? ((await refExists(repoPath, ref)) ? ref : null);
-  if (!blocking) return;
-  throw new ClientError(
+function inTheWay(blocking: string): ClientError {
+  return new ClientError(
     "CONFLICT",
     foldRefName(blocking) === foldRefName(BRANCH_NAMESPACE)
       ? 'A branch named "rakazo" stops new rakazo/ branches. Rename it, then accept again.'
       : `Branch "${blocking.replace("refs/heads/", "")}" is in the way of this change's branch, so nothing was accepted. Rename it, then accept again.`,
   );
+}
+
+export async function assertNameFree(
+  repoPath: string,
+  branches: Branches,
+  ref: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const blocking =
+    [
+      ...branches.map((branch) => branch.name),
+      ...(await checkedOutBranches(repoPath, signal)),
+    ].find((name) => refNamesCollide(name, ref)) ??
+    ((await refExists(repoPath, ref, signal)) ? ref : null);
+  if (blocking) throw inTheWay(blocking);
 }
 
 async function createBranch(input: {
@@ -328,6 +342,7 @@ async function createBranch(input: {
   commit: string;
   candidateId: string;
   botName: string;
+  signal?: AbortSignal;
 }): Promise<boolean> {
   assertAcceptedBranchName(input.ref);
   // The reflog records a committer, which would otherwise be guessed from the machine.
@@ -336,22 +351,23 @@ async function createBranch(input: {
     GIT_COMMITTER_NAME: identity.name,
     GIT_COMMITTER_EMAIL: identity.email,
   };
-  await execGit(input.repoPath, ["check-ref-format", input.ref]);
+  const { signal } = input;
+  await acceptGit(input.repoPath, ["check-ref-format", input.ref], { signal });
   const absent = "0".repeat(input.commit.length);
   try {
-    await execGit(
+    await acceptGit(
       input.repoPath,
       [
         "update-ref",
         "--no-deref",
         "--create-reflog",
         "-m",
-        acceptReceipt(input.candidateId),
+        `rakazo: accepted candidate ${input.candidateId}`,
         input.ref,
         input.commit,
         absent,
       ],
-      { extraEnv },
+      { extraEnv, signal },
     );
     return true;
   } catch (error) {
@@ -360,6 +376,7 @@ async function createBranch(input: {
   }
 }
 
+/** Leaves the name holding the commit, or a branch built on it, or refuses. */
 export async function placeAcceptedBranch(input: {
   repoPath: string;
   branches: Branches;
@@ -368,52 +385,50 @@ export async function placeAcceptedBranch(input: {
   candidateId: string;
   botName: string;
   signal?: AbortSignal;
-}): Promise<"present" | "moved" | "unproven"> {
-  let state = await readAcceptedBranch(input);
+}): Promise<void> {
+  let state = await readAcceptedBranch({ ...input, accepted: false });
   if (state === "gone") {
-    await assertNameFree(input.repoPath, input.branches, input.ref);
-    input.signal?.throwIfAborted();
-    if (await createBranch(input)) return "present";
-    state = await readAcceptedBranch({ ...input, branches: await readBranches(input.repoPath) });
+    await assertNameFree(input.repoPath, input.branches, input.ref, input.signal);
+    if (await createBranch(input)) return;
+    const branches = await readBranches(input.repoPath, input.signal);
+    state = await readAcceptedBranch({ ...input, branches, accepted: false });
   }
-  if (state === "gone" || state === "foreign") {
-    throw new ClientError(
-      "CONFLICT",
-      `Branch "${input.ref.replace("refs/heads/", "")}" ${state === "gone" ? "could not be created" : "was made for another change"}, so nothing was accepted. Rename whatever holds that name, then accept again.`,
-    );
-  }
-  return state;
+  if (state === "present" || state === "moved") return;
+  if (state === "unrelated") throw inTheWay(input.ref);
+  throw new ClientError(
+    "CONFLICT",
+    `Branch "${input.ref.replace("refs/heads/", "")}" could not be created, so nothing was accepted. Rename whatever holds that name, then accept again.`,
+  );
 }
 
 export async function deleteAcceptedBranch(input: {
   repoPath: string;
   ref: string;
   commit: string;
-  candidateId: string;
-}): Promise<void> {
+  signal?: AbortSignal;
+}): Promise<"deleted" | "already_gone"> {
   assertAcceptedBranchName(input.ref);
-  const branch = input.ref.replace("refs/heads/", "");
+  const { repoPath, ref, commit, signal } = input;
+  const branch = ref.replace("refs/heads/", "");
   const moved = () =>
     new ClientError(
       "CONFLICT",
       `Branch "${branch}" has moved since it was accepted, so it was left in place. Delete it yourself if you no longer want it, then undo again.`,
     );
   const read = async () =>
-    readAcceptedBranch({ ...input, branches: await readBranches(input.repoPath) });
+    readAcceptedBranch({
+      ...input,
+      branches: await readBranches(repoPath, signal),
+      accepted: true,
+    });
   const state = await read();
-  if (state === "gone" || state === "foreign") return;
-  if (state === "moved") throw moved();
-  if (state === "unproven") {
-    throw new ClientError(
-      "CONFLICT",
-      `Rakazo cannot prove it made branch "${branch}", so it will not delete it. If you no longer want it, run: git branch -D ${branch}`,
-    );
-  }
+  if (state === "gone") return "already_gone";
+  if (state !== "present") throw moved();
 
-  const checkedOut = await checkedOutBranches(input.repoPath);
+  const checkedOut = await checkedOutBranches(repoPath, signal);
   if (
-    checkedOut.some((name) => refNamesCollide(name, input.ref)) ||
-    (await rebaseOrBisectInProgress(input.repoPath))
+    checkedOut.some((name) => refNamesCollide(name, ref)) ||
+    (await rebaseOrBisectInProgress(repoPath, signal))
   ) {
     throw new ClientError(
       "CONFLICT",
@@ -421,10 +436,11 @@ export async function deleteAcceptedBranch(input: {
     );
   }
   try {
-    await execGit(input.repoPath, ["update-ref", "--no-deref", "-d", input.ref, input.commit]);
+    await acceptGit(repoPath, ["update-ref", "--no-deref", "-d", ref, commit], { signal });
+    return "deleted";
   } catch (error) {
-    if ((await read()) === "gone") return;
-    if (gitRefused(error)) throw moved();
-    throw error;
+    if (!gitRefused(error)) throw error;
+    if ((await read()) === "gone") return "already_gone";
+    throw moved();
   }
 }
