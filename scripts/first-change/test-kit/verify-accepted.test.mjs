@@ -110,10 +110,10 @@ function withPracticeRepo(variant, run) {
 const ownTestsPass = (repository) =>
   spawnSync(process.execPath, ["--test"], { cwd: repository, encoding: "utf8" }).status === 0;
 
-function verify(repository) {
+function verify(repository, facilitator = {}) {
   const result = spawnSync(process.execPath, [script, repository], {
     encoding: "utf8",
-    env: { ...gitEnv(), TZ: "UTC" },
+    env: { ...gitEnv(), TZ: "UTC", ...facilitator },
   });
   return { code: result.status, out: result.stdout.trim(), err: result.stderr.trim() };
 }
@@ -396,4 +396,86 @@ test("a verifier error is its own outcome, never an answer about the person's wo
       /^verifier error: .* is not a practice copy: it holds no practice seed commit$/,
     );
   });
+});
+
+test("review 5, high 3: the copy's own tests and the verifier's check run in the C locale and UTC, whatever the facilitator's are", () => {
+  withPracticeRepo("A", (repository) => {
+    const format = path.join(repository, "src/format.js");
+    writeFileSync(
+      format,
+      `const rules = new Intl.PluralRules();\n${readFileSync(format, "utf8").replace("count <= 1", 'count > 0 && rules.select(count) === "one"')}`,
+    );
+    writeFileSync(
+      path.join(repository, "test/environment.test.js"),
+      `import assert from "node:assert/strict";
+import { test } from "node:test";
+test("the rules' environment", () => {
+  assert.equal(new Intl.PluralRules().resolvedOptions().locale, "en-US");
+  assert.equal(new Date(0).getTimezoneOffset(), 0);
+});
+`,
+    );
+    git(repository, ["add", "test/environment.test.js"]);
+    commit(repository, "Plural by the runtime's rules", "14:07:00");
+    const facilitator = { LANG: "fr_FR.UTF-8", LC_ALL: "", TZ: "America/New_York" };
+    const { test: ownTests } = JSON.parse(
+      readFileSync(path.join(repository, "package.json"), "utf8"),
+    ).scripts;
+    const run = spawnSync("/bin/sh", ["-c", ownTests], {
+      cwd: repository,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, ...facilitator },
+    });
+    assert.equal(run.status, 0, `npm test failed in the facilitator's locale:\n${run.stdout}`);
+    const verdict = verify(repository, facilitator);
+    assert.equal(verdict.code, 0, verdict.out);
+    assert.match(verdict.out, /^accepted: main fixes A\/plural: /);
+    assert.deepEqual(verify(repository, { ...facilitator, LANG: "C" }), verdict);
+  });
+});
+
+test("review 5, medium 7: a check that does not finish, dies or gives unreadable answers is a verifier error, never no fix", () => {
+  withPracticeRepo("A", (repository) => {
+    applyFix(repository, "A", "pageCount");
+    const index = path.join(repository, "src/index.js");
+    const library = readFileSync(index, "utf8");
+    writeFileSync(index, `${library}\nsetTimeout(() => {}, 5000);\n`);
+    assert.throws(
+      () => faultsFixedIn(repository, VARIANTS.A.faults, 1000),
+      /^Error: the check did not finish within 1 s$/,
+    );
+    for (const [ending, said] of [
+      ["process.exit(1);", /the check ended with exit 1$/],
+      [
+        '(await import("node:fs")).writeSync(3, "not answers");',
+        /the check gave answers the verifier cannot read$/,
+      ],
+    ]) {
+      writeFileSync(index, `${library}\n${ending}\n`);
+      commit(repository, "Fix pageCount", "14:07:00");
+      const { code, out, err } = verify(repository);
+      assert.deepEqual([code, out], [2, ""]);
+      assert.match(err, new RegExp(`^verifier error: tree \\w{9}: ${said.source}`));
+    }
+  });
+});
+
+test("a shallow or grafted history is a verifier error, because the first fixing commit may be hidden", () => {
+  for (const cut of ["shallow", "info/grafts"])
+    withPracticeRepo("B", (repository) => {
+      applyFix(repository, "B", "truncate");
+      commit(repository, "Fix truncate", "14:06:00");
+      commit(repository, "Later", "14:10:00", "--allow-empty");
+      assert.equal(verify(repository).code, 0);
+      writeFileSync(
+        path.join(repository, ".git", cut),
+        `${git(repository, ["rev-parse", "HEAD"])}\n`,
+      );
+      const { code, err } = verify(repository);
+      assert.equal(code, 2, cut);
+      assert.match(
+        err,
+        /has a shallow or grafted history, so the verifier cannot find the first commit that fixes a fault$/,
+      );
+    });
 });

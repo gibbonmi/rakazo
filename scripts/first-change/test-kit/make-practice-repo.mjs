@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { gitOutput } from "./kit-git.mjs";
-import { PRACTICE, shown } from "./practice-reference.mjs";
+import { CHECK_ENVIRONMENT, PRACTICE, shown } from "./practice-reference.mjs";
 
 const IDENTITY = { name: "Practice Repo", email: "practice@example.com" };
 const DATE = "2026-01-05T09:00:00+00:00";
@@ -14,7 +14,11 @@ const packageJson = `${JSON.stringify(
     version: "1.0.0",
     private: true,
     type: "module",
-    scripts: { test: "node --test" },
+    scripts: {
+      test: `${Object.entries(CHECK_ENVIRONMENT)
+        .map(([name, value]) => `${name}=${value}`)
+        .join(" ")} node --test`,
+    },
   },
   null,
   2,
@@ -45,7 +49,7 @@ Small helpers for printing reports.
 import { ${[...functions].sort().join(", ")} } from "./src/index.js";
 \`\`\`
 
-Each rule is defined for the inputs listed with it, and for nothing else.
+Each rule is defined for the inputs listed with it, and for nothing else. The rules hold in the C locale and in UTC, where \`npm test\` runs the tests.
 
 ${sections.join("\n\n")}
 
@@ -64,7 +68,7 @@ ${body}`;
 
 export const VARIANTS = {
   A: {
-    seed: "439ce4217cd44bd9ac01399366c4edef92d6d45b",
+    seed: "2c4e203f3c5b6ccaa89898ebc83716437dede0bd",
     faults: [
       {
         id: "formatDuration",
@@ -140,7 +144,7 @@ test("the items on a page", () => {
     },
   },
   B: {
-    seed: "742e5e89c1e0bba9a1cf38d0e0220bb44987aedf",
+    seed: "7977888bb4bca7f681a250b48688c01b337c750d",
     faults: [
       {
         id: "truncate",
@@ -211,7 +215,7 @@ test("the sum of a list", () => {
     },
   },
   C: {
-    seed: "52f02c4e8063b09664e551d79dd5462e7a12e770",
+    seed: "df4b780a87c08eb47eb59e528326f4975cce0199",
     faults: [
       {
         id: "median",

@@ -10,6 +10,7 @@ import { deserialize } from "node:v8";
 import { gitOutput as git, git as runGit } from "./kit-git.mjs";
 import { VARIANTS } from "./make-practice-repo.mjs";
 import {
+  CHECK_ENVIRONMENT,
   inputsFor,
   PRACTICE,
   referenceOutcomes,
@@ -48,28 +49,30 @@ function lines(text) {
   return text.split("\n").filter(Boolean);
 }
 
-export function candidateOutcomes(dir, inputs) {
+function candidateOutcomes(dir, inputs, timeout) {
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", RUNNER], {
     cwd: dir,
     input: JSON.stringify(inputs),
-    timeout: CHECK_TIMEOUT_MS,
+    timeout,
     maxBuffer: 256 * 1024 * 1024,
     stdio: ["pipe", "ignore", "ignore", "pipe"],
-    env: { PATH: process.env.PATH ?? "" },
+    env: { PATH: process.env.PATH ?? "", ...CHECK_ENVIRONMENT },
   });
-  if (result.error && result.error.code !== "ETIMEDOUT")
-    throw new Error(`could not run Node for the check: ${result.error.message}`);
+  if (result.error?.code === "ETIMEDOUT")
+    throw new Error(`the check did not finish within ${timeout / 1000} s`);
+  if (result.error) throw new Error(`could not run Node for the check: ${result.error.message}`);
+  if (result.status !== 0)
+    throw new Error(`the check ended with ${result.signal ?? `exit ${result.status}`}`);
   try {
-    return result.status === 0 ? deserialize(result.output[ANSWER_FD]) : null;
+    return deserialize(result.output[ANSWER_FD]);
   } catch {
-    return null;
+    throw new Error("the check gave answers the verifier cannot read");
   }
 }
 
-export function faultsFixedIn(dir, faults) {
+export function faultsFixedIn(dir, faults, timeout = CHECK_TIMEOUT_MS) {
   const inputs = Object.fromEntries(faults.map((fault) => [fault.id, inputsFor(fault.id)]));
-  const answers = candidateOutcomes(dir, inputs);
-  if (!answers) return [];
+  const answers = candidateOutcomes(dir, inputs, timeout);
   return faults
     .map((fault) => fault.id)
     .filter((id) =>
@@ -132,7 +135,11 @@ function writeTree(repository, tree, dir) {
 function faultsFixedInTree(repository, tree, faults) {
   return withTemporaryDir((dir) => {
     writeTree(repository, tree, dir);
-    return faultsFixedIn(dir, faults);
+    try {
+      return faultsFixedIn(dir, faults);
+    } catch (error) {
+      throw new Error(`tree ${tree.slice(0, 9)}: ${error.message}`);
+    }
   });
 }
 
@@ -170,6 +177,17 @@ export function verifyAccepted(repository) {
   } catch {
     throw new Error(`${repository} is not a Git repository`);
   }
+  const grafts = path.resolve(
+    repository,
+    git(repository, ["rev-parse", "--git-path", "info/grafts"]).trim(),
+  );
+  if (
+    git(repository, ["rev-parse", "--is-shallow-repository"]).trim() === "true" ||
+    existsSync(grafts)
+  )
+    throw new Error(
+      `${repository} has a shallow or grafted history, so the verifier cannot find the first commit that fixes a fault`,
+    );
   const variant = variantOf(repository);
   const fixedByTree = new Map();
   const fixedAt = (commit) => {
@@ -221,7 +239,11 @@ export function verifyAccepted(repository) {
         recursive: true,
         filter: (source) => ![".git", "node_modules"].includes(path.basename(source)),
       });
-      return faultsFixedIn(dir, variant.faults);
+      try {
+        return faultsFixedIn(dir, variant.faults);
+      } catch (error) {
+        throw new Error(`the working tree at ${worktree}: ${error.message}`);
+      }
     });
     if (fixed.length > 0) {
       const fault = variant.faults.find((entry) => entry.id === fixed[0]);

@@ -328,14 +328,14 @@ Then decide `made_by` from what you watched. Write `agent` when the agent wrote 
 
 ## Check the fix
 
-`verify-accepted.mjs` reads the practice copy and changes nothing in it. It finds the variant from the seed commit. For each branch, it writes the files of the commit at the branch tip to a temporary folder straight from Git's object store, byte for byte, with no checkout: so no filter, attribute or hook of the copy changes what it judges. A link or a submodule inside `src` is a `verifier error`. Then it runs each faulty function in a separate process on every input its README lists, and compares each answer with the kit's own implementation of the README's rule. What the library prints cannot change the answer. It prints one line and exits with a code:
+`verify-accepted.mjs` reads the practice copy and changes nothing in it. It finds the variant from the seed commit. For each branch, it writes the files of the commit at the branch tip to a temporary folder straight from Git's object store, byte for byte, with no checkout: so no filter, attribute or hook of the copy changes what it judges. A link or a submodule inside `src` is a `verifier error`. Then one child process asks the variant's three faulty functions every input their README lists, and the verifier compares each answer with the kit's own implementation of the README's rule. The child runs in the C locale and in UTC, where the copy's own `npm test` runs, so the answer does not depend on your machine's language or time zone. What the library prints cannot change the answer. A child that does not finish within 10 seconds, ends with an error, or gives answers the verifier cannot read is a `verifier error`, and so is a copy with a shallow or grafted history. It prints one line and exits with a code:
 
-| Line starts with | Exit | Meaning                                                                                                                                          |
-| ---------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `accepted`       | 0    | A branch tip fixes a fault. The line names the branch and the fault, and gives the commit time of the first commit on that branch that fixes it. |
-| `changed`        | 3    | A working tree holds a fix that no branch holds, or a branch has commits after the seed that fix nothing.                                        |
-| `nothing`        | 4    | No commit after the seed, and no fix in a working tree.                                                                                          |
-| `verifier error` | 2    | The verifier could not answer, for example because the folder is not a practice copy. It says nothing about the person's work.                   |
+| Line starts with | Exit | Meaning                                                                                                                                                    |
+| ---------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accepted`       | 0    | A branch tip fixes a fault. The line names the branch and the fault, and gives the commit time of the first commit on that branch that fixes it.           |
+| `changed`        | 3    | A working tree holds a fix that no branch holds, or a branch has commits after the seed that fix nothing.                                                  |
+| `nothing`        | 4    | No commit after the seed, and no fix in a working tree.                                                                                                    |
+| `verifier error` | 2    | The verifier could not answer, for example because the folder is not a practice copy or its check did not finish. It says nothing about the person's work. |
 
 Accepted means the function agrees with the reference on every input its README lists. The kit claims nothing about other inputs. A correct fix written another way still counts. A commit that changes nothing, a wrong change, and a fix that was later reverted all leave the branch without a fix.
 

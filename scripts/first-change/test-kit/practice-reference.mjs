@@ -1,5 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 
+// Where the rules hold: the copy's npm test and the verifier's check both run in it.
+export const CHECK_ENVIRONMENT = { LC_ALL: "C", TZ: "UTC" };
+
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
 
 function product(...lists) {
