@@ -392,8 +392,8 @@ export async function invalidatePendingTaskGrants(
   prisma: Pick<PrismaClient | Prisma.TransactionClient, "devPlanGrant">,
   taskId: string,
   reason: string,
-): Promise<void> {
-  await prisma.devPlanGrant.updateMany({
+): Promise<number> {
+  const { count } = await prisma.devPlanGrant.updateMany({
     where: { taskId, status: { in: ["granted", "consumed"] } },
     data: {
       status: "invalidated",
@@ -401,6 +401,19 @@ export async function invalidatePendingTaskGrants(
       invalidationReason: reason,
     },
   });
+  return count;
+}
+
+/** Withdraws a task's approvals before a refusal; a task list re-reads only if one was withdrawn. */
+async function withdrawGrantsOnRefusal(
+  deps: Pick<DevWorkspaceDeps, "prisma" | "events">,
+  actor: WorkspaceActor,
+  taskId: string,
+  reason: string,
+): Promise<void> {
+  if ((await invalidatePendingTaskGrants(deps.prisma, taskId, reason)) > 0) {
+    await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
+  }
 }
 
 export async function assertSpaceWorkspaceAccess(
@@ -424,11 +437,12 @@ export async function assertSpaceWorkspaceAccess(
 }
 
 export async function assertAuthorizedDevTask(
-  prisma: PrismaClient,
+  deps: Pick<DevWorkspaceDeps, "prisma" | "events">,
   actor: WorkspaceActor,
   taskId: string,
   options: { includeArchived?: boolean; authorizedRoots: readonly string[] },
 ) {
+  const { prisma } = deps;
   await assertSpaceWorkspaceAccess(prisma, actor);
   const task = await prisma.devTask.findFirst({
     where: {
@@ -455,7 +469,7 @@ export async function assertAuthorizedDevTask(
   if (!task) throw new IsolationError();
   const botAccessible = await canViewBot(prisma, actor, task.botId);
   if (!botAccessible || task.bot.archivedAt) {
-    await invalidatePendingTaskGrants(prisma, task.id, "Bot access revoked or bot archived.");
+    await withdrawGrantsOnRefusal(deps, actor, task.id, "Bot access revoked or bot archived.");
     throw new IsolationError();
   }
   if (task.executorKind !== "native") {
@@ -476,8 +490,9 @@ export async function assertAuthorizedDevTask(
       );
     }
   } catch (error) {
-    await invalidatePendingTaskGrants(
-      prisma,
+    await withdrawGrantsOnRefusal(
+      deps,
+      actor,
       task.id,
       "Repository root is no longer configured as authorized.",
     );

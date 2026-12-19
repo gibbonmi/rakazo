@@ -167,7 +167,7 @@ export async function runDevTaskCheck(
     extraSecrets?: readonly string[];
   },
 ): Promise<DevTaskCheck> {
-  await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+  await assertAuthorizedDevTask(deps, actor, input.taskId, {
     authorizedRoots: deps.config.authorizedRoots,
   });
   const existing = await deps.prisma.devTaskCheck.findUnique({
@@ -179,7 +179,7 @@ export async function runDevTaskCheck(
   }
 
   return withTaskWriterLease(deps, input.taskId, async (lease) => {
-    const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+    const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
     const replay = await deps.prisma.devTaskCheck.findUnique({
@@ -376,7 +376,7 @@ export async function listDevTaskChecks(
   actor: WorkspaceActor,
   input: { taskId: string; candidateId?: string },
 ): Promise<DevTaskCheck[]> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
   });

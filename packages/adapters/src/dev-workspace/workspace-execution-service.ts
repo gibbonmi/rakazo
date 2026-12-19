@@ -165,7 +165,7 @@ export async function saveDevPlanRevision(
   },
 ): Promise<DevPlanRevision> {
   const revision = await withTaskWriterLease(deps, input.taskId, async (lease) => {
-    const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+    const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
     const projectChecks = parseProjectCheckCommands(task.project.id, task.project.checkCommands);
@@ -242,7 +242,7 @@ export async function approveDevPlanRevision(
   },
 ): Promise<{ plan: DevPlanRevision; grant: DevPlanGrant }> {
   const result = await withTaskWriterLease(deps, input.taskId, async (lease) => {
-    const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+    const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
     return deps.prisma.$transaction(async (tx) => {
@@ -385,7 +385,7 @@ export async function applyApprovedTaskEdit(
     extraSecrets?: readonly string[];
   },
 ): Promise<DevTaskCandidate> {
-  await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+  await assertAuthorizedDevTask(deps, actor, input.taskId, {
     authorizedRoots: deps.config.authorizedRoots,
   });
   const existing = await deps.prisma.devTaskCandidate.findUnique({
@@ -397,7 +397,7 @@ export async function applyApprovedTaskEdit(
   }
 
   return withTaskWriterLease(deps, input.taskId, async (lease) => {
-    const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+    const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
     const replay = await deps.prisma.devTaskCandidate.findUnique({
@@ -545,7 +545,7 @@ export async function exportCandidatePatch(
   treeDigest: string;
   patchText: string;
 }> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
   });
@@ -587,7 +587,7 @@ export async function submitCandidateFeedback(
     threadMessageId?: string;
   },
 ): Promise<DevTaskFeedback> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
     authorizedRoots: deps.config.authorizedRoots,
   });
   const requestId = workspaceRequestId(actor, "feedback", task.id, input.clientNonce);
@@ -658,7 +658,7 @@ export async function listDevTaskCandidates(
   actor: WorkspaceActor,
   taskId: string,
 ): Promise<DevTaskCandidate[]> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, taskId, {
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
   });

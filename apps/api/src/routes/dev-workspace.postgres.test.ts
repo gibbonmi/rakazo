@@ -798,6 +798,66 @@ describePostgres(
       expect(sent).toEqual(["running", "interrupted"]);
     });
 
+    it("tells task lists when a read refused for its repository or bot withdraws an approval", async () => {
+      const { client, createTask, savePlan, approve, signalsDuring, ownerActor, bot, expectPhase } =
+        await seedTaskList();
+      const taskId = await createTask("Approved, then its repository is no longer allowed");
+      await savePlan(taskId);
+      await approve(taskId, "workspace.write");
+      await expectPhase(taskId, "stopped");
+      const elsewhere = makeClient(ownerActor, {
+        workspaceRoots: [mkdtempSync(path.join(rootTmp, "none-"))],
+      });
+      const refusedRead = () =>
+        expect(elsewhere.devWorkspace.tasks.get({ taskId })).rejects.toThrow();
+      expect(await signalsDuring(taskId, refusedRead)).toEqual([["projects", "ready"]]);
+      expect(await signalsDuring(taskId, refusedRead)).toEqual([]);
+      await expectPhase(taskId, "plan_ready");
+
+      await approve(taskId, "workspace.write");
+      await expectPhase(taskId, "stopped");
+      const archiveBot = (archivedAt: Date | null) =>
+        runAsSystem("archive the task's bot", () =>
+          system.bot.update({ where: { id: bot.id }, data: { archivedAt } }),
+        );
+      await archiveBot(new Date());
+      const botGone = () => expect(client.devWorkspace.tasks.get({ taskId })).rejects.toThrow();
+      expect(await signalsDuring(taskId, botGone)).toEqual([["projects", "ready"]]);
+      expect(await signalsDuring(taskId, botGone)).toEqual([]);
+      await archiveBot(null);
+      await expectPhase(taskId, "plan_ready");
+    });
+
+    it("answers a restore with the phase the task's workspace is in, before anyone opens it", async () => {
+      const ctx = await seedTaskList();
+      const { client, createTask, savePlan, approve, edit, listed } = ctx;
+      const archivedChange = async (title: string) => {
+        const taskId = await createTask(title);
+        await savePlan(taskId);
+        await approve(taskId, "workspace.write");
+        await edit(taskId, 1, cleanEdit);
+        await client.devWorkspace.tasks.archive({ taskId, archived: true });
+        return taskId;
+      };
+      const restored = async (taskId: string) => ({
+        restore: (await client.devWorkspace.tasks.archive({ taskId, archived: false })).phase,
+        list: await listed(taskId),
+      });
+
+      const drifted = await archivedChange("Edited on disk while archived");
+      await ctx.editOnDisk(drifted);
+      expect(await restored(drifted)).toEqual({ restore: "drifted", list: "drifted" });
+
+      const abandoned = await archivedChange("An edit abandoned while archived");
+      await runAsSystem("leave an edit unfinished", () =>
+        system.devTask.update({
+          where: { id: abandoned },
+          data: { activeOperationKey: "edit:abandoned" },
+        }),
+      );
+      expect(await restored(abandoned)).toEqual({ restore: "interrupted", list: "interrupted" });
+    });
+
     it("names a verified task whose check fails on a second run check_failed", async (test) => {
       if (!hasLocalDockerImage(LOCAL_CHECK_IMAGE) || !hasLocalDockerImage(NO_NODE_IMAGE))
         test.skip();

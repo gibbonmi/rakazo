@@ -260,7 +260,7 @@ export async function reconcileTaskWorkspace(
   actor: WorkspaceActor,
   taskId: string,
 ): Promise<DevWorkspaceReconciliation> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, taskId, {
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
   });
@@ -351,7 +351,7 @@ export async function getDevTaskDetail(
   actor: WorkspaceActor,
   taskId: string,
 ): Promise<DevTaskDetail> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, taskId, {
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
   });
@@ -576,7 +576,7 @@ export async function updateDevTask(
     taskPreferences?: TaskPreference[];
   },
 ): Promise<DevTaskDetail> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
     authorizedRoots: deps.config.authorizedRoots,
   });
   if (
@@ -606,7 +606,7 @@ export async function archiveDevTask(
   taskId: string,
   archived = true,
 ): Promise<DevTaskSummary> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, taskId, {
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
   });
@@ -623,6 +623,8 @@ export async function archiveDevTask(
       await invalidatePendingTaskGrants(tx, task.id, "Task archived.");
     }
   });
+  // The workspace may have drifted or been left mid-edit while the task was archived.
+  if (!archived) await reconcileTaskWorkspace(deps, actor, task.id);
   await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
   const all = await listDevTasks(deps, actor, { projectId: task.projectId, includeArchived: true });
   const found = all.find((item) => item.id === task.id);
@@ -640,7 +642,7 @@ export async function recoverTaskWorkspace(
   },
 ): Promise<DevTaskDetail> {
   await withTaskWriterLease(deps, input.taskId, async (lease) => {
-    const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+    const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
     const repo = await resolveAuthorizedRepository(
