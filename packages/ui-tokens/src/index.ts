@@ -386,8 +386,31 @@ export const webLightOverrides = {
   scrollbarHover: "#1C1C1C85",
 } as const satisfies Partial<WebColorTokens>;
 
-export const webDarkTokens: WebColorTokens = { ...darkTokens, ...webDarkOverrides };
-export const webLightTokens: WebColorTokens = { ...lightTokens, ...webLightOverrides };
+/**
+ * The logo as it was drawn before the chrome turned purple on gray: `logo` is its ink,
+ * `logoForeground` the bars cut into a disc of that ink, `logoPlate` the disc behind ink bars.
+ * Held apart from the palette so a palette change leaves the logo as it is.
+ */
+type ChromeColorTokens = WebColorTokens & {
+  logo: string;
+  logoForeground: string;
+  logoPlate: string;
+};
+
+export const webDarkTokens: ChromeColorTokens = {
+  ...darkTokens,
+  ...webDarkOverrides,
+  logo: "#F5F5F5",
+  logoForeground: "#121212",
+  logoPlate: "#232323",
+};
+export const webLightTokens: ChromeColorTokens = {
+  ...lightTokens,
+  ...webLightOverrides,
+  logo: "#1C1C1C",
+  logoForeground: "#FCFCFC",
+  logoPlate: "#F2F2F2",
+};
 
 /** Dark palette. Prefer `tokensForAppearance` when theme-aware. */
 export const tokens = darkTokens;
