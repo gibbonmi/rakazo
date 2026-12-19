@@ -87,7 +87,7 @@ const CREDENTIAL_TEXT_PATTERNS: readonly RegExp[] = [
   /\b(Bearer\s+[A-Za-z0-9._-]{24,})\b/,
 ];
 
-// Git 2.56 and later run no hook for an event switched off here; earlier versions ignore it.
+// Git 2.55 and later run no hook for an event switched off here; earlier versions ignore it.
 const GIT_HOOK_EVENTS: readonly string[] = [
   "applypatch-msg",
   "pre-applypatch",
@@ -511,12 +511,14 @@ export async function detectAuthorizedChecksAtCommit(
   repoPath: string,
   commit: string,
   savedChecks: readonly ProjectCheckCommand[] = [],
+  signal?: AbortSignal,
 ): Promise<ProjectCheckCommand[]> {
   const authorizedChecks: ProjectCheckCommand[] = [{ ...BUILTIN_PATCH_WHITESPACE_CHECK }];
   const sizes = new Map<string, number>();
   let scripts: Record<string, unknown>;
   try {
     const safeCommit = assertSafeGitRef(commit);
+    signal?.throwIfAborted();
     const { stdout: tree } = await execFileAsync(
       "git",
       safeGitArgs(
@@ -524,7 +526,7 @@ export async function detectAuthorizedChecksAtCommit(
         ["ls-tree", "-l", "-z", safeCommit, "--", "package.json", "pnpm-lock.yaml"],
         { literalPathspecs: true },
       ),
-      { env: safeGitEnv(), timeout: 5_000, maxBuffer: 64 * 1024 },
+      { env: safeGitEnv(), timeout: 5_000, maxBuffer: 64 * 1024, signal },
     );
     for (const entry of tree.split("\0")) {
       const match = /^100(?:644|755) blob [0-9a-f]+ +(\d+)\t(package\.json|pnpm-lock\.yaml)$/.exec(
@@ -534,13 +536,15 @@ export async function detectAuthorizedChecksAtCommit(
     }
     const packageSize = sizes.get("package.json");
     if (!packageSize || packageSize > MAX_REGULAR_BLOB_BYTES) return authorizedChecks;
+    signal?.throwIfAborted();
     const { stdout } = await execFileAsync(
       "git",
       safeGitArgs(repoPath, ["show", `${safeCommit}:package.json`]),
-      { env: safeGitEnv(), timeout: 5_000, maxBuffer: MAX_REGULAR_BLOB_BYTES },
+      { env: safeGitEnv(), timeout: 5_000, maxBuffer: MAX_REGULAR_BLOB_BYTES, signal },
     );
     scripts = JSON.parse(stdout)?.scripts ?? {};
   } catch {
+    if (signal?.aborted) throw signal.reason;
     return authorizedChecks;
   }
   const lockSize = sizes.get("pnpm-lock.yaml");
@@ -579,28 +583,32 @@ export async function resolveSavedProjectCheckAtCommit(
 async function inspectGitRepository(
   repositoryKey: string,
   repoPath: string,
+  signal?: AbortSignal,
 ): Promise<AuthorizedRepository | null> {
   try {
     const env = safeGitEnv();
+    signal?.throwIfAborted();
     const { stdout: headCommitRaw } = await execFileAsync(
       "git",
       safeGitArgs(repoPath, ["rev-parse", "HEAD"]),
-      { env, timeout: 5_000 },
+      { env, timeout: 5_000, signal },
     );
     const headCommit = headCommitRaw.trim();
     if (!/^[0-9a-f]{40}$/i.test(headCommit)) return null;
     let defaultBaseRef = "HEAD";
     try {
+      signal?.throwIfAborted();
       const { stdout: branchRaw } = await execFileAsync(
         "git",
         safeGitArgs(repoPath, ["symbolic-ref", "--short", "HEAD"]),
-        { env, timeout: 5_000 },
+        { env, timeout: 5_000, signal },
       );
       if (branchRaw.trim()) defaultBaseRef = branchRaw.trim();
     } catch {
+      if (signal?.aborted) throw signal.reason;
       defaultBaseRef = "HEAD";
     }
-    const detectedChecks = await detectAuthorizedChecksAtCommit(repoPath, headCommit);
+    const detectedChecks = await detectAuthorizedChecksAtCommit(repoPath, headCommit, [], signal);
     return {
       repositoryKey,
       displayName: path.basename(repoPath),
@@ -609,12 +617,14 @@ async function inspectGitRepository(
       detectedChecks,
     };
   } catch {
+    if (signal?.aborted) throw signal.reason;
     return null;
   }
 }
 
 export async function listAuthorizedRepositories(
   roots: readonly string[],
+  options: { signal?: AbortSignal } = {},
 ): Promise<Array<AuthorizedRepository & { canonicalPath: string }>> {
   const results: Array<AuthorizedRepository & { canonicalPath: string }> = [];
   const seenPaths = new Set<string>();
@@ -640,7 +650,7 @@ export async function listAuthorizedRepositories(
       if (!seenPaths.has(canonicalRoot)) {
         seenPaths.add(canonicalRoot);
         const key = makeUniqueKey(path.basename(canonicalRoot));
-        const inspected = await inspectGitRepository(key, canonicalRoot);
+        const inspected = await inspectGitRepository(key, canonicalRoot, options.signal);
         if (inspected) results.push({ ...inspected, canonicalPath: canonicalRoot });
       }
       continue;
@@ -661,7 +671,7 @@ export async function listAuthorizedRepositories(
       if (!isGitRepositoryDir(canonicalChild) || seenPaths.has(canonicalChild)) continue;
       seenPaths.add(canonicalChild);
       const key = makeUniqueKey(`${path.basename(canonicalRoot)}/${entry}`);
-      const inspected = await inspectGitRepository(key, canonicalChild);
+      const inspected = await inspectGitRepository(key, canonicalChild, options.signal);
       if (inspected) results.push({ ...inspected, canonicalPath: canonicalChild });
     }
   }
@@ -671,12 +681,13 @@ export async function listAuthorizedRepositories(
 export async function resolveAuthorizedRepository(
   roots: readonly string[],
   repositoryKey: string,
+  options: { signal?: AbortSignal } = {},
 ): Promise<AuthorizedRepository & { canonicalPath: string }> {
   const trimmedKey = repositoryKey.trim();
   if (!trimmedKey || trimmedKey.includes("..") || path.isAbsolute(trimmedKey)) {
     throw new ClientError("FORBIDDEN", "Repository key is not authorized.");
   }
-  const authorized = await listAuthorizedRepositories(roots);
+  const authorized = await listAuthorizedRepositories(roots, options);
   const match = authorized.find((repo) => repo.repositoryKey === trimmedKey);
   if (!match) {
     throw new ClientError(

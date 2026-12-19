@@ -17,11 +17,7 @@ import { ClientError } from "@rakazo/core";
 import { assertLeaseHeld, canViewBot, IsolationError, isUniqueViolation } from "@rakazo/db";
 import * as z from "zod";
 import { readBranches } from "./workspace-accept-git.js";
-import {
-  readCandidateAcceptance,
-  settlePendingAcceptances,
-  settlePendingAcceptancesIfIdle,
-} from "./workspace-accept-records.js";
+import { readCandidateAcceptance } from "./workspace-accept-records.js";
 import { publishTaskCandidateSnapshot } from "./workspace-candidates.js";
 import { interruptRunningChecks, recoverOrphanedChecks } from "./workspace-check-recovery.js";
 import {
@@ -347,7 +343,6 @@ export async function getDevTaskDetail(
     authorizedRoots: deps.config.authorizedRoots,
   });
   const reconciliation = await reconcileTaskWorkspace(deps, actor, taskId);
-  await settlePendingAcceptancesIfIdle(deps, task);
   const [freshTask, plans, grants, candidates, feedback, checks, waitingRuns, effectiveModel] =
     await Promise.all([
       deps.prisma.devTask.findUniqueOrThrow({ where: { id: task.id } }),
@@ -380,12 +375,10 @@ export async function getDevTaskDetail(
     ]);
   const repoPath = task.project.repositoryPath;
   const branches = candidates.some((row) => row.acceptedRef) ? await readBranches(repoPath) : [];
-  const mappedCandidates = await Promise.all(
-    candidates.map(async (row) => ({
-      ...mapCandidate(row),
-      ...(await readCandidateAcceptance(repoPath, branches, row)),
-    })),
-  );
+  const mappedCandidates = candidates.map((row) => ({
+    ...mapCandidate(row),
+    ...readCandidateAcceptance(branches, row),
+  }));
   const activeCandidate = freshTask.activeCandidateId
     ? (mappedCandidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null)
     : null;
@@ -622,7 +615,6 @@ export async function recoverTaskWorkspace(
     const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
-    await settlePendingAcceptances(deps, task, lease);
     const repo = await resolveAuthorizedRepository(
       deps.config.authorizedRoots,
       task.project.repositoryKey,

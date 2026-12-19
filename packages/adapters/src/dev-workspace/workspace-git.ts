@@ -101,10 +101,11 @@ function writeRegularFileBytesNoFollow(
 
 /**
  * Git 2.54 and later run config hooks whatever core.hooksPath says. A hook a conditional include
- * adds only elsewhere is not seen here; on Git 2.56 and later safeGitArgs's per-event switches stop
- * it. Names travel in the environment so that any name survives.
+ * adds only elsewhere is not seen here; on Git 2.55 and later safeGitArgs's per-event switches stop
+ * it unless a hook uses invalid UTF-8 or `.parallel`. Non-UTF-8 hook names are refused because
+ * Node cannot place raw bytes in environment variables.
  */
-async function gitEnvWithoutConfigHooks(
+export async function gitEnvWithoutConfigHooks(
   repoOrWorktreePath: string,
   extraEnv: Record<string, string> | undefined,
   timeout: number,
@@ -112,15 +113,29 @@ async function gitEnvWithoutConfigHooks(
 ): Promise<NodeJS.ProcessEnv> {
   const env = safeGitEnv(extraEnv);
   const pattern = "^hook\\..*\\.(command|event)$";
+  signal?.throwIfAborted();
   const listed = await execFileAsync(
     "git",
     safeGitArgs(repoOrWorktreePath, ["config", "-z", "--name-only", "--get-regexp", pattern]),
-    { env, timeout, signal },
+    // Under C.UTF-8, glibc's regex engine skips non-UTF-8 bytes in `.`, hiding Latin-1 hook names.
+    { env: { ...env, LC_ALL: "C", LANG: "C" }, timeout, signal, encoding: "buffer" },
   ).catch((error: { code?: unknown }) => {
-    if (error.code === 1) return { stdout: "" }; // Nothing matched.
+    if (error.code === 1) return { stdout: Buffer.alloc(0) }; // Nothing matched.
     throw error;
   });
-  const keys = listed.stdout.split("\0").filter(Boolean);
+  let decoded: string;
+  try {
+    decoded = new TextDecoder("utf-8", { fatal: true }).decode(listed.stdout);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new ClientError(
+        "CONFLICT",
+        "This repository declares a Git hook whose name is not valid UTF-8, so Rakazo cannot disable it safely.",
+      );
+    }
+    throw error;
+  }
+  const keys = decoded.split("\0").filter(Boolean);
   const names = [...new Set(keys.map((key) => key.slice("hook.".length, key.lastIndexOf("."))))];
   env.GIT_CONFIG_COUNT = String(names.length);
   for (const [index, name] of names.entries()) {

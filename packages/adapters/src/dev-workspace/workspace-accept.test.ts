@@ -91,22 +91,36 @@ async function setup(edit?: (worktree: string) => void) {
   return { root, repoPath, worktree, head, candidate };
 }
 
-async function accept(candidate: Parameters<typeof buildAcceptedCommit>[0], commit?: string) {
+async function accept(
+  candidate: Parameters<typeof buildAcceptedCommit>[0],
+  commit?: string,
+  onPrepared: () => Promise<void> = async () => {},
+) {
   const built = commit ?? (await buildAcceptedCommit(candidate));
-  await placeAcceptedBranch({
-    repoPath: candidate.repoPath,
-    branches: await readBranches(candidate.repoPath),
-    ref: BRANCH,
-    commit: built,
-    candidateId: CANDIDATE_ID,
-    botName: candidate.botName,
-  });
+  await placeAcceptedBranch(
+    {
+      repoPath: candidate.repoPath,
+      branches: await readBranches(candidate.repoPath),
+      ref: BRANCH,
+      commit: built,
+      candidateId: CANDIDATE_ID,
+      botName: candidate.botName,
+    },
+    onPrepared,
+  );
   return { commit: built, ref: BRANCH };
 }
 
+const undoRef = (
+  repoPath: string,
+  ref: string,
+  commit: string,
+  accepted = true,
+  onPrepared: () => Promise<void> = async () => {},
+) => deleteAcceptedBranch({ repoPath, ref, commit, accepted }, onPrepared);
+
 const stateOf = async (repoPath: string, commit: string, accepted = true) =>
   readAcceptedBranch({
-    repoPath,
     branches: await readBranches(repoPath),
     ref: BRANCH,
     commit,
@@ -179,7 +193,7 @@ describe("accepting a task change into the person's repository", () => {
       "theirs",
     ]);
     git(repoPath, ["update-ref", BRANCH, followUp]);
-    expect(await read()).toEqual(["moved", "moved"]);
+    expect(await read()).toEqual(["unrelated", "moved"]);
     git(repoPath, ["update-ref", BRANCH, head]);
     expect(await read()).toEqual(["unrelated", "moved"]);
     git(repoPath, ["update-ref", "-d", BRANCH]);
@@ -210,7 +224,7 @@ describe("accepting a task change into the person's repository", () => {
       "theirs",
     ]);
     git(repoPath, ["update-ref", BRANCH, followUp]);
-    await accept(candidate, commit);
+    await expect(accept(candidate, commit)).rejects.toThrow(`Branch "${NAME}" is in the way`);
     expect(git(repoPath, ["rev-parse", BRANCH])).toBe(followUp);
   });
 
@@ -266,11 +280,106 @@ describe("accepting a task change into the person's repository", () => {
     expect(await stateOf(repoPath, commit)).toBe("present");
   });
 
-  it("says what to rename when a branch named rakazo blocks the namespace", async () => {
+  it("names the blocking branch or folder as spelled when it stops rakazo/ branches", async () => {
     const { repoPath, head, candidate } = await setup();
-    git(repoPath, ["update-ref", "refs/heads/rakazo", head]);
-    await expect(accept(candidate)).rejects.toThrow(/branch named "rakazo"/);
-    expect(git(repoPath, ["rev-parse", "rakazo"])).toBe(head);
+    git(repoPath, ["update-ref", "refs/heads/RAKAZO", head]);
+    await expect(accept(candidate)).rejects.toThrow(
+      `Branch "RAKAZO" is in the way of this change's branch "${NAME}"`,
+    );
+    git(repoPath, ["update-ref", "-d", "refs/heads/RAKAZO"]);
+
+    git(repoPath, ["update-ref", "refs/heads/Rakazo/keep", head]);
+    await expect(accept(candidate)).rejects.toThrow(
+      `Branch "Rakazo/keep" is in the way of this change's branch "${NAME}"`,
+    );
+    git(repoPath, ["update-ref", "-d", "refs/heads/Rakazo/keep"]);
+    rmSync(path.join(repoPath, ".git", "refs", "heads", "Rakazo"), {
+      recursive: true,
+      force: true,
+    });
+
+    mkdirSync(path.join(repoPath, ".git", "refs", "heads", "Rakazo"), { recursive: true });
+    await expect(accept(candidate)).rejects.toThrow(
+      `A branch folder named "Rakazo" is in the way of this change's branch "${NAME}"`,
+    );
+    expect(git(repoPath, ["for-each-ref", "refs/heads/rakazo"])).toBe("");
+  });
+
+  it("aborts the prepared Git transaction cleanly when the save fails", async () => {
+    const { repoPath, candidate } = await setup();
+    const before = refs(repoPath);
+    await expect(
+      accept(candidate, undefined, async () => {
+        throw new Error("save failed");
+      }),
+    ).rejects.toThrow("save failed");
+    expect(refs(repoPath)).toBe(before);
+    expect(existsSync(path.join(repoPath, ".git", `${BRANCH}.lock`))).toBe(false);
+
+    const { commit, ref } = await accept(candidate);
+    await expect(
+      undoRef(repoPath, ref, commit, true, async () => {
+        throw new Error("undo save failed");
+      }),
+    ).rejects.toThrow("undo save failed");
+    expect(git(repoPath, ["rev-parse", ref])).toBe(commit);
+    expect(existsSync(path.join(repoPath, ".git", `${BRANCH}.lock`))).toBe(false);
+  });
+
+  it("names a temporary lock rather than a moved or occupied branch", async () => {
+    const { spawn } = await import("node:child_process");
+    const { repoPath, candidate } = await setup();
+    const commit = await buildAcceptedCommit(candidate);
+    const holdLock = (command: string) => {
+      const child = spawn("git", ["update-ref", "--no-deref", "--stdin"], {
+        cwd: repoPath,
+        env: safeGitEnv(),
+      });
+      let out = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (d: string) => {
+        out += d;
+      });
+      const ready = new Promise<void>((resolve, reject) => {
+        child.stdout.on("data", () => {
+          if (out.includes("prepare: ok")) resolve();
+        });
+        child.once("close", () => {
+          if (!out.includes("prepare: ok")) reject(new Error("holder failed to prepare"));
+        });
+      });
+      child.stdin.write(`start\n${command}\nprepare\n`);
+      return {
+        ready,
+        release: async () => {
+          child.stdin.write("abort\n");
+          child.stdin.end();
+          await new Promise((resolve) => child.once("close", resolve));
+        },
+      };
+    };
+
+    const absentHolder = holdLock(`verify ${BRANCH} ${"0".repeat(40)}`);
+    await absentHolder.ready;
+    try {
+      await expect(accept(candidate, commit)).rejects.toThrow(
+        `Git could not create branch "${NAME}", so nothing was accepted.`,
+      );
+    } finally {
+      await absentHolder.release();
+    }
+
+    await accept(candidate, commit);
+    const presentHolder = holdLock(`verify ${BRANCH} ${commit}`);
+    await presentHolder.ready;
+    try {
+      await expect(undoRef(repoPath, BRANCH, commit)).rejects.toThrow(
+        `Git could not delete branch "${NAME}", so it was left in place. Undo again.`,
+      );
+    } finally {
+      await presentHolder.release();
+    }
+    expect(await undoRef(repoPath, BRANCH, commit)).toBe("deleted");
   });
 
   it("refuses a diff that does not rebuild the reviewed files", async () => {
@@ -352,9 +461,9 @@ describe("accepting a task change into the person's repository", () => {
     const { commit, ref } = await accept(candidate);
     expect(() => git(repoPath, ["branch", "-d", NAME])).toThrow(/not fully merged/);
 
-    expect(await deleteAcceptedBranch({ repoPath, ref, commit })).toBe("deleted");
+    expect(await undoRef(repoPath, ref, commit)).toBe("deleted");
     expect(refs(repoPath)).toBe(before);
-    expect(await deleteAcceptedBranch({ repoPath, ref, commit })).toBe("already_gone");
+    expect(await undoRef(repoPath, ref, commit)).toBe("already_gone");
     expect(refs(repoPath)).toBe(before);
   });
 
@@ -376,7 +485,7 @@ describe("accepting a task change into the person's repository", () => {
     git(repoPath, ["gc", "-q"]);
     expect(git(repoPath, ["reflog", "show", "--format=%gs", BRANCH])).toBe("");
 
-    expect(await deleteAcceptedBranch({ repoPath, ref: BRANCH, commit })).toBe("deleted");
+    expect(await undoRef(repoPath, BRANCH, commit)).toBe("deleted");
     expect(refs(repoPath)).not.toContain(BRANCH);
   });
 
@@ -388,15 +497,13 @@ describe("accepting a task change into the person's repository", () => {
     const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
     writeFileSync(
       path.join(bin, "git"),
-      `#!/bin/sh\ncase " $* " in *" update-ref --no-deref -d ${BRANCH} "*) '${real}' -C '${repoPath}' update-ref ${BRANCH} ${head} ;; esac\nexec '${real}' "$@"\n`,
+      `#!/bin/sh\ncase " $* " in *" update-ref --no-deref --stdin"*) '${real}' -C '${repoPath}' update-ref ${BRANCH} ${head} ;; esac\nexec '${real}' "$@"\n`,
       { mode: 0o755 },
     );
     const outer = process.env.PATH;
     process.env.PATH = `${bin}:${outer}`;
     try {
-      await expect(deleteAcceptedBranch({ repoPath, ref: BRANCH, commit })).rejects.toThrow(
-        "has moved",
-      );
+      await expect(undoRef(repoPath, BRANCH, commit)).rejects.toThrow("has moved");
     } finally {
       process.env.PATH = outer;
     }
@@ -406,7 +513,7 @@ describe("accepting a task change into the person's repository", () => {
   it("refuses to delete a branch the person moved or has checked out", async () => {
     const { root, repoPath, head, candidate } = await setup();
     const { commit, ref } = await accept(candidate);
-    const undo = () => deleteAcceptedBranch({ repoPath, ref, commit });
+    const undo = () => undoRef(repoPath, ref, commit);
 
     const checkout = path.join(root, "checkout");
     git(repoPath, ["worktree", "add", "-q", checkout, NAME]);
@@ -453,10 +560,10 @@ describe("accepting a task change into the person's repository", () => {
     expect(sharedIndexes()).toEqual(before);
   });
 
-  it("refuses undo wherever Git keeps the branch, and while any rebase or bisect is in progress", async () => {
+  it("refuses undo wherever Git keeps the branch, and while any rebase, am or bisect is in progress", async () => {
     const { root, repoPath, head, candidate } = await setup();
     const { commit, ref } = await accept(candidate);
-    const undo = () => deleteAcceptedBranch({ repoPath, ref, commit });
+    const undo = () => undoRef(repoPath, ref, commit);
     const sibling = path.join(root, "sibling");
     const conflicts = (args: string[]) => expect(() => git(sibling, args)).toThrow();
     writeFileSync(path.join(repoPath, "src/a.txt"), "a competing edit\n");
@@ -527,9 +634,13 @@ describe("accepting a task change into the person's repository", () => {
         () => "deleted",
         (error: Error) => error.message,
       );
-      expect(refusal, situation).toContain(`git branch -D ${NAME}`);
+      const expected = situation.startsWith("checked out")
+        ? "Switch that working tree to another branch"
+        : 'A rebase, "git am" or bisect is in progress';
+      expect(refusal, situation).toContain(expected);
+      expect(refusal, situation).not.toContain("git branch -D");
       expect(git(repoPath, ["rev-parse", ref]), situation).toBe(commit);
-      expect(() => git(repoPath, ["branch", "-D", NAME]), situation).toThrow(/used by worktree/);
+      expect(() => git(repoPath, ["branch", "-D", NAME]), situation).toThrow();
       expect(git(repoPath, ["rev-parse", ref]), situation).toBe(commit);
       finish();
     }
@@ -538,10 +649,37 @@ describe("accepting a task change into the person's repository", () => {
     writeFileSync(path.join(sibling, "src/a.txt"), "another edit\n");
     git(sibling, ["commit", "-qam", "another edit"]);
     conflicts(["rebase", "-q", "main"]);
-    await expect(undo()).rejects.toThrow("a rebase or bisect is in progress");
+    await expect(undo()).rejects.toThrow('A rebase, "git am" or bisect is in progress');
     abortRebase();
 
-    await undo();
+    git(repoPath, ["worktree", "add", "-q", sibling, head]);
+    writeFileSync(path.join(sibling, "src/a.txt"), "conflict\n");
+    git(sibling, ["commit", "-qam", "conflict"]);
+    const patch = git(repoPath, ["format-patch", "-1", "--stdout", "main"]);
+    expect(() => {
+      execFileSync("git", ["am"], {
+        cwd: sibling,
+        env: {
+          ...safeGitEnv(),
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        },
+        input: patch,
+        stdio: "pipe",
+      });
+    }).toThrow();
+    expect(existsSync(path.join(repoPath, ".git/worktrees/sibling/rebase-apply"))).toBe(true);
+    await expect(undo()).rejects.toThrow('A rebase, "git am" or bisect is in progress');
+    git(sibling, ["am", "--abort"]);
+    leaveSibling();
+
+    const upperName = NAME.toUpperCase();
+    git(repoPath, ["worktree", "add", "-q", "-b", upperName, sibling, head]);
+    await expect(undo()).resolves.toBe("deleted");
+    leaveSibling();
+    git(repoPath, ["branch", "-D", upperName]);
     expect(() => git(repoPath, ["rev-parse", "--verify", "-q", ref])).toThrow();
   });
 
@@ -562,7 +700,7 @@ describe("accepting a task change into the person's repository", () => {
     rmSync(marker);
 
     const { commit, ref } = await accept(candidate);
-    await deleteAcceptedBranch({ repoPath, ref, commit });
+    await undoRef(repoPath, ref, commit);
     expect(existsSync(marker)).toBe(false);
   });
 
@@ -582,6 +720,7 @@ describe("accepting a task change into the person's repository", () => {
       mode: 0o755,
     });
     git(repoPath, ["config", "remote.origin.uploadpack", program]);
+    git(repoPath, ["config", "protocol.file.allow", "always"]);
     const missing = "0123456789abcdef0123456789abcdef01234567";
     expect(() => git(repoPath, ["cat-file", "-e", missing])).toThrow();
     expect(existsSync(marker)).toBe(true);

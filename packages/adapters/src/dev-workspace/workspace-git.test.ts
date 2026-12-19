@@ -430,8 +430,8 @@ describe("dev-workspace security and real git operations", () => {
       ].join("\n");
     writeFileSync(path.join(stateDir, "repo-hooks.inc"), hookConfig("Planted guard.v2"));
     git(repoPath, "config", "include.path", path.join(stateDir, "repo-hooks.inc"));
-    // Git before 2.56 has no switch for a hook only a linked worktree's config includes.
-    if (gitAtLeast(2, 56)) {
+    // Git before 2.55 has no switch for a hook only a linked worktree's config includes.
+    if (gitAtLeast(2, 55)) {
       const included = path.join(stateDir, "worktree-hooks.inc");
       writeFileSync(included, hookConfig("worktree only"));
       git(repoPath, "config", "includeIf.gitdir:**/worktrees/**.path", included);
@@ -440,7 +440,7 @@ describe("dev-workspace security and real git operations", () => {
     git(repoPath, "worktree", "add", "-q", "--detach", path.join(stateDir, "probe"), head);
     const fired = existsSync(marker) ? readFileSync(marker, "utf8") : "";
     expect(fired.includes("Planted guard.v2")).toBe(gitAtLeast(2, 54));
-    expect(fired.includes("worktree only")).toBe(gitAtLeast(2, 56));
+    expect(fired.includes("worktree only")).toBe(gitAtLeast(2, 55));
     git(repoPath, "worktree", "remove", "--force", path.join(stateDir, "probe"));
     rmSync(marker, { force: true });
 
@@ -467,6 +467,33 @@ describe("dev-workspace security and real git operations", () => {
     });
     await removeTaskWorktree(repoPath, worktreePath);
     expect(existsSync(marker) ? readFileSync(marker, "utf8") : "").toBe("");
+  });
+
+  it("refuses a repository with a non-UTF-8 config hook name without running it", async () => {
+    const rootsDir = makeTempDir("rakazo-roots-");
+    const stateDir = makeTempDir("rakazo-state-");
+    const { repoPath, head } = createSampleGitRepo(rootsDir, "latin1-hook-repo");
+    const marker = path.join(stateDir, "hook-ran.txt");
+    const configPath = path.join(repoPath, ".git", "config");
+    const existing = readFileSync(configPath);
+    const hookBytes = Buffer.concat([
+      Buffer.from('\n[hook "caf', "utf8"),
+      Buffer.from([0xe9]),
+      Buffer.from(`"]\n\tcommand = echo ran >> '${marker}'\n\tevent = post-index-change\n`, "utf8"),
+    ]);
+    writeFileSync(configPath, Buffer.concat([existing, hookBytes]));
+
+    await expect(
+      ensureTaskWorktree({
+        stateDir,
+        spaceId: "space-1",
+        taskId: "task-latin1-hook",
+        generation: 1,
+        repoPath,
+        baseCommit: head,
+      }),
+    ).rejects.toThrow(/not valid UTF-8/);
+    expect(existsSync(marker)).toBe(false);
   });
 
   it("isolates parallel task worktrees, skips tracked symlinks in clean candidate archives, and verifies anchored feedback", async () => {

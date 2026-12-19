@@ -21,10 +21,11 @@ import {
   buildAcceptedCommit,
   deleteAcceptedBranch,
   isAcceptedCommitIntact,
+  isCommitAncestor,
   placeAcceptedBranch,
+  readAcceptedBranch,
   readBranches,
 } from "./workspace-accept-git.js";
-import { settlePendingAcceptances } from "./workspace-accept-records.js";
 import { taskStateDirectory } from "./workspace-git.js";
 import type {
   AuthorizedDevTask,
@@ -61,8 +62,13 @@ function readAcceptReceipts(filePath: string): Record<string, AcceptReceipt> {
   return AcceptReceiptsSchema.parse(JSON.parse(readFileSync(filePath, "utf8")));
 }
 
-function writeAcceptReceipt(filePath: string, operationKey: string, receipt: AcceptReceipt) {
-  const receipts = { ...readAcceptReceipts(filePath), [operationKey]: receipt };
+function writeAcceptReceipt(
+  filePath: string,
+  existing: Record<string, AcceptReceipt>,
+  operationKey: string,
+  receipt: AcceptReceipt,
+) {
+  const receipts = { ...existing, [operationKey]: receipt };
   const dir = path.dirname(filePath);
   mkdirSync(dir, { recursive: true });
   const tempPath = `${filePath}.${process.pid}.tmp`;
@@ -104,24 +110,28 @@ async function changeAcceptance<T>(
   const result = await withTaskWriterLease(deps, input.taskId, async (lease) => {
     const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
+      signal: lease.signal,
     });
-    await settlePendingAcceptances(deps, task, lease);
     const candidate = await deps.prisma.devTaskCandidate.findFirst({
       where: { id: input.candidateId, taskId: task.id, spaceId: actor.spaceId },
     });
     if (!candidate) throw new IsolationError();
     const receiptsPath = acceptReceiptsPath(deps.config.stateDir, task.spaceId, task.id);
-    const seen = readAcceptReceipts(receiptsPath)[input.operationKey];
-    if (seen) {
+    const receipts = readAcceptReceipts(receiptsPath);
+    if (Object.hasOwn(receipts, input.operationKey)) {
+      const seen = receipts[input.operationKey]!;
       if (seen.candidateId !== candidate.id || seen.action !== action) {
         throw new ClientError(
           "CONFLICT",
-          "This operationKey was already used for a different change or action.",
+          "This request key was already used for a different change or action.",
         );
       }
       return false as const;
     }
-    writeAcceptReceipt(receiptsPath, input.operationKey, { candidateId: candidate.id, action });
+    writeAcceptReceipt(receiptsPath, receipts, input.operationKey, {
+      candidateId: candidate.id,
+      action,
+    });
     const save: AcceptanceChange["save"] = async (data, expected) => {
       lease.signal.throwIfAborted();
       await deps.prisma.$transaction(async (tx) => {
@@ -152,31 +162,50 @@ export async function acceptDevTaskCandidate(
     const ref =
       candidate.acceptedRef ?? acceptedBranchName(taskTitleSlug(task.title), candidate.id);
     const branches = await readBranches(repoPath, signal);
-    const atName = branches.some((branch) => branch.name === ref);
-    if (candidate.acceptedAt && atName) return false;
+    const found = branches.find((branch) => branch.name === ref);
+    const alreadyAccepted =
+      Boolean(candidate.acceptedAt) &&
+      Boolean(found) &&
+      !found!.symbolic &&
+      (found!.commit === candidate.acceptedCommit ||
+        (Boolean(candidate.acceptedCommit) &&
+          (await isCommitAncestor(repoPath, candidate.acceptedCommit!, found!.commit, signal))));
+    if (alreadyAccepted) return false;
+    const state = readAcceptedBranch({
+      branches,
+      ref,
+      commit: candidate.acceptedCommit ?? "",
+      accepted: false,
+    });
     if (task.activeCandidateId !== candidate.id) {
       throw new ClientError(
         "CONFLICT",
-        "Only the task's current change can be accepted. Refresh to review the latest diff.",
+        "This is no longer the task's current change, so nothing was accepted.",
       );
     }
     if (task.status === "interrupted" || task.activeOperationKey) {
       throw new ClientError(
         "CONFLICT",
-        "The last operation on this task did not finish. Clear the interruption or reset the workspace, then accept.",
+        "The last operation on this task did not finish. Clear the interruption, then accept.",
       );
     }
     if (task.status === "drifted") {
       throw new ClientError(
         "CONFLICT",
-        "The task's files changed outside Rakazo. Capture those changes or reset the workspace, then accept.",
+        "The task's files no longer match the change you reviewed, so nothing was accepted. Capture them to review what is there now.",
+      );
+    }
+    if (candidate.acceptedCommit && state === "unrelated") {
+      throw new ClientError(
+        "CONFLICT",
+        `Branch "${ref.replace("refs/heads/", "")}" is in the way of this change's branch "${ref.replace("refs/heads/", "")}", so nothing was accepted. Rename it, then accept again.`,
       );
     }
     if (!candidate.acceptedCommit) await assertNameFree(repoPath, branches, ref, signal);
     let commit = candidate.acceptedCommit;
     if (
       !commit ||
-      (!atName &&
+      (state === "gone" &&
         !(await isAcceptedCommitIntact({
           repoPath,
           commit,
@@ -186,7 +215,7 @@ export async function acceptDevTaskCandidate(
         })))
     ) {
       await assertNotSparse(task.workspacePath, signal);
-      const built = await buildAcceptedCommit({
+      commit = await buildAcceptedCommit({
         repoPath,
         baseCommit: candidate.baseCommit,
         patchText: candidate.patchText,
@@ -197,26 +226,27 @@ export async function acceptDevTaskCandidate(
         date: new Date(),
         signal,
       });
-      await save(
-        { acceptedRef: ref, acceptedCommit: built },
-        {
-          acceptedRef: candidate.acceptedRef,
-          acceptedCommit: commit,
-          acceptedAt: candidate.acceptedAt,
-        },
-      );
-      commit = built;
     }
-    await placeAcceptedBranch({
-      repoPath,
-      branches,
-      ref,
-      commit,
-      candidateId: candidate.id,
-      botName: task.bot.name,
-      signal,
-    });
-    await save({ acceptedAt: new Date() }, { acceptedRef: ref, acceptedCommit: commit });
+    await placeAcceptedBranch(
+      {
+        repoPath,
+        branches,
+        ref,
+        commit,
+        candidateId: candidate.id,
+        botName: task.bot.name,
+        signal,
+      },
+      () =>
+        save(
+          { acceptedRef: ref, acceptedCommit: commit, acceptedAt: new Date() },
+          {
+            acceptedRef: candidate.acceptedRef,
+            acceptedCommit: candidate.acceptedCommit,
+            acceptedAt: candidate.acceptedAt,
+          },
+        ),
+    );
     return true;
   });
   return accepted.detail;
@@ -233,15 +263,21 @@ export async function undoDevTaskAccept(
   const { detail, result } = await changeAcceptance(deps, actor, input, "undo", async (context) => {
     const { task, candidate, save, lease } = context;
     const { acceptedRef: ref, acceptedCommit: commit } = candidate;
-    if (!candidate.acceptedAt || !ref || !commit) return false;
-    const undone = await deleteAcceptedBranch({
-      repoPath: task.project.repositoryPath,
-      ref,
-      commit,
-      signal: lease.signal,
-    });
-    await save({ acceptedAt: null }, { acceptedRef: ref, acceptedCommit: commit });
-    return undone;
+    if (!ref || !commit) return false;
+    return deleteAcceptedBranch(
+      {
+        repoPath: task.project.repositoryPath,
+        ref,
+        commit,
+        accepted: candidate.acceptedAt !== null,
+        signal: lease.signal,
+      },
+      () =>
+        save(
+          { acceptedAt: null },
+          { acceptedRef: ref, acceptedCommit: commit, acceptedAt: candidate.acceptedAt },
+        ),
+    );
   });
   return { ...detail, undone: result || null };
 }

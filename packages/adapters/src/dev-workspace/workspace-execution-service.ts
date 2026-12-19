@@ -10,7 +10,6 @@ import { ClientError } from "@rakazo/core";
 import type { HeldLease, PrismaClient } from "@rakazo/db";
 import { assertLeaseHeld, IsolationError } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
-import { settlePendingAcceptances } from "./workspace-accept-records.js";
 import type { CandidatePublication } from "./workspace-candidates.js";
 import { publishTaskCandidateSnapshot } from "./workspace-candidates.js";
 import type { FileRollbackState } from "./workspace-git.js";
@@ -408,7 +407,6 @@ export async function applyApprovedTaskEdit(
       assertEditReplayMatches(replay, input);
       return mapCandidate(replay);
     }
-    await settlePendingAcceptances(deps, task, lease);
 
     if (task.activeOperationKey || task.status === "interrupted") {
       throw new ClientError(

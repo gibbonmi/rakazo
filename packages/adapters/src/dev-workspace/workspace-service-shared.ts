@@ -112,24 +112,6 @@ export async function withTaskWriterLease<T>(
   }
 }
 
-export async function ifTaskWriterFree<T>(
-  deps: DevWorkspaceDeps,
-  taskId: string,
-  work: (lease: HeldLease) => Promise<T>,
-): Promise<T | undefined> {
-  try {
-    return await withLease(
-      deps.prisma,
-      taskWriterLeaseKey(taskId),
-      { ttlMs: deps.config.leaseTtlMs ?? TASK_WRITER_LEASE_TTL_MS },
-      work,
-    );
-  } catch (error) {
-    if (error instanceof LeaseHeldError) return undefined;
-    throw error;
-  }
-}
-
 export function parseProjectCheckCommands(
   id: string,
   value: Prisma.JsonValue,
@@ -460,7 +442,7 @@ export async function assertAuthorizedDevTask(
   prisma: PrismaClient,
   actor: WorkspaceActor,
   taskId: string,
-  options: { includeArchived?: boolean; authorizedRoots: readonly string[] },
+  options: { includeArchived?: boolean; authorizedRoots: readonly string[]; signal?: AbortSignal },
 ) {
   await assertSpaceWorkspaceAccess(prisma, actor);
   const task = await prisma.devTask.findFirst({
@@ -501,6 +483,7 @@ export async function assertAuthorizedDevTask(
     const authorizedRepo = await resolveAuthorizedRepository(
       options.authorizedRoots,
       task.project.repositoryKey,
+      { signal: options.signal },
     );
     if (authorizedRepo.canonicalPath !== task.project.repositoryPath) {
       throw new ClientError(
@@ -509,6 +492,7 @@ export async function assertAuthorizedDevTask(
       );
     }
   } catch (error) {
+    if (options.signal?.aborted) throw error;
     await invalidatePendingTaskGrants(
       prisma,
       task.id,

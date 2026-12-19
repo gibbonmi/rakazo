@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -6,20 +6,25 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { DevTaskCandidate } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
-import { execGit } from "./workspace-git.js";
+import { execGit, gitEnvWithoutConfigHooks } from "./workspace-git.js";
 import { safeGitArgs, safeGitEnv } from "./workspace-security.js";
 
 const execFileAsync = promisify(execFile);
 
 // A partial clone would fetch a missing object through a program its config names.
+// protocol.<name>.allow in repo config overrides -c protocol.allow=never, so empty
+// GIT_ALLOW_PROTOCOL and set GIT_NO_LAZY_FETCH as well.
 const NO_FETCH = ["-c", "protocol.allow=never"];
+const NO_FETCH_ENV = { GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" };
 
 function acceptGit(repoPath: string, args: string[], options?: Parameters<typeof execGit>[2]) {
-  return execGit(repoPath, [...NO_FETCH, ...args], options);
+  const extraEnv = { ...NO_FETCH_ENV, ...options?.extraEnv };
+  return execGit(repoPath, [...NO_FETCH, ...args], { ...options, extraEnv });
 }
 
 const BRANCH_NAMESPACE = "refs/heads/rakazo";
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
+const REF_TX_TIMEOUT_MS = 20_000;
 
 function acceptedCommitIdentity(botName: string): { name: string; email: string } {
   // Stricter than Git, which refuses a name that is empty or only spaces, angle brackets and such.
@@ -27,13 +32,10 @@ function acceptedCommitIdentity(botName: string): { name: string; email: string 
   return { name, email: "bot@rakazo.invalid" };
 }
 
-const MAKE_IT_YOURSELF =
-  "To keep the change, make it yourself in your repository, using the diff as a guide.";
-
 function notReproducible(): ClientError {
   return new ClientError(
     "CONFLICT",
-    `This change cannot be rebuilt exactly from its saved diff, so nothing was accepted. Binary files, text that is not UTF-8 and converted line endings are not supported. ${MAKE_IT_YOURSELF}`,
+    "This change cannot be rebuilt exactly from its saved diff, so nothing was accepted. Binary files, text that is not UTF-8 and converted line endings are not supported. To keep the change, redo it in your repository.",
   );
 }
 
@@ -44,7 +46,7 @@ export async function assertNotSparse(worktreePath: string | null, signal?: Abor
   if (stdout.trim() !== "true") return;
   throw new ClientError(
     "CONFLICT",
-    `Accept does not support a repository that uses sparse checkout, so nothing was accepted. ${MAKE_IT_YOURSELF}`,
+    "Accept does not support a repository that uses sparse checkout, so nothing was accepted. To keep the change, make it yourself in your repository, using the diff as a guide.",
   );
 }
 
@@ -68,10 +70,17 @@ async function digestTree(repoPath: string, base: string, tree: string, signal?:
       hash.update(`deleted:${relPath}\n`);
       continue;
     }
+    signal?.throwIfAborted();
     const { stdout: bytes } = await execFileAsync(
       "git",
       safeGitArgs(repoPath, [...NO_FETCH, "cat-file", "blob", oid]),
-      { env: safeGitEnv(), encoding: "buffer", timeout: 20_000, maxBuffer: MAX_BLOB_BYTES, signal },
+      {
+        env: safeGitEnv(NO_FETCH_ENV),
+        encoding: "buffer",
+        timeout: 20_000,
+        maxBuffer: MAX_BLOB_BYTES,
+        signal,
+      },
     );
     const contentHash = createHash("sha256").update(bytes).digest("hex");
     hash.update(`${isFile ? "present" : "symlink"}:${relPath}:${contentHash}\n`);
@@ -247,7 +256,22 @@ function foldRefName(name: string): string {
 
 function refNamesCollide(a: string, b: string): boolean {
   const [x, y] = [foldRefName(a), foldRefName(b)];
-  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+  if (x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)) return true;
+  // On a case-insensitive disk, Git stores rakazo/<name> inside an existing differently cased folder.
+  const ns = `${BRANCH_NAMESPACE}/`;
+  const foldedNs = `${foldRefName(BRANCH_NAMESPACE)}/`;
+  if (b.startsWith(ns) && x.startsWith(foldedNs) && !a.startsWith(ns)) return true;
+  if (a.startsWith(ns) && y.startsWith(foldedNs) && !b.startsWith(ns)) return true;
+  return false;
+}
+
+async function isCaseInsensitiveRepo(repoPath: string, signal?: AbortSignal): Promise<boolean> {
+  const { stdout } = await acceptGit(
+    repoPath,
+    ["config", "--type=bool", "--default=false", "core.ignorecase"],
+    { signal },
+  );
+  return stdout.trim() === "true";
 }
 
 async function checkedOutBranches(repoPath: string, signal?: AbortSignal): Promise<string[]> {
@@ -269,12 +293,23 @@ function ifPresent<T>(read: () => T): T | null {
   }
 }
 
-// Any rebase or bisect in any checkout counts, whatever branch it names: a rebase can hold
-// branches it will update in state this code does not read, such as --update-refs.
-async function rebaseOrBisectInProgress(repoPath: string, signal?: AbortSignal): Promise<boolean> {
+async function gitCommonDir(repoPath: string, signal?: AbortSignal): Promise<string> {
   const args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
   const { stdout } = await acceptGit(repoPath, args, { signal });
-  const commonDir = stdout.trim();
+  return stdout.trim();
+}
+
+function findVariantNamespaceFolder(commonDir: string): string | null {
+  const headsDir = path.join(commonDir, "refs", "heads");
+  const entries = ifPresent(() => readdirSync(headsDir)) ?? [];
+  const folded = foldRefName("rakazo");
+  return entries.find((entry) => entry !== "rakazo" && foldRefName(entry) === folded) ?? null;
+}
+
+// Any rebase, am session or bisect in any checkout counts, whatever branch it names: a rebase
+// can hold branches it will update in state this code does not read, such as --update-refs.
+async function rebaseOrBisectInProgress(repoPath: string, signal?: AbortSignal): Promise<boolean> {
+  const commonDir = await gitCommonDir(repoPath, signal);
   const linked = path.join(commonDir, "worktrees");
   const adminDirs = [
     commonDir,
@@ -287,29 +322,65 @@ async function rebaseOrBisectInProgress(repoPath: string, signal?: AbortSignal):
   );
 }
 
-export async function readAcceptedBranch(input: {
-  repoPath: string;
+export async function isCommitAncestor(
+  repoPath: string,
+  ancestor: string,
+  descendant: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return gitSucceeds(repoPath, ["merge-base", "--is-ancestor", ancestor, descendant], signal);
+}
+
+export function readAcceptedBranch(input: {
   branches: Branches;
   ref: string;
   commit: string;
   accepted: boolean;
-  signal?: AbortSignal;
-}): Promise<NonNullable<DevTaskCandidate["acceptedRefState"]> | "unrelated"> {
+}): NonNullable<DevTaskCandidate["acceptedRefState"]> | "unrelated" {
   const found = input.branches.find((branch) => branch.name === input.ref);
   if (!found) return "gone";
   if (!found.symbolic && found.commit === input.commit) return "present";
-  if (input.accepted) return "moved";
-  const args = ["merge-base", "--is-ancestor", input.commit, found.commit];
-  return (await gitSucceeds(input.repoPath, args, input.signal)) ? "moved" : "unrelated";
+  return input.accepted ? "moved" : "unrelated";
 }
 
-function inTheWay(blocking: string): ClientError {
+function inTheWay(blocking: string, ref: string): ClientError {
   return new ClientError(
     "CONFLICT",
-    foldRefName(blocking) === foldRefName(BRANCH_NAMESPACE)
-      ? 'A branch named "rakazo" stops new rakazo/ branches. Rename it, then accept again.'
-      : `Branch "${blocking.replace("refs/heads/", "")}" is in the way of this change's branch, so nothing was accepted. Rename it, then accept again.`,
+    `Branch "${blocking.replace("refs/heads/", "")}" is in the way of this change's branch "${ref.replace("refs/heads/", "")}", so nothing was accepted. Rename it, then accept again.`,
   );
+}
+
+async function findBlockingError(
+  repoPath: string,
+  branches: Branches,
+  ref: string,
+  signal?: AbortSignal,
+  ignoreRefAtCommit?: string,
+): Promise<ClientError | null> {
+  const candidates = [
+    ...branches.map((branch) => branch.name),
+    ...(await checkedOutBranches(repoPath, signal)),
+  ];
+  const blocking = candidates.find((name) => {
+    if (ignoreRefAtCommit && name === ref) {
+      const found = branches.find((branch) => branch.name === ref);
+      if (found && !found.symbolic && found.commit === ignoreRefAtCommit) return false;
+    }
+    return refNamesCollide(name, ref);
+  });
+  if (blocking) return inTheWay(blocking, ref);
+  if (!ignoreRefAtCommit && (await refExists(repoPath, ref, signal))) {
+    return inTheWay(ref, ref);
+  }
+  const commonDir = await gitCommonDir(repoPath, signal);
+  const variantFolder = findVariantNamespaceFolder(commonDir);
+  if (variantFolder) {
+    return new ClientError(
+      "CONFLICT",
+      `A branch folder named "${variantFolder}" is in the way of this change's branch "${ref.replace("refs/heads/", "")}", so nothing was accepted. Remove or rename it, then accept again.`,
+    );
+  }
+  return null;
 }
 
 export async function assertNameFree(
@@ -318,119 +389,280 @@ export async function assertNameFree(
   ref: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  const blocking =
-    [
-      ...branches.map((branch) => branch.name),
-      ...(await checkedOutBranches(repoPath, signal)),
-    ].find((name) => refNamesCollide(name, ref)) ??
-    ((await refExists(repoPath, ref, signal)) ? ref : null);
-  if (blocking) throw inTheWay(blocking);
+  const error = await findBlockingError(repoPath, branches, ref, signal);
+  if (error) throw error;
 }
 
-async function createBranch(input: {
-  repoPath: string;
-  ref: string;
-  commit: string;
-  candidateId: string;
-  botName: string;
-  signal?: AbortSignal;
-}): Promise<boolean> {
-  assertAcceptedBranchName(input.ref);
-  // The reflog records a committer, which would otherwise be guessed from the machine.
-  const identity = acceptedCommitIdentity(input.botName);
-  const extraEnv = {
-    GIT_COMMITTER_NAME: identity.name,
-    GIT_COMMITTER_EMAIL: identity.email,
-  };
-  const { signal } = input;
-  await acceptGit(input.repoPath, ["check-ref-format", input.ref], { signal });
-  const absent = "0".repeat(input.commit.length);
+function killChild(child: ReturnType<typeof spawn>) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill("SIGTERM");
+  const timer = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }, 500);
+  timer.unref();
+}
+
+async function abortChild(child: ReturnType<typeof spawn>, exited: Promise<number | null>) {
+  if (!child.stdin?.destroyed && child.stdin?.writable) {
+    child.stdin.write("abort\n");
+    child.stdin.end();
+  }
+  const killer = setTimeout(() => killChild(child), 2_000);
+  killer.unref();
   try {
-    await acceptGit(
-      input.repoPath,
-      [
-        "update-ref",
-        "--no-deref",
-        "--create-reflog",
-        "-m",
-        `rakazo: accepted candidate ${input.candidateId}`,
-        input.ref,
-        input.commit,
-        absent,
-      ],
-      { extraEnv, signal },
+    await exited;
+  } finally {
+    clearTimeout(killer);
+  }
+}
+
+async function withPreparedRefTransaction(
+  input: {
+    repoPath: string;
+    ref: string;
+    command: string;
+    reflogMessage?: string;
+    extraEnv?: Record<string, string>;
+    signal?: AbortSignal;
+  },
+  onPrepared: () => Promise<void>,
+): Promise<{ prepared: true } | { prepared: false; stderr: string }> {
+  assertAcceptedBranchName(input.ref);
+  if (/[\s\0]/.test(input.ref)) {
+    throw new Error(`Ref name "${input.ref}" contains whitespace or NUL.`);
+  }
+  const env = await gitEnvWithoutConfigHooks(
+    input.repoPath,
+    { ...NO_FETCH_ENV, ...input.extraEnv },
+    REF_TX_TIMEOUT_MS,
+    input.signal,
+  );
+  input.signal?.throwIfAborted();
+  const args = [
+    ...NO_FETCH,
+    "update-ref",
+    "--no-deref",
+    ...(input.reflogMessage ? ["--create-reflog", "-m", input.reflogMessage] : []),
+    "--stdin",
+  ];
+  const child = spawn("git", safeGitArgs(input.repoPath, args), {
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  let onStdout: (() => void) | null = null;
+  child.stdin.on("error", () => {});
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    stdout += chunk;
+    onStdout?.();
+  });
+  child.stderr.on("data", (chunk: string) => {
+    stderr += chunk;
+  });
+  const exited = new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code) => resolve(code));
+  });
+
+  const prepared = await new Promise<boolean>((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      onStdout = null;
+      clearTimeout(timer);
+      input.signal?.removeEventListener("abort", onAbort);
+      fn();
+    };
+    const onAbort = () => {
+      finish(() => {
+        abortChild(child, exited).catch(() => {});
+        killChild(child);
+        reject(input.signal!.reason);
+      });
+    };
+    const timer = setTimeout(() => {
+      finish(() => {
+        abortChild(child, exited).catch(() => {});
+        killChild(child);
+        reject(new Error(`git update-ref prepare timed out for "${input.ref}".`));
+      });
+    }, REF_TX_TIMEOUT_MS);
+    input.signal?.addEventListener("abort", onAbort, { once: true });
+    onStdout = () => {
+      if (/(?:^|\n)prepare: ok\r?\n/.test(stdout)) finish(() => resolve(true));
+    };
+    exited.then(
+      () => finish(() => resolve(false)),
+      (error) => finish(() => reject(error)),
     );
-    return true;
+    child.stdin.write(`start\n${input.command}\nprepare\n`);
+  });
+
+  if (!prepared) {
+    await exited.catch(() => undefined);
+    return { prepared: false, stderr };
+  }
+
+  try {
+    await onPrepared();
   } catch (error) {
-    if (gitRefused(error)) return false;
+    await abortChild(child, exited).catch(() => undefined);
     throw error;
   }
-}
 
-export async function placeAcceptedBranch(input: {
-  repoPath: string;
-  branches: Branches;
-  ref: string;
-  commit: string;
-  candidateId: string;
-  botName: string;
-  signal?: AbortSignal;
-}): Promise<void> {
-  let state = await readAcceptedBranch({ ...input, accepted: false });
-  if (state === "gone") {
-    await assertNameFree(input.repoPath, input.branches, input.ref, input.signal);
-    if (await createBranch(input)) return;
-    const branches = await readBranches(input.repoPath, input.signal);
-    state = await readAcceptedBranch({ ...input, branches, accepted: false });
+  // The database write committed while Git held the ref lock, so commit Git without checking the lease signal.
+  const commitTimer = setTimeout(() => killChild(child), REF_TX_TIMEOUT_MS);
+  commitTimer.unref();
+  try {
+    if (!child.stdin.destroyed && child.stdin.writable) {
+      child.stdin.write("commit\n");
+      child.stdin.end();
+    }
+    const code = await exited;
+    if (code !== 0 || !/(?:^|\n)commit: ok\r?\n/.test(stdout)) {
+      throw new Error(
+        `Git could not commit branch update for "${input.ref}": ${stderr.trim() || stdout.trim() || `exit ${code}`}`,
+      );
+    }
+  } finally {
+    clearTimeout(commitTimer);
   }
-  if (state === "present" || state === "moved") return;
-  if (state === "unrelated") throw inTheWay(input.ref);
-  throw new ClientError(
-    "CONFLICT",
-    `Branch "${input.ref.replace("refs/heads/", "")}" could not be created, so nothing was accepted. Rename whatever holds that name, then accept again.`,
-  );
+  return { prepared: true };
 }
 
-export async function deleteAcceptedBranch(input: {
-  repoPath: string;
-  ref: string;
-  commit: string;
-  signal?: AbortSignal;
-}): Promise<"deleted" | "already_gone"> {
+export async function placeAcceptedBranch(
+  input: {
+    repoPath: string;
+    branches: Branches;
+    ref: string;
+    commit: string;
+    candidateId: string;
+    botName: string;
+    signal?: AbortSignal;
+  },
+  onPrepared: () => Promise<void>,
+): Promise<void> {
   assertAcceptedBranchName(input.ref);
   const { repoPath, ref, commit, signal } = input;
   const branch = ref.replace("refs/heads/", "");
-  const moved = () =>
+  const createFailed = () =>
+    new ClientError(
+      "CONFLICT",
+      `Git could not create branch "${branch}", so nothing was accepted. Accept again, or run this to see why: git branch ${branch} ${commit}`,
+    );
+
+  const state = readAcceptedBranch({ branches: input.branches, ref, commit, accepted: false });
+  if (state === "unrelated") throw inTheWay(ref, ref);
+  if (state === "gone") {
+    await assertNameFree(repoPath, input.branches, ref, signal);
+    await acceptGit(repoPath, ["check-ref-format", ref], { signal });
+    // The reflog records a committer, which would otherwise be guessed from the machine.
+    const identity = acceptedCommitIdentity(input.botName);
+    const tx = await withPreparedRefTransaction(
+      {
+        repoPath,
+        ref,
+        command: `create ${ref} ${commit}`,
+        reflogMessage: `rakazo: accepted candidate ${input.candidateId}`,
+        extraEnv: {
+          GIT_COMMITTER_NAME: identity.name,
+          GIT_COMMITTER_EMAIL: identity.email,
+        },
+        signal,
+      },
+      onPrepared,
+    );
+    if (tx.prepared) return;
+    const fresh = await readBranches(repoPath, signal);
+    const blockingError = await findBlockingError(repoPath, fresh, ref, signal, commit);
+    if (blockingError) throw blockingError;
+    throw createFailed();
+  }
+
+  await acceptGit(repoPath, ["check-ref-format", ref], { signal });
+  const tx = await withPreparedRefTransaction(
+    { repoPath, ref, command: `verify ${ref} ${commit}`, signal },
+    onPrepared,
+  );
+  if (tx.prepared) return;
+  const fresh = await readBranches(repoPath, signal);
+  if (readAcceptedBranch({ branches: fresh, ref, commit, accepted: false }) === "unrelated") {
+    throw inTheWay(ref, ref);
+  }
+  throw createFailed();
+}
+
+export async function deleteAcceptedBranch(
+  input: {
+    repoPath: string;
+    ref: string;
+    commit: string;
+    accepted: boolean;
+    signal?: AbortSignal;
+  },
+  onPrepared: () => Promise<void>,
+): Promise<"deleted" | "already_gone" | false> {
+  assertAcceptedBranchName(input.ref);
+  const { repoPath, ref, commit, accepted, signal } = input;
+  const branch = ref.replace("refs/heads/", "");
+  const movedError = () =>
     new ClientError(
       "CONFLICT",
       `Branch "${branch}" has moved since it was accepted, so it was left in place. Delete it yourself if you no longer want it, then undo again.`,
     );
-  const read = async () =>
-    readAcceptedBranch({
-      ...input,
-      branches: await readBranches(repoPath, signal),
-      accepted: true,
-    });
-  const state = await read();
-  if (state === "gone") return "already_gone";
-  if (state !== "present") throw moved();
-
-  const checkedOut = await checkedOutBranches(repoPath, signal);
-  if (
-    checkedOut.some((name) => refNamesCollide(name, ref)) ||
-    (await rebaseOrBisectInProgress(repoPath, signal))
-  ) {
-    throw new ClientError(
+  const lockError = () =>
+    new ClientError(
       "CONFLICT",
-      `Branch "${branch}" is checked out, or a rebase or bisect is in progress in this repository, so it was left in place. Switch to another branch or finish the rebase or bisect, then undo again. To delete it yourself, run: git branch -D ${branch}`,
+      `Git could not delete branch "${branch}", so it was left in place. Undo again.`,
     );
+
+  const readState = async () =>
+    readAcceptedBranch({
+      branches: await readBranches(repoPath, signal),
+      ref,
+      commit,
+      accepted,
+    });
+  let state = await readState();
+  if (state === "present") {
+    const checkedOut = await checkedOutBranches(repoPath, signal);
+    const ignoreCase = await isCaseInsensitiveRepo(repoPath, signal);
+    const held = checkedOut.find((name) =>
+      ignoreCase ? refNamesCollide(name, ref) : name === ref,
+    );
+    if (held) {
+      throw new ClientError(
+        "CONFLICT",
+        `Branch "${held.replace("refs/heads/", "")}" is checked out, so branch "${branch}" was left in place. Switch that working tree to another branch, then undo again.`,
+      );
+    }
+    if (await rebaseOrBisectInProgress(repoPath, signal)) {
+      throw new ClientError(
+        "CONFLICT",
+        `A rebase, "git am" or bisect is in progress in this repository, so branch "${branch}" was left in place. Finish or abort it, then undo again.`,
+      );
+    }
+    const tx = await withPreparedRefTransaction(
+      { repoPath, ref, command: `delete ${ref} ${commit}`, signal },
+      onPrepared,
+    );
+    if (tx.prepared) return "deleted";
+    state = await readState();
+    if (state === "present") throw lockError();
+    if (state !== "gone") throw movedError();
   }
-  try {
-    await acceptGit(repoPath, ["update-ref", "--no-deref", "-d", ref, commit], { signal });
-    return "deleted";
-  } catch (error) {
-    if (!gitRefused(error)) throw error;
-    if ((await read()) === "gone") return "already_gone";
-    throw moved();
-  }
+  if (!accepted) return false;
+  if (state !== "gone") throw movedError();
+  const tx = await withPreparedRefTransaction(
+    { repoPath, ref, command: `verify ${ref} ${"0".repeat(commit.length)}`, signal },
+    onPrepared,
+  );
+  if (tx.prepared) return "already_gone";
+  state = await readState();
+  if (state === "moved" || state === "unrelated") throw movedError();
+  throw lockError();
 }
