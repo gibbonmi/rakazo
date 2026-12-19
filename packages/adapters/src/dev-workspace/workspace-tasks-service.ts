@@ -623,9 +623,13 @@ export async function archiveDevTask(
       await invalidatePendingTaskGrants(tx, task.id, "Task archived.");
     }
   });
-  // The workspace may have drifted or been left mid-edit while the task was archived.
-  if (!archived) await reconcileTaskWorkspace(deps, actor, task.id);
-  await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
+  // The workspace may have drifted or been left mid-edit while the task was archived. The archive
+  // has committed, so task lists hear of it even when reading the workspace fails.
+  try {
+    if (!archived) await reconcileTaskWorkspace(deps, actor, task.id);
+  } finally {
+    await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
+  }
   const all = await listDevTasks(deps, actor, { projectId: task.projectId, includeArchived: true });
   const found = all.find((item) => item.id === task.id);
   if (!found) throw new IsolationError();
@@ -791,7 +795,9 @@ export async function recoverTaskWorkspace(
         completedAt: new Date().toISOString(),
       });
     }
-  });
-  await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
+  }).finally(() =>
+    // A file step can fail after the database committed: task lists hear of the recovery anyway.
+    deps.events?.publishSpaceChange?.(actor.spaceId, "projects"),
+  );
   return getDevTaskDetail(deps, actor, input.taskId);
 }

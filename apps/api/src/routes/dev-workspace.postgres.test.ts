@@ -883,6 +883,104 @@ describePostgres(
       await expectPhase(taskId, "check_failed");
     });
 
+    it("tells task lists about a restore whose workspace read then fails", async () => {
+      const { taskId, client, ownerActor, signalsDuring, taskRow } = await seedChangedTask();
+      await client.devWorkspace.tasks.archive({ taskId, archived: true });
+      // The restore commits, then the read of the task that checks its workspace fails once.
+      let restored = false;
+      const failingRead = db.prisma.$extends({
+        query: {
+          devTask: {
+            async update({ args, query }) {
+              const result = await query(args);
+              if (args.data.archivedAt === null) restored = true;
+              return result;
+            },
+            async findFirst({ args, query }) {
+              if (!restored) return query(args);
+              restored = false;
+              throw new Error("The database went away");
+            },
+          },
+        },
+      });
+      const restoring = makeClient(ownerActor, { prisma: failingRead });
+      const sent = await signalsDuring(taskId, () =>
+        expect(restoring.devWorkspace.tasks.archive({ taskId, archived: false })).rejects.toThrow(),
+      );
+      expect(sent).toEqual([["projects", "planning"]]);
+      expect((await taskRow(taskId)).archivedAt).toBeNull();
+    });
+
+    it("tells task lists about a recovery whose receipt cannot be written after it committed", async () => {
+      const { taskId, client, editOnDisk, signalsDuring, taskRow } = await seedChangedTask();
+      await editOnDisk(taskId);
+      expect((await client.devWorkspace.tasks.get({ taskId })).status).toBe("drifted");
+      const { workspacePath } = await taskRow(taskId);
+      // The task's recovery receipts are kept beside its worktrees; a folder in their place
+      // makes the write fail after the database has committed.
+      mkdirSync(path.join(path.dirname(workspacePath!), ".recovery-ops.json"));
+      const sent = await signalsDuring(taskId, () =>
+        expect(
+          client.devWorkspace.workspace.recover({
+            taskId,
+            action: "capture_drift",
+            operationKey: `capture:${randomUUID()}`,
+          }),
+        ).rejects.toThrow(),
+      );
+      expect(sent).toEqual([["projects", "review"]]);
+    });
+
+    it("does not tell task lists about a check interruption that was rolled back", async (test) => {
+      if (!hasLocalDockerImage(LOCAL_CHECK_IMAGE)) test.skip();
+      const { taskId, candidate, editOnDisk, ownerActor } = await seedChangedTask({
+        workspaceCheckImage: LOCAL_CHECK_IMAGE,
+      });
+      let failCommit = true;
+      const rollback = db.prisma.$extends({
+        query: {
+          devTaskCheck: {
+            async updateMany({ args, query }) {
+              const result = await query(args);
+              if (failCommit && args.data.status === "interrupted") {
+                failCommit = false;
+                throw new Error("The commit failed");
+              }
+              return result;
+            },
+          },
+        },
+      });
+      const failing = makeClient(ownerActor, {
+        workspaceCheckImage: LOCAL_CHECK_IMAGE,
+        prisma: rollback,
+      });
+      const sent: string[] = [];
+      const changes = vi.spyOn(events, "publishSpaceChange").mockImplementation(async () => {
+        // The files change once the check is recorded as running, before the runner packs them.
+        if (sent.length === 0) await editOnDisk(taskId);
+        const checks = await runAsSystem("read the task's checks", () =>
+          system.devTaskCheck.findMany({ where: { taskId }, select: { status: true } }),
+        );
+        sent.push(checks.map((row) => row.status).join());
+      });
+      try {
+        await expect(
+          failing.devWorkspace.checks.run({
+            taskId,
+            candidateId: candidate.id,
+            checkName: "test",
+            operationKey: `check:${randomUUID()}`,
+          }),
+        ).rejects.toThrow();
+      } finally {
+        changes.mockRestore();
+      }
+      expect(failCommit).toBe(false);
+      expect(sent).toEqual(["running"]);
+    });
+
     const workerLease = { leaseOwner: "test-worker", leaseFence: 1 };
 
     /** A worker holds the run, as it does before the agent can ask anything. */
