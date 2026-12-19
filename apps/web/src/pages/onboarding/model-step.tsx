@@ -108,7 +108,7 @@ export function ModelStep({
                   onClick={() => chooseProvider(option.value)}
                   className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-3 text-left text-body font-medium transition-colors ${
                     active
-                      ? "border-foreground bg-foreground text-background"
+                      ? "border-primary bg-primary text-primary-foreground"
                       : "border-border bg-transparent text-foreground hover:bg-muted/60"
                   }`}
                 >
