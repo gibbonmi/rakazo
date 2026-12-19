@@ -315,7 +315,7 @@ node scripts/first-change/test-kit/verify-accepted.mjs "$SESSIONS/$T3/repos/repo
 
 The verifier decides, not you. If the line starts with `accepted`, the condition is over. Copy the time it prints into `accepted`, and copy the fault it names into `task`. If the line starts with `changed` or `nothing` after the person says "done", give the fixed reply from the script. The reply counts as one assist. Let the person go on.
 
-At 12 minutes of working time, stop the person, note the clock time and run the verifier once more. That clock time is the deadline. A line that starts with `accepted` still counts when the time it prints is not after the deadline. A commit that lands after it, for example from a command that was still running when you stopped the person, does not count: the outcome is `unfinished`, and you write the late commit in `notes`.
+At 12 minutes of working time, stop the person, note the clock time and run the verifier once more. That clock time is the deadline. A line that starts with `accepted` still counts when the time it prints is not after the deadline. A commit that lands after it, for example from a command that was still running when you stopped the person, does not count. Record it as any other `unfinished` session: leave `accepted` empty, write the variant with `/none` in `task` and `none` in `made_by`. Write the printed time and fault only in `notes`.
 
 When two endings fall at once, `accepted` wins over the cap, and the cap wins over the ladder's closing line. A "done" at the cap gets the cap's run of the verifier and no fixed reply.
 
@@ -380,7 +380,7 @@ Fill one sheet row per person per condition, one stall row per stall, and one pa
 | `plan_approved`                    | When the person first approved a plan or a request to act. Empty if never. It may come before `plan_seen`.                             |
 | `change_seen`                      | When the person first had the agent's change in view.                                                                                  |
 | `checks_seen`                      | When a test or check result for the change was first on screen, whoever ran it.                                                        |
-| `accepted`                         | The time the verifier printed. Empty if it never printed `accepted`.                                                                   |
+| `accepted`                         | The time the verifier printed. Empty if it never printed `accepted`, or printed a time after the deadline.                             |
 | `seconds_to_first_accepted_change` | Leave it empty. `summarise.mjs` computes the working time from `start` to `accepted`.                                                  |
 | `made_by`                          | `agent`, `hand` or `none`.                                                                                                             |
 | `outcome`                          | `unfinished`, `aided` or `unaided`.                                                                                                    |

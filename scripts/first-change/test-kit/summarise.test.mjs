@@ -660,6 +660,17 @@ test("review 7: a pause that starts at or after the deadline does not move it", 
       /sheet row 2 \(P1\): accepted 10:12:05 is after 10:12:00, where the 720 s of working time end\. A commit after that moment does not count/,
     );
   }
+  const stalledTo = (end, row) =>
+    summarise(
+      sheet(fullSheet({ "P1 new": { outcome: "unfinished", stalls_over_30s: "1" } })),
+      stalls([stall("P1", "new", { start: "10:11:00", end })]),
+      { pauses: pauses([row]) },
+    );
+  assert.match(stalledTo("10:12:00", atDeadline), /^15 sessions from 5 participants, 1 stalls\./);
+  assert.throws(
+    () => stalledTo("10:12:01", atDeadline),
+    /stalls row 2 \(P1\): the stall ends at 10:12:01, after 10:12:00/,
+  );
   const earlier = pause("P1", "new", "10:11:59", "10:12:10");
   assert.match(withCommitAt("10:12:05", earlier), /seconds to the agent's unaided fix: P1 719/);
 });

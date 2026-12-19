@@ -90,7 +90,7 @@ _The verifier could not answer. This is not an assist, and it says nothing about
 
 "One moment, please."
 
-_Pause the clock and write the time. Resolve the error: most often the path is wrong, so run the line for this condition again. When the verifier answers, write the time again, log the pause in `pauses.csv` with both times, and act on its answer as above._
+_Pause the clock and write the time. Resolve the error: most often the path is wrong, so run the line for this condition again. When the verifier answers, write the time again, log the pause in `pauses.csv` with both times, and act on its answer as above. At 12 minutes, act on it as the next section says._
 
 ## At 12 minutes
 
