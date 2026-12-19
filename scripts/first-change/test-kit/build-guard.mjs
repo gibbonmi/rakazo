@@ -80,7 +80,7 @@ function noLeftoverTemp({ base }) {
     : [];
 }
 
-function notHeldByAnotherRun(build) {
+function takesTheLock(build) {
   if (build.lock)
     return build.lock.held()
       ? []
@@ -372,7 +372,7 @@ function volumeHasBothLabels(build) {
 
 export const CHECKS = {
   manifest: [regularFile, ownerOnly, schemaValid, noLeftoverTemp],
-  lock: [notHeldByAnotherRun],
+  lock: [takesTheLock],
   folders: [notALink, markerHasToken],
   checkout: [lockedWithToken, noTrackedEdit, noForbiddenEnvFile],
   docker: [
@@ -391,7 +391,7 @@ export const COMMANDS = {
   enable: { needs: ["manifest", "folders", "checkout", "docker"] },
 };
 const MADE_BY_A_FIRST_START = new Set(["lock", "manifest", "folders"]);
-const FIRST_REFUSAL_ENDS = new Set(["lock", "manifest"]);
+const REFUSAL_STOPS_THE_REST = new Set(["lock", "manifest"]);
 
 export function guard(command, build) {
   build.command = command;
@@ -403,11 +403,12 @@ export function guard(command, build) {
     if (build.fresh && MADE_BY_A_FIRST_START.has(need)) continue;
     for (const check of CHECKS[need]) {
       problems.push(...check(build));
-      if (problems.length && FIRST_REFUSAL_ENDS.has(need)) break;
+      if (problems.length && REFUSAL_STOPS_THE_REST.has(need)) break;
     }
-    if (problems.length && FIRST_REFUSAL_ENDS.has(need)) break;
+    if (problems.length && REFUSAL_STOPS_THE_REST.has(need)) break;
   }
-  if (problems.length && build.lock !== lockBefore) {
+  const tookTheLockHere = build.lock !== lockBefore;
+  if (problems.length && tookTheLockHere) {
     build.lock.release();
     build.lock = lockBefore;
   }

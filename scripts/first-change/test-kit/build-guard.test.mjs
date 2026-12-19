@@ -94,7 +94,7 @@ const ROWS = [
     ...ALL_REFUSE,
   },
   {
-    check: "notHeldByAnotherRun",
+    check: "takesTheLock",
     violation: "a live run holds the lock",
     make: ({ study }) => acquireLock(base(study)),
     said: new RegExp(`Another run of the kit, process ${process.pid}, holds`),
@@ -103,7 +103,7 @@ const ROWS = [
     enable: NO_LOCK,
   },
   {
-    check: "notHeldByAnotherRun",
+    check: "takesTheLock",
     violation: "a run that ended left the lock",
     make: ({ study }) => {
       const ended = spawnSync(
