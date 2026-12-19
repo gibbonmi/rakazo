@@ -28,7 +28,7 @@ Look for `devWorkspace` in the [RPC contract](../../packages/contracts/src/dev-w
   [Settling a check](../../packages/adapters/src/dev-workspace/workspace-checks-service.ts)
   reads its verdict from the same `latestNamedCheckReceipts`.
 - **Stale web or desktop state.** Follow the `projects` signal from
-  [ProjectsPage](../../apps/web/src/pages/projects/ProjectsPage.tsx) to
+  [the Projects screen's reads](../../apps/web/src/pages/projects/screen/use-projects-data.ts) to
   [query invalidation](../../apps/web/src/lib/query/space-changes.ts).
 
 ## Focused verification
@@ -37,5 +37,5 @@ Look for `devWorkspace` in the [RPC contract](../../packages/contracts/src/dev-w
   For container isolation, follow the [offline image instructions](../../infra/sandboxes/workspace-checks/README.md).
 - Approvals, drift and recovery — `pnpm test:integration --spec=dev-workspace.postgres.test.ts`.
 - Thread privacy — `pnpm test:integration --spec=dev-task-privacy.postgres.test.ts`.
-- Web and desktop — `pnpm exec vitest run ProjectsPage.test.tsx`. Leave the
+- Web and desktop — `pnpm exec vitest run apps/web/src/pages/projects`. Leave the
   [two-task restart journey](../../apps/web/e2e/projects/two-task-journey.spec.ts) to CI.

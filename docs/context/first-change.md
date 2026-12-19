@@ -12,13 +12,16 @@ stated gap, not a parity failure.
 
 ## The job in seven steps
 
-1. **Open the app.** The [shell](../../apps/web/src/pages/Shell.tsx) on web and desktop.
+1. **Open the app.** With the Projects lab on, opening the app
+   [starts on Projects](../../apps/web/src/pages/projects/screen/use-home-landing.ts); with it off, on the
+   [chats](../../apps/web/src/pages/Shell.tsx).
 2. **Add a local Git repository.** Today a server operator lists repositories
    ([operator setup](../self-host-configuration.md#projects-for-local-git-repositories)) and the
    [project dialogs](../../apps/web/src/pages/projects/project-dialogs.tsx) open one. Adding a
    repository from the app is not built.
-3. **Describe a change.** A new task on the [Projects page](../../apps/web/src/pages/projects/ProjectsPage.tsx)
-   gets its own thread and worktree.
+3. **Describe a change.** A new task on the
+   [Projects screen](../../apps/web/src/pages/projects/screen/ProjectsScreen.tsx) gets its own thread
+   and worktree.
 4. **See the agent's plan.** The [plan tab](../../apps/web/src/pages/projects/TaskPlanTab.tsx)
    shows the steps, allowed paths and checks; approval goes through the
    [grant policy](../../packages/adapters/src/dev-workspace/workspace-plan-grants.ts).
@@ -89,15 +92,19 @@ These hold until maintainers say otherwise:
 Each line names an open decision and its options. A later commit replaces the line with the
 result and how it was measured.
 
-- **Layout.** A project and thread list with a diff pane, against two alternatives.
+- **Layout.** Decided: one rail of repositories and their tasks, then the thread and the review
+  pane. Measured with AI judges reading screenshots, not with people: three layouts tied, and wrong
+  answers and then visible words chose this one.
 - **First run.** An empty message box, a starter task drawn from the person's repository, or a
   sample repository.
 - **What the agent may do unasked.** How the approval mode is shown and changed.
 - **Working or stuck.** How the agent's state shows: a timeline, the plan first, or the diff first.
 - **Where the plan and approvals sit.** In the thread or in the side pane. Today the plan is a tab
   in the side pane.
-- **Which controls lose their text label.** Icon only, icon with label, or label on hover. Until
-  this lands, a control on this path keeps its text label.
+- **Which controls lose their text label.** Decided: a control is an icon with an accessible name
+  and a tooltip only where AI judges read the icon right at least four times in five, in both runs:
+  new task, edit plan, run a check, stop, approve, copy, download the patch, show or hide the review
+  pane, archive and send. Accept, redo, undo and comment keep their word.
 - **Purple's role.** The main action, selection, focus or the working state. The placeholder is
   in [DESIGN.md](../../DESIGN.md#purple).
 

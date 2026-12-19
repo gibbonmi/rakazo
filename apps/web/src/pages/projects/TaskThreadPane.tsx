@@ -4,6 +4,7 @@ import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type {
   DevTaskDetail,
   LoginFieldInput,
+  RunStatus,
   ThreadMessage,
   ThreadSnapshot,
 } from "@rakazo/contracts";
@@ -66,6 +67,7 @@ export function TaskThreadPane({
   activeOnNarrow = true,
   className = "flex",
   onTaskUpdated,
+  onRunStatus,
 }: {
   task: DevTaskDetail;
   modelLabel: string;
@@ -73,6 +75,8 @@ export function TaskThreadPane({
   activeOnNarrow?: boolean;
   className?: string;
   onTaskUpdated: () => void;
+  /** The status of the run this thread follows, for the marks outside the pane. */
+  onRunStatus: (status: RunStatus | null) => void;
 }) {
   const { t } = useLingui();
   const labels = useProjectLabels();
@@ -226,6 +230,10 @@ export function TaskThreadPane({
   };
 
   const activeRun = snapshot?.run ?? null;
+  const runStatus = activeRun?.status ?? null;
+  useEffect(() => {
+    onRunStatus(runStatus);
+  }, [runStatus, onRunStatus]);
   const working = Boolean(activeRun && isRunWorking(activeRun.status));
   const waitingOnUser = Boolean(activeRun && isRunWaitingOnUser(activeRun.status));
   const messages = snapshot?.messages ?? [];

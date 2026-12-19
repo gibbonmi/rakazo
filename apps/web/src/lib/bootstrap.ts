@@ -7,6 +7,7 @@ import { markOnce } from "./platform/performance";
 import { rpc, selectedSpaceId } from "./query/rpc";
 
 let labs: readonly LabFeature[] = [];
+let accountRead = false;
 let maxUploadSizeBytes = ATTACHMENT_MAX_BYTES;
 export function getMaxUploadSizeBytes() {
   return maxUploadSizeBytes;
@@ -14,6 +15,10 @@ export function getMaxUploadSizeBytes() {
 const capabilityListeners = new Set<() => void>();
 export function getLabs() {
   return labs;
+}
+/** Whether this page load has read the account yet. Until then an empty Labs list means unknown. */
+export function hasReadAccount() {
+  return accountRead;
 }
 /** Applies a saved Labs list at once, so routes and menus follow without a reload. */
 export function setLabs(next: readonly LabFeature[]) {
@@ -123,6 +128,7 @@ function applyCapabilities(bootstrap: AppBootstrap): AppBootstrap {
 /** Applies what the account allows (Labs, upload size), as a bootstrap does. */
 export function applyAccountCapabilities(me: Me) {
   labs = parseLabs(me.labs);
+  accountRead = true;
   maxUploadSizeBytes = attachmentMaxBytes(me);
   for (const listener of capabilityListeners) listener();
 }

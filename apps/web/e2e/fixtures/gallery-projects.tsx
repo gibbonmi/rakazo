@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { ProjectsPage } from "../../src/pages/projects/ProjectsPage";
+import { ProjectsScreen } from "../../src/pages/projects/screen/ProjectsScreen";
 import type { TaskPhase } from "../../src/pages/projects/task-phase";
 import { TASK_PHASES } from "../../src/pages/projects/task-phase";
 import type { SetupState } from "./projects-fixtures";
@@ -29,7 +29,7 @@ const PAGE_ROUTES = [
   "/app/projects/:projectId/tasks/:taskId",
 ];
 
-function projectsPage(id: string, path: string, reads: Record<string, unknown>): PageScenario {
+function projectsScreen(id: string, path: string, reads: Record<string, unknown>): PageScenario {
   const answers: Record<string, unknown> = {
     "bots/list": [sampleBot],
     "models/credentials": sampleCredentials,
@@ -46,7 +46,7 @@ function projectsPage(id: string, path: string, reads: Record<string, unknown>):
         <MemoryRouter initialEntries={[path]}>
           <Routes>
             {PAGE_ROUTES.map((route) => (
-              <Route key={route} path={route} element={<ProjectsPage />} />
+              <Route key={route} path={route} element={<ProjectsScreen />} />
             ))}
           </Routes>
         </MemoryRouter>
@@ -64,7 +64,7 @@ function projectsPage(id: string, path: string, reads: Record<string, unknown>):
 
 function taskScenario(phase: TaskPhase): PageScenario {
   const { task, snapshot } = TASK_PHASE_FIXTURES[phase];
-  return projectsPage(
+  return projectsScreen(
     `projects-task-${phase}`,
     `/app/projects/${task.projectId}/tasks/${task.id}`,
     {
@@ -82,7 +82,7 @@ function taskScenario(phase: TaskPhase): PageScenario {
 function setupScenario(id: `projects-setup-${SetupState}`): PageScenario {
   const { capabilities, projects } =
     SETUP_FIXTURES[id.slice("projects-setup-".length) as SetupState];
-  return projectsPage(id, "/app/projects", {
+  return projectsScreen(id, "/app/projects", {
     "devWorkspace/capabilities": capabilities,
     "devWorkspace/projects/list": projects,
     "devWorkspace/tasks/list": [],

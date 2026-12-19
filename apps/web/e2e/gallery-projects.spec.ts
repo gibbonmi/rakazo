@@ -39,10 +39,24 @@ for (const theme of ["dark", "light"] as const) {
       const scenario = `projects-setup-${state}`;
       await open(page, scenario, theme);
       await expect(page.getByText(SETUP_TEXT[state], { exact: true })).toBeVisible();
-      await expect(spinners(page)).toHaveCount(state === "space-not-enabled" ? 1 : 0);
+      await expect(spinners(page)).toHaveCount(0);
       await picture(page, testInfo, scenario, theme);
       expect(errors, scenario).toEqual([]);
     }
+
+    await open(page, "projects-task-verified", theme);
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Preferences" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await picture(page, testInfo, "projects-preferences", theme);
+    expect(errors, "projects-preferences").toEqual([]);
+
+    // A narrow screen shows one column; this is the rail.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "projects-task-verified", theme);
+    await page.getByRole("button", { name: "Tasks", exact: true }).click();
+    await picture(page, testInfo, "projects-narrow-rail", theme);
+    expect(errors, "projects-narrow-rail").toEqual([]);
   });
 }
 
@@ -65,7 +79,10 @@ async function settledTask(page: Page, phase: TaskPhase) {
   if (last.kind === "text" || last.kind === "progress" || last.kind === "ask") {
     await expect(conversation(page).getByText(last.text)).toBeVisible();
   }
-  if (snapshot.run?.status !== "running") await expect(spinners(page)).toHaveCount(0);
+  // A working agent's own spinner stays; only loading spinners have to finish.
+  if (TASK_PHASE_TURN[phase] !== "agent" && snapshot.run?.status !== "running") {
+    await expect(spinners(page)).toHaveCount(0);
+  }
 }
 
 async function picture(page: Page, testInfo: TestInfo, scenario: string, theme: "dark" | "light") {
@@ -115,7 +132,7 @@ function spinners(page: Page) {
 
 function selectedRow(page: Page) {
   return page
-    .getByRole("complementary", { name: "Projects and tasks" })
+    .getByRole("complementary", { name: "Repositories and tasks" })
     .locator('button[aria-current="page"]');
 }
 
