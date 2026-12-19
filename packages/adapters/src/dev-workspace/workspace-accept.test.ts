@@ -39,6 +39,7 @@ function git(cwd: string, args: string[], extra?: Record<string, string>): strin
       ...extra,
     }),
     encoding: "utf8",
+    stdio: "pipe",
   }).trim();
 }
 
@@ -294,7 +295,7 @@ describe("accepting a task change into the person's repository", () => {
 
     const checkout = path.join(root, "checkout");
     git(repoPath, ["worktree", "add", "-q", checkout, `rakazo/${SLUG}`]);
-    await expect(undo()).rejects.toThrow(`Branch "rakazo/${SLUG}" is checked out.`);
+    await expect(undo()).rejects.toThrow(`Branch "rakazo/${SLUG}" is checked out`);
     expect(git(repoPath, ["rev-parse", ref])).toBe(commit);
 
     git(checkout, ["commit", "-qm", "their follow-up", "--allow-empty"]);
@@ -335,6 +336,29 @@ describe("accepting a task change into the person's repository", () => {
     await captureWorkspaceSnapshot({ worktreePath: worktree, baseCommit: head });
     await accept(candidate);
     expect(sharedIndexes()).toEqual(before);
+  });
+
+  it("leaves a branch that a rebase or a bisect is using", async () => {
+    const { root, repoPath, head, candidate } = await setup();
+    const { commit, ref } = await accept(candidate);
+    const undo = () => deleteAcceptedBranch({ repoPath, ref, commit, candidateId: CANDIDATE_ID });
+    const inUse = `Branch "rakazo/${SLUG}" is checked out, or a rebase or bisect is using it.`;
+
+    const sibling = path.join(root, "sibling");
+    git(repoPath, ["worktree", "add", "-q", sibling, `rakazo/${SLUG}`]);
+    git(sibling, ["bisect", "start"]);
+    git(sibling, ["switch", "-q", "--detach", head]);
+    await expect(undo()).rejects.toThrow(inUse);
+    git(sibling, ["bisect", "reset", head]);
+    git(repoPath, ["worktree", "remove", sibling]);
+
+    writeFileSync(path.join(repoPath, "src/a.txt"), "a competing edit\n");
+    git(repoPath, ["commit", "-qam", "competing edit"]);
+    git(repoPath, ["switch", "-q", `rakazo/${SLUG}`]);
+    expect(() => git(repoPath, ["rebase", "-q", "main"])).toThrow();
+    await expect(undo()).rejects.toThrow(inUse);
+    expect(git(repoPath, ["rev-parse", ref])).toBe(commit);
+    expect(existsSync(path.join(repoPath, ".git/rebase-merge"))).toBe(true);
   });
 
   it("runs no hook from the person's repository", async () => {

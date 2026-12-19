@@ -3,7 +3,17 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -243,6 +253,54 @@ async function checkedOutBranches(repoPath: string): Promise<string[]> {
     .map((line) => line.slice("branch ".length));
 }
 
+/** `read()`'s result, or null when the path is not there. */
+function ifPresent<T>(read: () => T): T | null {
+  try {
+    return read();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
+  }
+}
+
+/** A small regular file's text; a link, a pipe or anything large is not read. */
+function readSmallFile(filePath: string): string | null {
+  return ifPresent(() => {
+    const flags = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
+    const fd = openSync(filePath, flags);
+    try {
+      const stat = fstatSync(fd);
+      return stat.isFile() && stat.size <= 4096 ? readFileSync(fd, "utf8") : null;
+    } finally {
+      closeSync(fd);
+    }
+  });
+}
+
+/** Branches a checkout has as HEAD or is rebasing or bisecting: those `git branch -d` keeps. */
+async function branchesInUse(repoPath: string): Promise<string[]> {
+  const { stdout } = await execGit(repoPath, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]);
+  const commonDir = stdout.trim();
+  const linked = path.join(commonDir, "worktrees");
+  const adminDirs = [
+    commonDir,
+    ...(ifPresent(() => readdirSync(linked)) ?? []).map((id) => path.join(linked, id)),
+  ];
+  const named = adminDirs.flatMap((dir) =>
+    ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"].flatMap((file) => {
+      const value = readSmallFile(path.join(dir, file))?.trim();
+      if (!value) return [];
+      return [value.startsWith("refs/") ? value : `refs/heads/${value}`];
+    }),
+  );
+  return [...(await checkedOutBranches(repoPath)), ...named];
+}
+
 /** The first of `names` that no branch or checkout, whatever its case, could be confused with. */
 async function firstFreeBranchName(repoPath: string, names: string[]): Promise<string | null> {
   const taken = [
@@ -392,11 +450,12 @@ export async function deleteAcceptedBranch(input: {
     );
   }
 
-  const { stdout } = await execGit(input.repoPath, ["worktree", "list", "--porcelain"]);
-  if (stdout.split("\n").includes(`branch ${input.ref}`)) {
+  // Between this look and the delete a checkout could still start using it, as with git branch -d.
+  const users = await branchesInUse(input.repoPath);
+  if (users.some((user) => refNamesCollide(user, input.ref))) {
     throw new ClientError(
       "CONFLICT",
-      `Branch "${branch}" is checked out. Switch that checkout to another branch, then undo again.`,
+      `Branch "${branch}" is checked out, or a rebase or bisect is using it. Switch that checkout to another branch or finish the rebase or bisect, then undo again.`,
     );
   }
   try {
