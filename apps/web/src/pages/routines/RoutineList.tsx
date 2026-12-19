@@ -189,7 +189,7 @@ function RoutineListRow({
   const scheduleLabels = cronLabels(i18n.locale);
   const TriggerIcon = routineTriggerIcon(routine);
   return (
-    <div className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2.5 hover:bg-accent">
+    <div className="group/routine flex w-full items-center gap-2 rounded-xl px-2.5 py-2.5 hover:bg-accent">
       <button
         type="button"
         onClick={onOpen}
@@ -202,7 +202,7 @@ function RoutineListRow({
           <span className="block truncate text-body-lg font-medium text-foreground" dir="auto">
             {routine.name}
           </span>
-          <span className="flex min-w-0 flex-wrap gap-x-2 text-body-sm text-muted-foreground/80">
+          <span className="flex min-w-0 flex-wrap gap-x-2 text-body-sm text-muted-foreground">
             <span className="truncate">
               {routineTriggerSummary(routine, scheduleLabels, i18n.locale)}
             </span>
@@ -215,7 +215,7 @@ function RoutineListRow({
       </button>
       {running ? (
         <>
-          <span className="shrink-0 text-body-sm text-warning">
+          <span className="shrink-0 text-body-sm text-warning group-hover/routine:text-foreground">
             <Trans>Running</Trans>
           </span>
           <Button

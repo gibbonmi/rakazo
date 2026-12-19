@@ -30,11 +30,13 @@ import {
 import { formatRelativeTime } from "../../lib/locale/relative-time";
 import { useSpaceQueries } from "../../lib/query/query";
 
+/** Green and amber are too faint on a hovered row (`group/run`), so there they turn to ink. */
 export function statusTone(status: RunActivityRow["status"]): string {
   if (status === "failed") return "text-destructive";
   if (status === "cancelled") return "text-muted-foreground";
-  if (status === "completed") return "text-success";
-  if (status === "waiting_input" || status === "waiting_takeover") return "text-warning";
+  if (status === "completed") return "text-success group-hover/run:text-foreground";
+  if (status === "waiting_input" || status === "waiting_takeover")
+    return "text-warning group-hover/run:text-foreground";
   return "text-foreground";
 }
 
@@ -434,7 +436,7 @@ function ActivityRow({
       type="button"
       aria-label={route ? `${activityLabel}, ${route}` : activityLabel}
       onClick={onOpen}
-      className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-start hover:bg-accent"
+      className="group/run flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-start hover:bg-accent"
     >
       <BotAvatar
         identity={run.botId}
@@ -452,7 +454,7 @@ function ActivityRow({
             ) : null}
           </span>
           {detailed ? (
-            <span className="shrink-0 text-label text-muted-foreground/80">
+            <span className="shrink-0 text-label text-muted-foreground">
               {formatRelativeTime(run.updatedAt)}
             </span>
           ) : null}
@@ -495,7 +497,7 @@ function ChatRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
           <span className="truncate text-body font-medium text-foreground">{name}</span>
-          <span className="shrink-0 text-label text-muted-foreground/80">
+          <span className="shrink-0 text-label text-muted-foreground">
             {formatRelativeTime(updatedAt)}
           </span>
         </div>

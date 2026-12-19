@@ -129,6 +129,20 @@ const DRAWN = [
   ["text in a warning box", "foreground", ["card", "warning/10"]],
   ["a warning button", "foreground", ["card", "warning/15"]],
   ["a hovered warning button", "foreground", ["card", "warning/25"]],
+  ["a hovered activity row", "muted-foreground", ["sidebar", "accent"]],
+  ["a failed bot's hovered chat row", "destructive", ["sidebar", "accent"]],
+  ["a failed bot's selected chat row", "destructive", ["sidebar", "sidebar-accent"]],
+  ["a failed run in a routine's history", "destructive", ["background", "accent"]],
+  [
+    "a note on a hovered scratchpad item",
+    "muted-foreground",
+    ["background", "muted/50", "accent/50"],
+  ],
+  ["a hovered settings row on a dialog", "muted-foreground", ["dialog", "accent"]],
+  ["a hovered Vault row", "muted-foreground", ["dialog", "muted/50", "accent"]],
+  ["a highlighted menu or command row", "muted-foreground", ["popover", "accent"]],
+  ["a highlighted delete menu item", "destructive", ["popover", "destructive-fill/10"], "light"],
+  ["a highlighted delete menu item", "destructive", ["popover", "destructive-fill/20"], "dark"],
 ];
 const MARKS = [
   ["the purple fill on the page", "primary", ["background"]],
