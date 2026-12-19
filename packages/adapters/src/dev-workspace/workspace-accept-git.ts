@@ -19,7 +19,7 @@ export const ACCEPTED_BRANCH_PREFIX = `${BRANCH_NAMESPACE}/`;
 const MAX_BRANCH_NAMES = 20;
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
 
-/** Who an accepted commit is by. The reserved domain keeps personal data out of history. */
+/** The reserved domain keeps personal data out of history. */
 function acceptedCommitIdentity(botName: string): { name: string; email: string } {
   // Git refuses a name made of punctuation only.
   const name = /[\p{L}\p{N}]/u.test(botName) ? botName : "Rakazo agent";
@@ -95,10 +95,6 @@ async function digestTree(repoPath: string, baseCommit: string, tree: string): P
   return hash.digest("hex");
 }
 
-/**
- * One commit on the candidate's base holding the candidate's tree, rebuilt from its saved diff.
- * Dated `date`, the time of acceptance, so each acceptance makes a commit of its own.
- */
 export async function buildAcceptedCommit(input: {
   repoPath: string;
   baseCommit: string;
@@ -186,7 +182,6 @@ function assertAcceptedBranchName(ref: string): void {
   }
 }
 
-/** Whether `commit` is still there as a commit of exactly `treeId` on `baseCommit` alone. */
 export async function isAcceptedCommitIntact(input: {
   repoPath: string;
   commit: string;
@@ -209,17 +204,14 @@ export async function isAcceptedCommitIntact(input: {
   );
 }
 
-/** The reflog message an accepted branch is created with, naming the candidate it holds. */
 function acceptReceipt(candidateId: string): string {
   return `rakazo: accepted candidate ${candidateId}`;
 }
 
-/** Whether Git refused (it exited with a status) rather than failed to run. */
 function gitRefused(error: unknown): boolean {
   return typeof (error as { code?: unknown }).code === "number";
 }
 
-/** Runs a Git query whose refusal means "no"; any other failure is reported. */
 async function gitSucceeds(repoPath: string, args: string[]): Promise<boolean> {
   try {
     await execGit(repoPath, args);
@@ -270,7 +262,6 @@ function foldRefName(name: string): string {
     .join("/");
 }
 
-/** Whether two ref names could be the same file, or one a folder holding the other. */
 function refNamesCollide(a: string, b: string): boolean {
   const [x, y] = [foldRefName(a), foldRefName(b)];
   return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
@@ -285,7 +276,6 @@ async function checkedOutBranches(repoPath: string): Promise<string[]> {
     .map((line) => line.slice("branch ".length));
 }
 
-/** `read()`'s result, or null when the path is not there. */
 function ifPresent<T>(read: () => T): T | null {
   try {
     return read();
@@ -317,7 +307,6 @@ async function rebaseOrBisectInProgress(repoPath: string): Promise<boolean> {
   );
 }
 
-/** The first of `names` that no branch or checkout, whatever its case, could be confused with. */
 async function firstFreeBranchName(repoPath: string, names: string[]): Promise<string | null> {
   const taken = [
     ...(await readBranches(repoPath)).map((branch) => branch.name),
@@ -358,10 +347,6 @@ export async function readAcceptedRefState(input: {
     : "present";
 }
 
-/**
- * Creates `ref` at `commit` with the candidate's receipt; false if anything already sits there.
- * Never overwrites.
- */
 async function createBranch(input: {
   repoPath: string;
   ref: string;
@@ -401,7 +386,6 @@ async function createBranch(input: {
   }
 }
 
-/** The names an accepted branch may take, in order: rakazo/<slug>, then -2 up to -20. */
 export function acceptedBranchNames(slug: string): string[] {
   const first = `${BRANCH_NAMESPACE}/${slug}`;
   return Array.from({ length: MAX_BRANCH_NAMES }, (_, index) =>
@@ -422,12 +406,6 @@ async function noFreeBranchName(repoPath: string): Promise<ClientError> {
   );
 }
 
-/**
- * Makes sure this acceptance's branch exists at `commit` and returns its name. Keeps `ref`, the
- * name already recorded, while that branch is provably ours or the name is still free; otherwise
- * takes the next free name from `names`, handing it to `record` before creating it.
- * Never overwrites or adopts a branch it cannot prove this candidate's accept made.
- */
 export async function placeAcceptedBranch(input: {
   repoPath: string;
   names: readonly string[];
@@ -461,7 +439,6 @@ export async function placeAcceptedBranch(input: {
   }
 }
 
-/** Deletes `ref` only while it is provably the branch this candidate's accept made and unused. */
 export async function deleteAcceptedBranch(input: {
   repoPath: string;
   ref: string;

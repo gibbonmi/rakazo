@@ -62,7 +62,6 @@ function readAcceptReceipts(filePath: string): Record<string, AcceptReceipt> {
   return AcceptReceiptsSchema.parse(JSON.parse(readFileSync(filePath, "utf8")));
 }
 
-/** Saves the receipt durably before the operation acts, so no replay can act again. */
 function writeAcceptReceipt(filePath: string, operationKey: string, receipt: AcceptReceipt) {
   const receipts = { ...readAcceptReceipts(filePath), [operationKey]: receipt };
   const dir = path.dirname(filePath);
@@ -90,7 +89,6 @@ function writeAcceptReceipt(filePath: string, operationKey: string, receipt: Acc
 interface AcceptanceChange {
   task: AuthorizedDevTask;
   candidate: DevTaskCandidate;
-  /** Writes the candidate's acceptance record while the writer lease is still held. */
   save: (data: {
     acceptedRef: string | null;
     acceptedCommit: string | null;
@@ -99,10 +97,6 @@ interface AcceptanceChange {
   lease: HeldLease;
 }
 
-/**
- * Runs `change` under the task's writer lease; it returns whether it changed anything. A key
- * seen before returns the task as it is, so an old accept or undo replayed later does nothing.
- */
 async function changeAcceptance(
   deps: DevWorkspaceDeps,
   actor: WorkspaceActor,
@@ -146,9 +140,8 @@ async function changeAcceptance(
 }
 
 /**
- * Puts the task's current change on a new branch in the person's repository. The commit is
- * built first and the branch name recorded as pending (`acceptedAt` null) before the branch is
- * created, so a retry finishes the same acceptance instead of starting another.
+ * The commit and branch name are recorded as pending before the branch is created, so a retry
+ * while this change is still the task's current one reuses them instead of starting another.
  */
 export async function acceptDevTaskCandidate(
   deps: DevWorkspaceDeps,
@@ -225,7 +218,6 @@ export async function acceptDevTaskCandidate(
   });
 }
 
-/** Removes the branch that accepting this change made, if nobody has built on it. */
 export async function undoDevTaskAccept(
   deps: DevWorkspaceDeps,
   actor: WorkspaceActor,

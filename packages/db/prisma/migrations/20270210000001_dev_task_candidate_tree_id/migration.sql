@@ -1,2 +1,2 @@
--- Additive: the Git tree a development task candidate was captured as; null for older candidates.
+-- Null for candidates captured before this release; accept refuses those.
 ALTER TABLE "dev_task_candidates" ADD COLUMN "treeId" TEXT;

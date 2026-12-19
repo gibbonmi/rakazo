@@ -1782,7 +1782,6 @@ describePostgres(
       expect(git("status", "--porcelain")).toBe("");
     });
 
-    /** A task with one reviewed change in a fresh repository, for the accept failure tests. */
     async function acceptFixture(name: string) {
       const { ownerActor, bot } = await seedSpaceAndBot();
       const { repoPath, head } = createTempRepo(rootTmp, name);
@@ -1841,7 +1840,10 @@ describePostgres(
       };
     }
 
-    /** Makes every write of this candidate's row fail unless `allowed` holds, until restored. */
+    /**
+     * Fails each write of this candidate's row that `allowed` rejects, until restored, so accept or
+     * undo can be stopped after its Git change and before its record of it.
+     */
     async function failCandidateWrites(candidateId: string, allowed: string) {
       expect(candidateId).toMatch(/^[a-z0-9]+$/);
       const owner = createDb(process.env.DATABASE_MIGRATION_URL!);
@@ -1895,7 +1897,6 @@ describePostgres(
       });
       expect(branches()).toBe(branch);
 
-      // A recorded commit that Git no longer has is built again from the start.
       await fixture.undo("undo-1");
       await runAsSystem("lose the pending commit", () =>
         system.devTaskCandidate.update({
@@ -2032,7 +2033,6 @@ describePostgres(
 
       await expect(fixture.undo("accept-2")).rejects.toThrow(/already used/);
 
-      // The person merges and deletes the branch: still accepted, now gone, never recreated.
       fixture.git("update-ref", "-d", branch);
       const merged = await client.devWorkspace.tasks.get({ taskId: task.id });
       expect(merged.acceptedRef).toBe(branch);
@@ -2066,12 +2066,10 @@ describePostgres(
       const branch = "refs/heads/rakazo/add-petabyte-formatting";
       const theirs = (name: string) => git("reflog", "show", "--format=%gs", name);
 
-      // Accept makes the branch, then cannot record that it finished.
       let restore = await failCandidateWrites(candidate.id, '"acceptedAt" IS NULL');
       await expect(fixture.accept("accept-1")).rejects.toThrow();
       await restore();
       const commit = git("rev-parse", branch);
-      // The person replaces it with a branch of their own at the same commit.
       git("update-ref", "-d", branch, commit);
       git("branch", "rakazo/add-petabyte-formatting", commit);
       const replayed = await fixture.accept("accept-1");
@@ -2087,7 +2085,6 @@ describePostgres(
       expect(git("rev-parse", branch)).toBe(commit);
       expect(theirs(branch)).toMatch(/^branch: Created from/);
 
-      // A new accept leaves their branch and finishes on the next name.
       const accepted = await fixture.accept("accept-2");
       expect(accepted.activeCandidate).toMatchObject({
         acceptedRef: `${branch}-2`,
@@ -2096,7 +2093,6 @@ describePostgres(
       });
       expect(branches()).toBe(`${branch}\n${branch}-2`);
 
-      // Undo deletes its branch, then cannot record that it did.
       restore = await failCandidateWrites(candidate.id, '"acceptedRef" IS NOT NULL');
       await expect(fixture.undo("undo-1")).rejects.toThrow();
       await restore();

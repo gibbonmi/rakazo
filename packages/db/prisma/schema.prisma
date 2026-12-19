@@ -4392,7 +4392,7 @@ model DevTaskCandidate {
   summary             String?
   operationKey        String?
   artifactId          String?
-  /// The branch, commit and time of the person's accept; all null until then and after undo.
+  /// The person's accept. A branch and commit without a time: accepting began and did not finish.
   acceptedRef         String?
   acceptedCommit      String?
   acceptedAt          DateTime?

@@ -160,7 +160,6 @@ export const DevTaskCandidateSchema = z.object({
   summary: z.string().nullable(),
   operationKey: z.string().nullable(),
   artifactId: Id.nullable(),
-  /** The branch this change was accepted into, with its commit and time. */
   acceptedRef: z.string().nullable().default(null),
   acceptedCommit: z.string().nullable().default(null),
   /** Null with a ref and commit: accepting began and made this branch, but did not finish. */
@@ -245,7 +244,6 @@ export const DevTaskSummarySchema = z.object({
   hasPendingApproval: z.boolean(),
   latestCheckStatus: DevCheckStatusSchema.nullable(),
   changedFileCount: z.number().int().nonnegative(),
-  /** The branch the active candidate was accepted into. */
   acceptedRef: z.string().nullable().default(null),
   archivedAt: z.string().nullable(),
   createdAt: z.string(),

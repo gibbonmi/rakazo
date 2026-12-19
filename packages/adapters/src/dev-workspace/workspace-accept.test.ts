@@ -49,7 +49,6 @@ const SLUG = "add-a-thing";
 const CANDIDATE_ID = "candidate-1";
 const BRANCH = `refs/heads/rakazo/${SLUG}`;
 
-/** A person's repository with a task worktree holding one edit, one new file and one deletion. */
 async function setup(edit?: (worktree: string) => void) {
   const root = mkdtempSync(path.join(os.tmpdir(), "rakazo-accept-"));
   tempDirs.push(root);
@@ -91,7 +90,6 @@ async function setup(edit?: (worktree: string) => void) {
   return { root, repoPath, worktree, head, candidate };
 }
 
-/** Accept's Git steps; `pending` is an acceptance already recorded, as a retry finds it. */
 async function accept(
   candidate: Parameters<typeof buildAcceptedCommit>[0],
   pending?: { ref: string; commit: string },
@@ -118,7 +116,6 @@ const refs = (repoPath: string) =>
 describe("accepting a task change into the person's repository", () => {
   it("creates one commit on the base with exactly the candidate's tree and touches nothing else", async () => {
     const { root, repoPath, worktree, head, candidate } = await setup();
-    // The person's own half-finished work, staged and unstaged.
     writeFileSync(path.join(repoPath, "staged.txt"), "staged\n");
     git(repoPath, ["add", "staged.txt"]);
     writeFileSync(path.join(repoPath, "src/a.txt"), "their edit\n");
@@ -161,7 +158,6 @@ describe("accepting a task change into the person's repository", () => {
     expect(await accept(candidate, first)).toEqual({ ...first, recorded: [] });
     expect(refs(repoPath)).toBe(after);
 
-    // Recorded, but the person took the name before the branch was made.
     const later = await buildAcceptedCommit({ ...candidate, date: new Date("2026-02-03Z") });
     expect(later).not.toBe(first.commit);
     git(repoPath, ["branch", `rakazo/${SLUG}-2`, later]);
@@ -292,7 +288,6 @@ describe("accepting a task change into the person's repository", () => {
 
     await deleteAcceptedBranch({ repoPath, ref, commit, candidateId: CANDIDATE_ID });
     expect(refs(repoPath)).toBe(before);
-    // Already gone, so there is nothing left to do.
     await deleteAcceptedBranch({ repoPath, ref, commit, candidateId: CANDIDATE_ID });
     expect(refs(repoPath)).toBe(before);
   });
@@ -317,14 +312,12 @@ describe("accepting a task change into the person's repository", () => {
       deleteAcceptedBranch({ repoPath, ...target, candidateId: CANDIDATE_ID });
     await undo(first);
 
-    // The person makes a branch of the same name at the same commit.
     git(repoPath, ["branch", `rakazo/${SLUG}`, first.commit]);
     const second = await accept(candidate);
     expect(second.ref).toBe(`${BRANCH}-2`);
     await expect(undo(first)).rejects.toThrow(`git branch -D rakazo/${SLUG}`);
     expect(git(repoPath, ["rev-parse", BRANCH])).toBe(first.commit);
 
-    // Moved away and back, the branch carries the person's history.
     git(repoPath, ["update-ref", `${BRANCH}-2`, head]);
     git(repoPath, ["update-ref", `${BRANCH}-2`, second.commit]);
     await expect(undo(second)).rejects.toThrow("cannot prove");
