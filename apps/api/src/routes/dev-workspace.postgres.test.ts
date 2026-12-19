@@ -1287,6 +1287,27 @@ describePostgres(
       await expectPhase(taskId, "check_interrupted");
     });
 
+    it("settles a check an earlier writer left running when the next writer takes the task, and says so", async () => {
+      const { taskId, candidate, client, project, recordCheck, check } = await seedChangedTask();
+      await recordCheck(taskId, candidate.id, "patch-whitespace", "running");
+
+      const whenTold: { phase?: string; latestCheckStatus?: string | null }[] = [];
+      const changes = vi.spyOn(events, "publishSpaceChange").mockImplementation(async () => {
+        const [listed] = await client.devWorkspace.tasks.list({ projectId: project.id });
+        whenTold.push({ phase: listed?.phase, latestCheckStatus: listed?.latestCheckStatus });
+      });
+      try {
+        await check(taskId, candidate.id);
+      } finally {
+        changes.mockRestore();
+      }
+      expect(whenTold).toEqual([
+        { phase: "check_interrupted", latestCheckStatus: "interrupted" },
+        { phase: "checking", latestCheckStatus: "running" },
+        { phase: "changed", latestCheckStatus: "passed" },
+      ]);
+    });
+
     it("hands the turn to the same side as the task chat for every mix of runs", async () => {
       const ctx = await seedTaskList();
       const { client, createTask, taskRow, ownerActor, bot, space } = ctx;

@@ -1,6 +1,6 @@
 import type { Prisma } from "@rakazo/db";
 import type { DevWorkspaceDeps } from "./workspace-service-shared.js";
-import { isTaskWriterActive } from "./workspace-service-shared.js";
+import { isTaskWriterActive } from "./workspace-task-writer.js";
 
 type CheckTarget = { taskId: string } | { checkId: string };
 
@@ -39,6 +39,17 @@ async function markInterrupted(
 // Explicit workspace recovery holds the writer lease and publishes after commit.
 export async function interruptRunningChecks(tx: Prisma.TransactionClient, taskId: string) {
   await markInterrupted(tx, await runningChecks(tx, { taskId }));
+}
+
+export async function interruptChecksLeftByEarlierWriter(
+  deps: Pick<DevWorkspaceDeps, "prisma" | "events">,
+  taskId: string,
+) {
+  const changedSpaceId = await markInterrupted(
+    deps.prisma,
+    await runningChecks(deps.prisma, { taskId }),
+  );
+  if (changedSpaceId) await deps.events?.publishSpaceChange?.(changedSpaceId, "projects");
 }
 
 export async function recoverOrphanedChecks(
