@@ -16,7 +16,18 @@ export function taskPhases(source) {
     );
   }
   const entries = list[1].split(",").map((entry) => entry.trim());
-  return entries.filter(Boolean).map((entry) => {
+  if (entries.at(-1) === "") entries.pop();
+  if (entries.length === 0) {
+    throw new Error(
+      `DEV_TASK_PHASES in ${PHASES_FILE} names no phase: list every phase the server names.`,
+    );
+  }
+  if (entries.includes("")) {
+    throw new Error(
+      `DEV_TASK_PHASES in ${PHASES_FILE} has an empty entry between two commas: remove the extra comma.`,
+    );
+  }
+  return entries.map((entry) => {
     const name = /^"(\w+)"$/.exec(entry);
     if (!name) {
       throw new Error(
@@ -82,7 +93,6 @@ export function galleryMapsPhases(source) {
   return false;
 }
 
-/** Each sample task's key, and the phase it passes first to `fixture` (null when it passes none). */
 export function fixturePhases(source) {
   const { body, from } = topLevel(
     stripCommentsAndStrings(source),

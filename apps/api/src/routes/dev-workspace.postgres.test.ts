@@ -12,14 +12,18 @@ import {
   createWorkspaceCheckRecoveryHandler,
   GraphileJobPublisher,
   InMemoryJobQueue,
+  readThreadTurns,
   returnHelperOutcome,
   runDevTaskCheck,
   SpaceMemoryProviderResolver,
 } from "@rakazo/adapters";
-import type { Actor, DevTaskPhase, RunStatus } from "@rakazo/contracts";
+import type { Actor, DevRecoveryAction, DevTaskPhase } from "@rakazo/contracts";
+import { RunStatus } from "@rakazo/contracts";
 import {
   BACKGROUND_HELPER_TRIGGER,
   HELPER_RESULT_TRIGGER,
+  isRunWaitingOnUser,
+  isRunWorking,
   isTerminal,
   pollUntil,
 } from "@rakazo/core";
@@ -416,7 +420,6 @@ describePostgres(
         (
           await client.devWorkspace.tasks.list({ projectId: project.id, includeArchived: true })
         ).find((task) => task.id === taskId)?.phase;
-      /** Opening the task reconciles its workspace, so its list row is read after. */
       const phases = async (taskId: string) => {
         const { phase: detail } = await client.devWorkspace.tasks.get({ taskId });
         return { list: await listed(taskId), detail };
@@ -506,7 +509,6 @@ describePostgres(
         const { workspacePath } = await taskRow(taskId);
         writeFileSync(path.join(workspacePath!, "src/formatter.mjs"), "// changed by hand\n");
       };
-      /** Each signal `work` sends, with the task's stored status when it is sent. */
       const signalsDuring = async (taskId: string, work: () => Promise<unknown>) => {
         const sent: [string, string][] = [];
         const changes = vi
@@ -542,7 +544,7 @@ describePostgres(
       };
     }
 
-    const cleanEdit = "export const formatSize = (bytes) => `${bytes} B`;\n";
+    const cleanEdit = 'export const formatSize = (bytes) => bytes + " B";\n';
 
     it("names a task's phase the same in its list row and on its page through a first change", async () => {
       const { createTask, phases, expectPhase, savePlan, approve, edit, check, send, settleRun } =
@@ -614,7 +616,6 @@ describePostgres(
       await client.devWorkspace.tasks.archive({ taskId: archived, archived: true });
       await expectPhase(archived, "archived");
       await settleRun(archived, "cancelled");
-      // Archiving withdrew the write approval: the person has to allow the change again.
       await client.devWorkspace.tasks.archive({ taskId: archived, archived: false });
       await expectPhase(archived, "plan_ready");
 
@@ -641,7 +642,6 @@ describePostgres(
       expect((await check(passedOnOldChange, oldChange.id)).status).toBe("passed");
       await expectPhase(passedOnOldChange, "stopped");
 
-      /** A change whose check failed, then plan v2 approved for one operation. */
       const failedThenRevised = async (operation: "workspace.write" | "workspace.check") => {
         const taskId = await createTask(`Failed check, then v2 for ${operation}`);
         await savePlan(taskId);
@@ -658,7 +658,6 @@ describePostgres(
       await expectPhase(await failedThenRevised("workspace.check"), "changed");
       const revisedToWrite = await failedThenRevised("workspace.write");
       await expectPhase(revisedToWrite, "stopped");
-      // An edit that fails after using the write approval leaves plan v2 still not carried out.
       await expect(edit(revisedToWrite, 2, "x\n", "ignored.log")).rejects.toThrow(
         /ignored by Git/i,
       );
@@ -676,7 +675,6 @@ describePostgres(
         await approve(twoChecks, "workspace.check");
         const candidate = await edit(twoChecks, 1, cleanEdit);
         await ctx.recordCheck(twoChecks, candidate.id, "test", status);
-        // Reading the task finds a `running` check with no writer behind it and interrupts it.
         await expectPhase(twoChecks, phase);
         await check(twoChecks, candidate.id);
         await expectPhase(twoChecks, phase);
@@ -700,7 +698,6 @@ describePostgres(
       await expectPhase(approvedAfterFailure, "stopped");
     });
 
-    /** A task with a change under approved plan v1, both operations approved. */
     async function seedChangedTask(overrides: Parameters<typeof makeClient>[1] = {}) {
       const ctx = await seedTaskList(overrides);
       const taskId = await ctx.createTask("A change");
@@ -744,10 +741,8 @@ describePostgres(
       );
       expect(undone).toEqual([]);
 
-      // Another write lands on disk while the edit holds the task, so undoing the edit cannot
-      // bring the files back to the change.
       const { workspacePath } = await taskRow(taskId);
-      const concurrentWrite = db.prisma.$extends({
+      const prismaThatWritesDuringTheEdit = db.prisma.$extends({
         query: {
           devTask: {
             async update({ args, query }) {
@@ -760,7 +755,7 @@ describePostgres(
           },
         },
       });
-      const racing = makeClient(ownerActor, { prisma: concurrentWrite });
+      const racing = makeClient(ownerActor, { prisma: prismaThatWritesDuringTheEdit });
       const interrupted = await signalsDuring(taskId, () =>
         expect(
           racing.devWorkspace.workspace.applyEdit({
@@ -783,7 +778,6 @@ describePostgres(
       });
       const sent: string[] = [];
       const changes = vi.spyOn(events, "publishSpaceChange").mockImplementation(async () => {
-        // The files change once the check is recorded as running, before the runner packs them.
         if (sent.length === 0) await editOnDisk(taskId);
         const checks = await runAsSystem("read the task's checks", () =>
           system.devTaskCheck.findMany({ where: { taskId }, select: { status: true } }),
@@ -867,7 +861,6 @@ describePostgres(
       expect((await check(taskId, candidate.id)).status).toBe("passed");
       expect((await check(taskId, candidate.id, "test")).status).toBe("passed");
       await expectPhase(taskId, "verified");
-      // The same test, run where Node is missing, fails.
       const withoutNode = makeClient(ownerActor, { workspaceCheckImage: NO_NODE_IMAGE });
       const rerun = await withoutNode.devWorkspace.checks.run({
         taskId,
@@ -878,6 +871,514 @@ describePostgres(
       expect(rerun.status).toBe("failed");
       await expectPhase(taskId, "check_failed");
     });
+
+    it("tells task lists about a restore whose workspace read then fails", async () => {
+      const { taskId, client, ownerActor, signalsDuring, taskRow } = await seedChangedTask();
+      await client.devWorkspace.tasks.archive({ taskId, archived: true });
+      let restored = false;
+      const failingRead = db.prisma.$extends({
+        query: {
+          devTask: {
+            async update({ args, query }) {
+              const result = await query(args);
+              if (args.data.archivedAt === null) restored = true;
+              return result;
+            },
+            async findFirst({ args, query }) {
+              if (!restored) return query(args);
+              restored = false;
+              throw new Error("The database went away");
+            },
+          },
+        },
+      });
+      const restoring = makeClient(ownerActor, { prisma: failingRead });
+      const sent = await signalsDuring(taskId, () =>
+        expect(restoring.devWorkspace.tasks.archive({ taskId, archived: false })).rejects.toThrow(),
+      );
+      expect(sent).toEqual([["projects", "planning"]]);
+      expect((await taskRow(taskId)).archivedAt).toBeNull();
+    });
+
+    it("tells task lists about a recovery whose receipt cannot be written after it committed", async () => {
+      const { taskId, client, editOnDisk, signalsDuring, taskRow } = await seedChangedTask();
+      await editOnDisk(taskId);
+      expect((await client.devWorkspace.tasks.get({ taskId })).status).toBe("drifted");
+      const { workspacePath } = await taskRow(taskId);
+      mkdirSync(path.join(path.dirname(workspacePath!), ".recovery-ops.json"));
+      const sent = await signalsDuring(taskId, () =>
+        expect(
+          client.devWorkspace.workspace.recover({
+            taskId,
+            action: "capture_drift",
+            operationKey: `capture:${randomUUID()}`,
+          }),
+        ).rejects.toThrow(),
+      );
+      expect(sent).toEqual([["projects", "review"]]);
+    });
+
+    it.each<{
+      action: DevRecoveryAction;
+      before: string;
+      writes: (data: Record<string, unknown>) => boolean;
+    }>([
+      {
+        action: "capture_drift",
+        before: "drifted",
+        writes: (data) => typeof data.activeCandidateId === "string",
+      },
+      {
+        action: "clear_interruption",
+        before: "interrupted",
+        writes: (data) => data.activeOperationKey === null,
+      },
+      {
+        action: "reset_to_base",
+        before: "review",
+        writes: (data) => "workspaceGeneration" in data,
+      },
+    ])(
+      "does not tell task lists about a $action recovery that was rolled back",
+      async ({ action, before, writes }) => {
+        const { taskId, client, editOnDisk, ownerActor, signalsDuring, taskRow } =
+          await seedChangedTask();
+        if (action === "capture_drift") {
+          await editOnDisk(taskId);
+          await client.devWorkspace.tasks.get({ taskId });
+        }
+        if (action === "clear_interruption") {
+          await runAsSystem("an edit ended mid-write", () =>
+            system.devTask.update({ where: { id: taskId }, data: { status: "interrupted" } }),
+          );
+        }
+        let rolledBack = false;
+        const rollback = db.prisma.$extends({
+          query: {
+            devTask: {
+              async update({ args, query }) {
+                const result = await query(args);
+                if (!rolledBack && writes(args.data as Record<string, unknown>)) {
+                  rolledBack = true;
+                  throw new Error("The commit failed");
+                }
+                return result;
+              },
+            },
+          },
+        });
+        const failing = makeClient(ownerActor, { prisma: rollback });
+        const sent = await signalsDuring(taskId, () =>
+          expect(
+            failing.devWorkspace.workspace.recover({
+              taskId,
+              action,
+              operationKey: `${action}:${randomUUID()}`,
+            }),
+          ).rejects.toThrow("The commit failed"),
+        );
+        expect(rolledBack).toBe(true);
+        expect(sent).toEqual([]);
+        expect((await taskRow(taskId)).status).toBe(before);
+      },
+    );
+
+    it("does not tell task lists about a recovery refused for another Space's task", async () => {
+      const { taskId, signalsDuring } = await seedChangedTask();
+      const stranger = await seedTaskList();
+      const sent = await signalsDuring(taskId, () =>
+        expect(
+          stranger.client.devWorkspace.workspace.recover({
+            taskId,
+            action: "reset_to_base",
+            operationKey: `reset:${randomUUID()}`,
+          }),
+        ).rejects.toThrow(),
+      );
+      expect(sent).toEqual([]);
+    });
+
+    it("does not tell task lists about a check interruption that was rolled back", async (test) => {
+      if (!hasLocalDockerImage(LOCAL_CHECK_IMAGE)) test.skip();
+      const { taskId, candidate, editOnDisk, ownerActor } = await seedChangedTask({
+        workspaceCheckImage: LOCAL_CHECK_IMAGE,
+      });
+      let failCommit = true;
+      const rollback = db.prisma.$extends({
+        query: {
+          devTaskCheck: {
+            async updateMany({ args, query }) {
+              const result = await query(args);
+              if (failCommit && args.data.status === "interrupted") {
+                failCommit = false;
+                throw new Error("The commit failed");
+              }
+              return result;
+            },
+          },
+        },
+      });
+      const failing = makeClient(ownerActor, {
+        workspaceCheckImage: LOCAL_CHECK_IMAGE,
+        prisma: rollback,
+      });
+      const sent: string[] = [];
+      const changes = vi.spyOn(events, "publishSpaceChange").mockImplementation(async () => {
+        if (sent.length === 0) await editOnDisk(taskId);
+        const checks = await runAsSystem("read the task's checks", () =>
+          system.devTaskCheck.findMany({ where: { taskId }, select: { status: true } }),
+        );
+        sent.push(checks.map((row) => row.status).join());
+      });
+      try {
+        await expect(
+          failing.devWorkspace.checks.run({
+            taskId,
+            candidateId: candidate.id,
+            checkName: "test",
+            operationKey: `check:${randomUUID()}`,
+          }),
+        ).rejects.toThrow();
+      } finally {
+        changes.mockRestore();
+      }
+      expect(failCommit).toBe(false);
+      expect(sent).toEqual(["running"]);
+    });
+
+    const workerLease = { leaseOwner: "test-worker", leaseFence: 1 };
+
+    const takeRunAsWorker = (runId: string) =>
+      runAsSystem("a worker takes the run", async () => {
+        await system.run.update({
+          where: { id: runId },
+          data: {
+            status: "running",
+            ...workerLease,
+            leaseExpiresAt: new Date(Date.now() + 60_000),
+          },
+        });
+        return system.attempt.create({ data: { runId, fence: 1, status: "running" } });
+      });
+
+    const askPerson = async (
+      run: { id: string; spaceId: string; botId: string; threadId: string },
+      requestThreadId?: string,
+    ) => {
+      const attempt = await takeRunAsWorker(run.id);
+      const paused = await runAsSystem("the agent asks the person", () =>
+        events.pauseRunForInput({
+          spaceId: run.spaceId,
+          threadId: run.threadId,
+          ...(requestThreadId ? { requestThreadId } : {}),
+          botId: run.botId,
+          runId: run.id,
+          attemptId: attempt.id,
+          ...workerLease,
+          blocks: [{ kind: "ask", text: "Which file should change?", status: "pending" }],
+        }),
+      );
+      expect(paused).not.toBe(false);
+    };
+
+    const startHelper = (
+      ctx: Awaited<ReturnType<typeof seedSpaceAndBot>>,
+      cardThreadId: string,
+      status: RunStatus,
+      delegatedFromRunId?: string,
+    ) =>
+      runAsSystem("start a background helper", async () => {
+        const card = await createThreadMessage(db.prisma, {
+          threadId: cardThreadId,
+          botId: ctx.bot.id,
+          role: "bot",
+          blocks: [
+            {
+              kind: "subagent",
+              agentId: `helper-${randomUUID()}`,
+              name: "Reviewer",
+              task: "Review formatter.mjs",
+              status: "running",
+            },
+          ],
+        });
+        const thread = await system.thread.create({
+          data: { spaceId: ctx.space.id, userId: ctx.ownerActor.userId, helperBotId: ctx.bot.id },
+        });
+        const task = await system.task.create({
+          data: {
+            spaceId: ctx.space.id,
+            botId: ctx.bot.id,
+            userId: ctx.ownerActor.userId,
+            threadId: thread.id,
+            prompt: "Review formatter.mjs",
+            status: "queued",
+          },
+        });
+        return system.run.create({
+          data: {
+            spaceId: ctx.space.id,
+            botId: ctx.bot.id,
+            userId: ctx.ownerActor.userId,
+            threadId: thread.id,
+            taskId: task.id,
+            status,
+            trigger: BACKGROUND_HELPER_TRIGGER,
+            sourceMessageId: card.id,
+            delegatedFromRunId,
+          },
+        });
+      });
+
+    const newestRun = (threadId: string) =>
+      runAsSystem("read the thread's newest run", () =>
+        system.run.findFirstOrThrow({
+          where: { threadId },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        }),
+      );
+
+    it("keeps the turn with an answered run while a newer helper result has finished", async () => {
+      const ctx = await seedChangedTask();
+      const { taskId, client, send, taskRow, expectPhase } = ctx;
+      await send(taskId, "Also label exabytes.");
+      const { threadId } = await taskRow(taskId);
+      const parent = await newestRun(threadId);
+      const helper = await startHelper(ctx, threadId, "completed", parent.id);
+      await askPerson(parent);
+      await expectPhase(taskId, "asking");
+
+      await runAsSystem("the helper's result comes back to the task chat", () =>
+        returnHelperOutcome({ prisma: db.prisma, events }, helper, {
+          status: "completed",
+          text: "Reviewed.",
+        }),
+      );
+      const result = await newestRun(threadId);
+      expect(result.trigger).toBe(HELPER_RESULT_TRIGGER);
+      await runAsSystem("the result turn finishes", () =>
+        system.run.update({
+          where: { id: result.id },
+          data: { status: "completed", completedAt: new Date() },
+        }),
+      );
+      await expectPhase(taskId, "asking");
+
+      const question = await runAsSystem("read the question card", () =>
+        system.message.findFirstOrThrow({ where: { threadId, runId: parent.id, role: "bot" } }),
+      );
+      await client.threads.answer({
+        devTaskId: taskId,
+        runId: parent.id,
+        messageId: question.id,
+        answer: "formatter",
+      });
+      expect((await client.threads.get({ devTaskId: taskId })).run?.status).toBe("queued");
+      await expectPhase(taskId, "working");
+      await runAsSystem("a worker starts the answered run", () =>
+        system.run.update({ where: { id: parent.id }, data: { status: "running" } }),
+      );
+      expect((await client.threads.get({ devTaskId: taskId })).run?.status).toBe("running");
+      await expectPhase(taskId, "working");
+    });
+
+    it("hands the turn to the person when a helper asks in the task chat", async () => {
+      const ctx = await seedChangedTask();
+      const { taskId, client, send, settleRun, taskRow, expectPhase, project } = ctx;
+      await send(taskId, "Have a helper review the change.");
+      await settleRun(taskId, "completed");
+      const { threadId } = await taskRow(taskId);
+      const helper = await startHelper(ctx, threadId, "queued");
+      await askPerson(helper, threadId);
+      expect((await client.threads.get({ devTaskId: taskId })).run?.status).toBe("waiting_input");
+      await expectPhase(taskId, "asking");
+      const listed = await client.devWorkspace.tasks.list({ projectId: project.id });
+      expect({
+        list: listed.find((task) => task.id === taskId)?.hasPendingApproval,
+        detail: (await client.devWorkspace.tasks.get({ taskId })).hasPendingApproval,
+      }).toEqual({ list: true, detail: true });
+    });
+
+    const statusAndPending = async (ctx: Awaited<ReturnType<typeof seedChangedTask>>) => {
+      const detail = await ctx.client.devWorkspace.tasks.get({ taskId: ctx.taskId });
+      const listed = await ctx.client.devWorkspace.tasks.list({ projectId: ctx.project.id });
+      return {
+        status: detail.status,
+        list: listed.find((task) => task.id === ctx.taskId)?.hasPendingApproval,
+        detail: detail.hasPendingApproval,
+      };
+    };
+
+    it("hands the turn to the person when the agent asks on a drifted task, and back on the answer", async () => {
+      const ctx = await seedChangedTask();
+      const { taskId, client, send, settleRun, taskRow, editOnDisk, expectPhase } = ctx;
+      await send(taskId, "Also label exabytes.");
+      const { threadId } = await taskRow(taskId);
+      const parent = await newestRun(threadId);
+      await askPerson(parent);
+      await editOnDisk(taskId);
+      await expectPhase(taskId, "asking");
+      expect(await statusAndPending(ctx)).toEqual({ status: "drifted", list: true, detail: true });
+
+      const question = await runAsSystem("read the question card", () =>
+        system.message.findFirstOrThrow({ where: { threadId, runId: parent.id, role: "bot" } }),
+      );
+      await client.threads.answer({
+        devTaskId: taskId,
+        runId: parent.id,
+        messageId: question.id,
+        answer: "formatter",
+      });
+      await expectPhase(taskId, "working");
+      await settleRun(taskId, "completed");
+      await expectPhase(taskId, "drifted");
+    });
+
+    it("keeps the turn with the agent while it works on a drifted task", async () => {
+      const ctx = await seedChangedTask();
+      const { taskId, send, settleRun, editOnDisk, expectPhase } = ctx;
+      await editOnDisk(taskId);
+      await expectPhase(taskId, "drifted");
+      await send(taskId, "Read the formatter again.");
+      await expectPhase(taskId, "working");
+      await settleRun(taskId, "running");
+      await expectPhase(taskId, "working");
+      expect(await statusAndPending(ctx)).toEqual({
+        status: "drifted",
+        list: false,
+        detail: false,
+      });
+      await settleRun(taskId, "completed");
+      await expectPhase(taskId, "drifted");
+    });
+
+    it("hands the turn to the same side as the task chat for every mix of runs", async () => {
+      const ctx = await seedTaskList();
+      const { client, createTask, taskRow, ownerActor, bot, space } = ctx;
+      type Seed = {
+        runs: { status: RunStatus; trigger?: string; id?: string }[];
+        helper?: { status: RunStatus; cardInTaskChat: boolean };
+        sameInstant?: boolean;
+      };
+      const one = (status: RunStatus, trigger?: string) => ({ status, trigger });
+      const tied = (first: RunStatus, second: RunStatus): Seed => {
+        const id = randomUUID();
+        return {
+          runs: [
+            { status: first, id: `${id}-a` },
+            { status: second, id: `${id}-b` },
+          ],
+          sameInstant: true,
+        };
+      };
+      const seeds: Record<string, Seed> = {
+        "no runs": { runs: [] },
+        ...Object.fromEntries(RunStatus.options.map((status) => [status, { runs: [one(status)] }])),
+        ...Object.fromEntries(
+          RunStatus.options.flatMap((older) =>
+            RunStatus.options.map((newer) => [
+              `${older}, then ${newer}`,
+              { runs: [one(older), one(newer)] },
+            ]),
+          ),
+        ),
+        "a helper asks in the task chat": {
+          runs: [one("completed")],
+          helper: { status: "waiting_input", cardInTaskChat: true },
+        },
+        "a helper asks in another chat": {
+          runs: [one("completed")],
+          helper: { status: "waiting_input", cardInTaskChat: false },
+        },
+        "a helper works for the task chat": {
+          runs: [one("failed")],
+          helper: { status: "running", cardInTaskChat: true },
+        },
+        "ticket work on the task chat": { runs: [one("failed"), one("running", "tickets")] },
+        "ticket work waits on the person": { runs: [one("waiting_input", "tickets")] },
+        "completed and failed at one instant, failed with the later id": tied(
+          "completed",
+          "failed",
+        ),
+        "failed and completed at one instant, completed with the later id": tied(
+          "failed",
+          "completed",
+        ),
+      };
+
+      const threads: Record<string, string> = {};
+      const tasks: Record<string, string> = {};
+      const start = Date.now() - 60_000;
+      for (const [name, seed] of Object.entries(seeds)) {
+        const taskId = await createTask(name);
+        const { threadId } = await taskRow(taskId);
+        tasks[name] = taskId;
+        threads[name] = threadId;
+        await runAsSystem("seed the task chat's runs", async () => {
+          const turn = await system.task.create({
+            data: {
+              spaceId: space.id,
+              botId: bot.id,
+              userId: ownerActor.userId,
+              threadId,
+              prompt: name,
+              status: "queued",
+            },
+          });
+          for (const [index, run] of seed.runs.entries()) {
+            const at = start + (seed.sameInstant ? 0 : index) * 1_000;
+            await system.run.create({
+              data: {
+                ...(run.id ? { id: run.id } : {}),
+                spaceId: space.id,
+                botId: bot.id,
+                userId: ownerActor.userId,
+                threadId,
+                taskId: turn.id,
+                status: run.status,
+                trigger: run.trigger ?? "user",
+                createdAt: new Date(at),
+                completedAt: isTerminal(run.status) ? new Date(at + 500) : null,
+              },
+            });
+          }
+        });
+        if (seed.helper) {
+          await startHelper(
+            ctx,
+            seed.helper.cardInTaskChat ? threadId : ctx.directThread.id,
+            seed.helper.status,
+          );
+        }
+      }
+
+      const chatTurn = (chat: Awaited<ReturnType<typeof client.threads.get>>, threadId: string) => {
+        if (chat.activeRuns?.some((run) => isRunWaitingOnUser(run.status))) return "asking";
+        if (chat.activeRuns?.some((run) => run.threadId === threadId && isRunWorking(run.status)))
+          return "working";
+        return chat.run?.status === "failed" ? "failed" : "idle";
+      };
+      const turns = await runAsTenant(ownerActor, () =>
+        readThreadTurns(
+          db.prisma,
+          Object.values(threads).map((threadId) => ({ threadId, botId: bot.id })),
+        ),
+      );
+      const chat: Record<string, string> = {};
+      const phase: Record<string, string | undefined> = {};
+      for (const [name, threadId] of Object.entries(threads)) {
+        chat[name] = chatTurn(await client.threads.get({ devTaskId: tasks[name]! }), threadId);
+        phase[name] = turns.get(threadId)?.kind;
+      }
+      expect(phase).toEqual(chat);
+      expect([
+        phase["completed and failed at one instant, failed with the later id"],
+        phase["failed and completed at one instant, completed with the later id"],
+      ]).toEqual(["failed", "idle"]);
+      expect(new Set(Object.values(chat))).toEqual(
+        new Set(["asking", "working", "failed", "idle"]),
+      );
+    }, 180_000);
 
     it("retains a shared repository and the other member's task when a creator leaves", async () => {
       const { ownerActor, teammateActor, bot } = await seedSpaceAndBot();
