@@ -185,12 +185,10 @@ export type WebColorTokens = ColorTokens & {
 };
 
 /**
- * Web and Electron values for the tokens they draw differently from the palettes above, which
- * follow the iOS system design for mobile. Mobile reads `darkTokens` / `lightTokens`; web reads
- * `tokens.css`, rendered from these merged palettes. Surfaces are opaque; text, borders, hover
- * and selection are the ink at an opacity, so they read the same on every surface.
+ * The palette for content that is not the app's chrome: bot-built pages (Page Kit), an installed
+ * page's app manifest, the mobile page viewer and lifecycle emails.
  */
-export const webDarkOverrides = {
+const pageDarkOverrides = {
   background: "#0A0A0A",
   dialog: "#161616",
   foreground: "#F5F5F5",
@@ -232,7 +230,7 @@ export const webDarkOverrides = {
   scrollbarHover: "#F5F5F580",
 } as const satisfies Partial<WebColorTokens>;
 
-export const webLightOverrides = {
+const pageLightOverrides = {
   background: "#FFFFFF",
   foreground: "#1C1C1C",
   card: "#F2F2F2",
@@ -271,8 +269,150 @@ export const webLightOverrides = {
   scrollbarHover: "#1C1C1C85",
 } as const satisfies Partial<WebColorTokens>;
 
-export const webDarkTokens: WebColorTokens = { ...darkTokens, ...webDarkOverrides };
-export const webLightTokens: WebColorTokens = { ...lightTokens, ...webLightOverrides };
+export const pageDarkTokens: WebColorTokens = { ...darkTokens, ...pageDarkOverrides };
+export const pageLightTokens: WebColorTokens = { ...lightTokens, ...pageLightOverrides };
+
+/**
+ * The one purple of web and Electron, light to deep. Every web token that is purple comes from
+ * here; `scripts/checks/web-contrast.test.mjs` holds the contrast and distinctness of the result.
+ */
+export const purpleRamp = {
+  50: "#F6F6FF",
+  100: "#ECEAFE",
+  200: "#DBD7FD",
+  300: "#C9C3F9",
+  400: "#BCB4F4",
+  500: "#9D91E2",
+  600: "#8374C9",
+  700: "#695AAA",
+  800: "#504386",
+  900: "#382F60",
+  950: "#262141",
+} as const;
+
+/**
+ * The app's chrome on web and Electron: values for the tokens it draws differently from
+ * `darkTokens` / `lightTokens`, which follow the iOS system design for mobile. Web reads
+ * `tokens.css`, rendered from these merged palettes. Dark is light purple on medium-dark gray
+ * with a dark label on the purple; light keeps white surfaces and uses the deep step of the same
+ * purple for the fill, text and edges, with a white label on it.
+ * Surfaces are opaque; text, borders, hover and selection are the ink at an opacity, so one value
+ * serves every surface. `scripts/checks/web-contrast.mjs` holds each to its floor per surface.
+ */
+export const webDarkOverrides = {
+  // The main action's purple fill and the ink on it.
+  primary: purpleRamp[400],
+  primaryHover: purpleRamp[300],
+  primaryDisabled: `${purpleRamp[400]}33`,
+  primaryForeground: "#1D1B2A",
+  // Working is shown by motion, not by a hue.
+  statusWorking: "#F4F3F8",
+
+  background: "#333237",
+  dialog: "#3F3F44",
+  foreground: "#F4F3F8",
+  card: "#3F3F44",
+  cardForeground: "#F4F3F8",
+  popover: "#3F3F44",
+  popoverForeground: "#F4F3F8",
+  secondary: "#F4F3F814",
+  secondaryForeground: "#F4F3F8",
+  chatUser: "#4C4C51",
+  chatUserForeground: "#F4F3F8",
+  muted: "#3F3F44",
+  mutedForeground: "#F4F3F8C8",
+  faintForeground: "#F4F3F89A",
+  accent: "#F4F3F81A",
+  accentForeground: "#F4F3F8",
+  destructive: "#FF9B96",
+  destructiveFill: "#CF2B35",
+  border: "#F4F3F81A",
+  input: "#F4F3F838",
+  ring: purpleRamp[400],
+  sidebar: "#26262A",
+  sidebarForeground: "#F4F3F8",
+  sidebarBorder: "#F4F3F80F",
+  sidebarAccent: "#F4F3F814",
+  sidebarAccentForeground: "#F4F3F8",
+  link: purpleRamp[400],
+  success: "#23C573",
+  warning: "#F49628",
+  unread: "#4D9BFF",
+  workingDot: "#0E9F5A",
+  overlay: "#000000B2",
+  scrollbar: "#F4F3F838",
+  scrollbarHover: "#F4F3F880",
+} as const satisfies Partial<WebColorTokens>;
+
+export const webLightOverrides = {
+  // The main action's purple fill and the ink on it. No fill takes a dark label at 4.5:1 and also
+  // reads 3:1 beside a quiet button, so a pale fill could not mark a pressed button or today's
+  // date; the deep step can.
+  primary: purpleRamp[800],
+  primaryHover: purpleRamp[900],
+  primaryDisabled: `${purpleRamp[800]}26`,
+  primaryForeground: "#FFFFFF",
+  // Working is shown by motion, not by a hue.
+  statusWorking: "#1C1C1C",
+
+  background: "#FFFFFF",
+  foreground: "#1C1C1C",
+  card: "#F2F2F2",
+  cardForeground: "#1C1C1C",
+  popoverForeground: "#1C1C1C",
+  secondary: "#1C1C1C0F",
+  secondaryForeground: "#1C1C1C",
+  chatUser: "#1C1C1C",
+  muted: "#F2F2F2",
+  mutedForeground: "#1C1C1CAD",
+  faintForeground: "#1C1C1CA1",
+  accent: "#1C1C1C0F",
+  accentForeground: "#1C1C1C",
+  destructive: "#AC1422",
+  destructiveFill: "#E72E3B",
+  border: "#1C1C1C1F",
+  input: "#1C1C1C3D",
+  ring: purpleRamp[800],
+  sidebar: "#F5F5F5",
+  sidebarForeground: "#1C1C1C",
+  sidebarBorder: "#1C1C1C1F",
+  sidebarAccent: "#1C1C1C14",
+  sidebarAccentForeground: "#1C1C1C",
+  link: purpleRamp[800],
+  success: "#007F45",
+  warning: "#A45D00",
+  unread: "#0B6DD3",
+  workingDot: "#10AB61",
+  overlay: "#00000080",
+  scrollbar: "#1C1C1C3D",
+  scrollbarHover: "#1C1C1C85",
+} as const satisfies Partial<WebColorTokens>;
+
+/**
+ * The logo's own colours: `logo` is its ink, `logoForeground` the bars cut into a disc of that
+ * ink, `logoPlate` the disc behind ink bars. Held apart from the palette so a palette change
+ * leaves the logo as it is.
+ */
+type ChromeColorTokens = WebColorTokens & {
+  logo: string;
+  logoForeground: string;
+  logoPlate: string;
+};
+
+export const webDarkTokens: ChromeColorTokens = {
+  ...darkTokens,
+  ...webDarkOverrides,
+  logo: "#F5F5F5",
+  logoForeground: "#121212",
+  logoPlate: "#232323",
+};
+export const webLightTokens: ChromeColorTokens = {
+  ...lightTokens,
+  ...webLightOverrides,
+  logo: "#1C1C1C",
+  logoForeground: "#FCFCFC",
+  logoPlate: "#F2F2F2",
+};
 
 /** Dark palette. Prefer `tokensForAppearance` when theme-aware. */
 export const tokens = darkTokens;
@@ -501,9 +641,17 @@ export function tokensForAppearance(appearance: ResolvedAppearance): ColorTokens
   return appearance === "light" ? lightTokens : darkTokens;
 }
 
-/** The web and Electron palette; `tokensForAppearance` is the mobile one. */
-export function webTokensForAppearance(appearance: ResolvedAppearance): WebColorTokens {
+/** The app's chrome on web and Electron; `tokensForAppearance` is the mobile one. */
+export function chromeTokensForAppearance(appearance: ResolvedAppearance): WebColorTokens {
   return appearance === "light" ? webLightTokens : webDarkTokens;
+}
+
+/**
+ * The page palette, not the chrome's. The mobile page viewer (`apps/mobile/app/page.tsx`) calls it
+ * to match a page's background.
+ */
+export function webTokensForAppearance(appearance: ResolvedAppearance): WebColorTokens {
+  return appearance === "light" ? pageLightTokens : pageDarkTokens;
 }
 
 function readStoredAppearance(storage: Pick<Storage, "getItem"> | null | undefined): string | null {
@@ -527,11 +675,14 @@ function renderBlock(selector: string, colorScheme: ResolvedAppearance, palette:
   return `${selector} {\n  color-scheme: ${colorScheme};\n${lines.join("\n")}\n  --radius: ${RADIUS};\n}`;
 }
 
-/** The CSS in `tokens.css` (web and Electron). Generated from the web palettes so both stay in sync. */
-export function renderTokensCss(): string {
+/**
+ * The custom properties of a dark and a light palette: `tokens.css` from the chrome palettes, and
+ * a bot-built page's from the page palettes.
+ */
+export function renderTokensCss(dark: WebColorTokens, light: WebColorTokens): string {
   return `${[
     "/* Generated by `pnpm --filter @rakazo/ui-tokens generate`. Edit src/index.ts instead. */",
-    renderBlock(':root,\n[data-theme="dark"]', "dark", webDarkTokens),
-    renderBlock('[data-theme="light"]', "light", webLightTokens),
+    renderBlock(':root,\n[data-theme="dark"]', "dark", dark),
+    renderBlock('[data-theme="light"]', "light", light),
   ].join("\n\n")}\n`;
 }

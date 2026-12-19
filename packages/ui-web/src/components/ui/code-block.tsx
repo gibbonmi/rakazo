@@ -168,8 +168,8 @@ const codeBlockLineVariants = cva(
     variants: {
       variant: {
         default: "",
-        added: "bg-success/10 after:text-success after:content-['+']",
-        removed: "bg-destructive/10 after:text-destructive after:content-['−']",
+        added: "bg-success/10 after:content-['+']",
+        removed: "bg-destructive/10 after:content-['−']",
         highlighted: "bg-muted text-muted-foreground",
       },
     },

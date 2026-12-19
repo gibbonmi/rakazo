@@ -1,10 +1,10 @@
 import { bestEffort } from "@rakazo/logging/best-effort";
 import type { AppearancePreference, ResolvedAppearance } from "@rakazo/ui-tokens";
 import {
+  chromeTokensForAppearance,
   normalizeAppearancePreference,
   resolveAppearance,
   UI_APPEARANCE_STORAGE_KEY,
-  webTokensForAppearance,
 } from "@rakazo/ui-tokens";
 import { createStoredPreference } from "./stored-preference";
 
@@ -40,7 +40,7 @@ export function applyResolvedAppearance(
   if (meta) {
     // The applied background, so an instance theme's color reaches the browser chrome too.
     const applied = getComputedStyle(root).getPropertyValue("--background").trim();
-    meta.setAttribute("content", applied || webTokensForAppearance(appearance).background);
+    meta.setAttribute("content", applied || chromeTokensForAppearance(appearance).background);
   }
 }
 

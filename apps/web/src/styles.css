@@ -152,8 +152,8 @@ body,
   background-color: color-mix(in oklab, var(--foreground) 18%, transparent);
 }
 [data-finding] ::highlight(rk-find-current) {
-  background-color: var(--primary);
-  color: var(--primary-foreground);
+  background-color: var(--foreground);
+  color: var(--background);
 }
 
 /* A reaction chip whose count changed (pages/shell/chat/message-reaction-chips.tsx). */

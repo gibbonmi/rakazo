@@ -1,7 +1,7 @@
 ---
 # Normative token names and roles. Values live in code; this file never copies them.
 sources:
-  colors: packages/ui-tokens/src/index.ts # webDarkTokens / webLightTokens (web, Electron); darkTokens / lightTokens (mobile)
+  colors: packages/ui-tokens/src/index.ts # webDarkTokens / webLightTokens (web, Electron chrome); pageDarkTokens / pageLightTokens (bot-built pages, emails); darkTokens / lightTokens (mobile)
   colors-css: packages/ui-tokens/src/tokens.css # generated, do not edit
   tailwind-theme: packages/ui-web/src/styles.css # @theme: type scale, radius, color utilities
   sizes: packages/ui-tokens/src/layout.ts # control and row heights, corner radii (web reads control heights through packages/ui-web/src/lib/control-size.ts)
@@ -24,7 +24,7 @@ ink:
   foreground: primary text
   muted-foreground: secondary text
   faint-foreground: tertiary text # web and desktop: at least 4.5:1 on every surface it sits on, in both themes
-  primary: the one strong action # web and desktop: a label on a purple fill is dark
+  primary: the one strong action # web and desktop: purple; the label is dark on the dark theme's light purple, white on the light theme's deep purple
   link: link text # web and desktop: see "Purple"
   ring: focus ring # web and desktop: see "Purple"
 status: [destructive, success, warning] # web and desktop: each always with an icon or a label
@@ -70,20 +70,10 @@ These need a decision from maintainers rather than a code change:
 - Light-theme `card` and `muted` are darker than `background`, the opposite of dark, where they
   are lighter. Worth a deliberate decision rather than a per-component fix.
 
-These are code that does not yet meet the roles above:
-
-- The web palettes still hold ink on near-black with a blue `link` and `ring`. The target values
-  are in the [first-change map](docs/context/first-change.md#colour).
-- Light `faint-foreground` falls below 4.5:1 on every light surface, and the light `success` and
-  `warning` inks fall below it on `card` and `sidebar`. On the target dark grays,
-  `faint-foreground`, the three status inks and `link` fall below 4.5:1 on the step above
-  background, and `destructive` also on background. The colour change darkens the failing light-theme
-  inks and lightens the failing dark-theme inks; it never drops a contrast pair from
-  `packages/ui-tokens/src/appearance.test.ts`.
-
 Tinted boxes that stay hand-built on purpose, because `Notice` (a message in a box) doesn't fit:
 
-- The account deletion container holds the final form, not just a message.
+- The account deletion container holds the final form, not just a message. It is outlined, not
+  tinted, so the delete button on it stays readable.
 - The MCP servers error wraps `ErrorNotice`, which adds a troubleshooting link.
 - The computer screen's send error is an edge-to-edge strip across the pane.
 - The composer error is an animated strip above the message box, with its own actions.
