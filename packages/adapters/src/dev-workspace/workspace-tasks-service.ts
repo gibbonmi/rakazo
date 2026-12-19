@@ -14,15 +14,10 @@ import {
   resolveBotAvatarSet,
 } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
-import type { Prisma } from "@rakazo/db";
-import {
-  assertLeaseHeld,
-  canViewBot,
-  heldLeases,
-  IsolationError,
-  isUniqueViolation,
-} from "@rakazo/db";
+import { assertLeaseHeld, canViewBot, IsolationError, isUniqueViolation } from "@rakazo/db";
 import * as z from "zod";
+import { publishTaskCandidateSnapshot } from "./workspace-candidates.js";
+import { interruptRunningChecks, recoverOrphanedChecks } from "./workspace-check-recovery.js";
 import {
   captureWorkspaceSnapshot,
   cleanBaseTreeDigest,
@@ -37,6 +32,7 @@ import {
   assertSpaceWorkspaceAccess,
   captureBotPinnedSkills,
   invalidatePendingTaskGrants,
+  isTaskWriterActive,
   mapCandidate,
   mapCheck,
   mapFeedback,
@@ -47,7 +43,6 @@ import {
   parsePinnedSkills,
   parseTaskPreferences,
   resolveEffectiveModelForTask,
-  taskWriterLeaseKey,
   withTaskWriterLease,
   workspaceRequestId,
 } from "./workspace-service-shared.js";
@@ -124,34 +119,6 @@ function computeStatusAfterClearingInterruption(input: {
   if (input.hasActiveCandidate) return "review";
   if (input.hasApprovedPlan) return "ready";
   return "planning";
-}
-
-async function reconcileOrphanedRunningChecks(
-  prisma: Prisma.TransactionClient,
-  taskId: string,
-  ownsLease = false,
-): Promise<void> {
-  const orphaned = await prisma.devTaskCheck.findMany({
-    where: { taskId, status: "running" },
-    select: { id: true, output: true },
-  });
-  if (orphaned.length === 0) return;
-  const leaseKey = taskWriterLeaseKey(taskId);
-  if (!ownsLease && (await heldLeases(prisma, [leaseKey])).has(leaseKey)) return;
-  const now = new Date();
-  for (const check of orphaned) {
-    const nextOutput = check.output.trim()
-      ? `${check.output.trim()}\n[Check interrupted before completion]`
-      : "Check was interrupted before completion.";
-    await prisma.devTaskCheck.updateMany({
-      where: { id: check.id, status: "running" },
-      data: {
-        status: "interrupted",
-        finishedAt: now,
-        output: nextOutput,
-      },
-    });
-  }
 }
 
 export async function listDevTasks(
@@ -285,10 +252,10 @@ export async function reconcileTaskWorkspace(
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
   });
-  const activeLeases = await heldLeases(deps.prisma, [taskWriterLeaseKey(task.id)]);
-  const writerLeaseHeld = activeLeases.has(taskWriterLeaseKey(task.id));
+  let writerLeaseHeld = await isTaskWriterActive(deps.prisma, task.id);
   if (!writerLeaseHeld) {
-    await reconcileOrphanedRunningChecks(deps.prisma, task.id);
+    const recovery = await recoverOrphanedChecks(deps, { taskId: task.id });
+    writerLeaseHeld = recovery === "writer-active";
   }
 
   const activeCandidate = task.activeCandidateId
@@ -667,38 +634,12 @@ export async function recoverTaskWorkspace(
         await deps.prisma.$transaction(async (tx) => {
           await assertLeaseHeld(tx, lease);
           await tx.$queryRaw`SELECT id FROM dev_tasks WHERE id = ${task.id} FOR UPDATE`;
-          await reconcileOrphanedRunningChecks(tx, task.id, true);
-          const last = await tx.devTaskCandidate.findFirst({
-            where: { taskId: task.id },
-            orderBy: { sequence: "desc" },
-            select: { sequence: true },
-          });
-          const created = await tx.devTaskCandidate.create({
-            data: {
-              spaceId: task.spaceId,
-              taskId: task.id,
-              ownerUserId: task.ownerUserId,
-              sequence: (last?.sequence ?? 0) + 1,
-              workspaceGeneration: task.workspaceGeneration,
-              planVersion: task.activePlanVersion,
-              baseCommit: task.baseCommit,
-              treeDigest: snapshot.treeDigest,
-              patchText: snapshot.patchText,
-              changedFiles: snapshot.changedFiles,
-              summary: "Captured drifted workspace changes",
-              operationKey: input.operationKey,
-            },
-          });
-          await tx.devTask.update({
-            where: { id: task.id },
-            data: {
-              activeCandidateId: created.id,
-              activeOperationKey: null,
-              interruptionReason: null,
-              status: "review",
-              lastReconciledAt: new Date(),
-              version: { increment: 1 },
-            },
+          await interruptRunningChecks(tx, task.id);
+          await publishTaskCandidateSnapshot(tx, {
+            task,
+            operationKey: input.operationKey,
+            summary: "Captured drifted workspace changes",
+            snapshot,
           });
         });
         writeRecoveryReceipt(deps.config.stateDir, task.spaceId, task.id, {
@@ -748,7 +689,7 @@ export async function recoverTaskWorkspace(
           task.id,
           `Workspace reset to generation ${nextGeneration}.`,
         );
-        await reconcileOrphanedRunningChecks(tx, task.id, true);
+        await interruptRunningChecks(tx, task.id);
         await tx.devTask.update({
           where: { id: task.id },
           data: {
@@ -789,7 +730,7 @@ export async function recoverTaskWorkspace(
       await deps.prisma.$transaction(async (tx) => {
         await assertLeaseHeld(tx, lease);
         await tx.$queryRaw`SELECT id FROM dev_tasks WHERE id = ${task.id} FOR UPDATE`;
-        await reconcileOrphanedRunningChecks(tx, task.id, true);
+        await interruptRunningChecks(tx, task.id);
         await tx.devTask.update({
           where: { id: task.id },
           data: {

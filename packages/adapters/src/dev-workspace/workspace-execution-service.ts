@@ -10,6 +10,8 @@ import { ClientError } from "@rakazo/core";
 import type { HeldLease, PrismaClient } from "@rakazo/db";
 import { assertLeaseHeld, IsolationError } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
+import type { CandidatePublication } from "./workspace-candidates.js";
+import { publishTaskCandidateSnapshot } from "./workspace-candidates.js";
 import type { FileRollbackState } from "./workspace-git.js";
 import {
   applyWorkspaceFileEdit,
@@ -19,6 +21,8 @@ import {
   restoreFileRollbackState,
   verifyLineFeedbackAnchor,
 } from "./workspace-git.js";
+import type { DevPlanOperation } from "./workspace-plan-grants.js";
+import { resolveApprovedPlanOperation } from "./workspace-plan-grants.js";
 import { assertPathInWriteScope, resolveAuthorizedRepository } from "./workspace-security.js";
 import type { DevWorkspaceDeps, WorkspaceActor } from "./workspace-service-shared.js";
 import {
@@ -64,23 +68,14 @@ async function recordEditIntent(
 async function commitCandidateEdit(
   prisma: PrismaClient,
   lease: HeldLease,
-  input: {
-    spaceId: string;
-    taskId: string;
-    ownerUserId: string;
-    workspaceGeneration: number;
-    planVersion: number;
-    baseCommit: string;
-    operationKey: string;
-    summary: string;
-    snapshot: Awaited<ReturnType<typeof captureWorkspaceSnapshot>>;
-  },
+  input: CandidatePublication,
 ) {
+  const { task } = input;
   return prisma.$transaction(async (tx) => {
     await assertLeaseHeld(tx, lease);
-    await tx.$queryRaw`SELECT id FROM dev_tasks WHERE id = ${input.taskId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM dev_tasks WHERE id = ${task.id} FOR UPDATE`;
     const latest = await tx.devTask.findUniqueOrThrow({
-      where: { id: input.taskId },
+      where: { id: task.id },
       select: {
         workspaceGeneration: true,
         activePlanVersion: true,
@@ -91,50 +86,17 @@ async function commitCandidateEdit(
     });
     if (
       latest.activeOperationKey !== input.operationKey ||
-      latest.workspaceGeneration !== input.workspaceGeneration ||
-      latest.activePlanVersion !== input.planVersion ||
-      latest.approvedPlanVersion !== input.planVersion ||
-      latest.approvedWorkspaceGeneration !== input.workspaceGeneration
+      latest.workspaceGeneration !== task.workspaceGeneration ||
+      latest.activePlanVersion !== task.activePlanVersion ||
+      latest.approvedPlanVersion !== task.activePlanVersion ||
+      latest.approvedWorkspaceGeneration !== task.workspaceGeneration
     ) {
       throw new ClientError(
         "CONFLICT",
         "Task plan or workspace state changed before this edit could commit.",
       );
     }
-    const lastCandidate = await tx.devTaskCandidate.findFirst({
-      where: { taskId: input.taskId },
-      orderBy: { sequence: "desc" },
-      select: { sequence: true },
-    });
-    const nextSequence = (lastCandidate?.sequence ?? 0) + 1;
-    const created = await tx.devTaskCandidate.create({
-      data: {
-        spaceId: input.spaceId,
-        taskId: input.taskId,
-        ownerUserId: input.ownerUserId,
-        sequence: nextSequence,
-        workspaceGeneration: input.workspaceGeneration,
-        planVersion: input.planVersion,
-        baseCommit: input.baseCommit,
-        treeDigest: input.snapshot.treeDigest,
-        patchText: input.snapshot.patchText,
-        changedFiles: input.snapshot.changedFiles,
-        summary: input.summary,
-        operationKey: input.operationKey,
-      },
-    });
-    await tx.devTask.update({
-      where: { id: input.taskId },
-      data: {
-        activeCandidateId: created.id,
-        activeOperationKey: null,
-        interruptionReason: null,
-        status: "review",
-        lastReconciledAt: new Date(),
-        version: { increment: 1 },
-      },
-    });
-    return created;
+    return publishTaskCandidateSnapshot(tx, input);
   });
 }
 
@@ -274,7 +236,7 @@ export async function approveDevPlanRevision(
     taskId: string;
     planVersion: number;
     workspaceGeneration: number;
-    operation: "workspace.write" | "workspace.check";
+    operation: DevPlanOperation;
     operationKey: string;
   },
 ): Promise<{ plan: DevPlanRevision; grant: DevPlanGrant }> {
@@ -420,7 +382,6 @@ export async function applyApprovedTaskEdit(
     deleteFile?: boolean;
     summary?: string;
     extraSecrets?: readonly string[];
-    consumeGrantKey?: string;
   },
 ): Promise<DevTaskCandidate> {
   await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
@@ -458,22 +419,12 @@ export async function applyApprovedTaskEdit(
         `Stale workspace generation ${input.workspaceGeneration}; current generation is ${task.workspaceGeneration}.`,
       );
     }
-    if (
-      task.activePlanVersion !== input.planVersion ||
-      task.approvedPlanVersion !== input.planVersion ||
-      task.approvedWorkspaceGeneration !== task.workspaceGeneration
-    ) {
-      throw new ClientError(
-        "FORBIDDEN",
-        "An approved current plan matching this workspace generation is required before editing files.",
-      );
-    }
-    const plan = await deps.prisma.devPlanRevision.findUnique({
-      where: { taskId_version: { taskId: task.id, version: input.planVersion } },
+    const { plan, claimGrant } = await resolveApprovedPlanOperation(deps.prisma, {
+      task,
+      actorUserId: actor.userId,
+      operation: "workspace.write",
+      planVersion: input.planVersion,
     });
-    if (plan?.status !== "approved" || plan.workspaceGeneration !== task.workspaceGeneration) {
-      throw new ClientError("FORBIDDEN", "The referenced plan revision is no longer approved.");
-    }
 
     const writeScope = parsePlanStringList(plan.id, "writeScope", plan.writeScope);
     assertPathInWriteScope(input.path, writeScope);
@@ -531,50 +482,7 @@ export async function applyApprovedTaskEdit(
 
     await deps.prisma.$transaction(async (tx) => {
       await assertLeaseHeld(tx, lease);
-      if (input.consumeGrantKey) {
-        const grantClaimed = await tx.devPlanGrant.updateMany({
-          where: {
-            taskId: task.id,
-            operationKey: input.consumeGrantKey,
-            actorUserId: actor.userId,
-            planVersion: plan.version,
-            workspaceGeneration: task.workspaceGeneration,
-            operation: "workspace.write",
-            status: "granted",
-          },
-          data: { status: "consumed", consumedAt: new Date() },
-        });
-        if (grantClaimed.count !== 1) {
-          throw new ClientError(
-            "FORBIDDEN",
-            "Approval grant is missing, already consumed, or invalidated.",
-          );
-        }
-        return;
-      }
-      const activeGrant = await tx.devPlanGrant.findFirst({
-        where: {
-          taskId: task.id,
-          actorUserId: actor.userId,
-          planVersion: plan.version,
-          workspaceGeneration: task.workspaceGeneration,
-          operation: "workspace.write",
-          status: { in: ["granted", "consumed"] },
-        },
-        select: { id: true, status: true },
-      });
-      if (!activeGrant) {
-        throw new ClientError(
-          "FORBIDDEN",
-          "No valid write approval grant exists for this plan revision and workspace generation.",
-        );
-      }
-      if (activeGrant.status === "granted") {
-        await tx.devPlanGrant.update({
-          where: { id: activeGrant.id },
-          data: { status: "consumed", consumedAt: new Date() },
-        });
-      }
+      await claimGrant(tx);
     });
 
     lease.signal.throwIfAborted();
@@ -598,12 +506,7 @@ export async function applyApprovedTaskEdit(
         extraSecrets: input.extraSecrets,
       });
       candidate = await commitCandidateEdit(deps.prisma, lease, {
-        spaceId: task.spaceId,
-        taskId: task.id,
-        ownerUserId: task.ownerUserId,
-        workspaceGeneration: task.workspaceGeneration,
-        planVersion: plan.version,
-        baseCommit: task.baseCommit,
+        task,
         operationKey: input.operationKey,
         summary:
           input.summary?.trim() || `${input.deleteFile ? "Deleted" : "Updated"} ${input.path}`,

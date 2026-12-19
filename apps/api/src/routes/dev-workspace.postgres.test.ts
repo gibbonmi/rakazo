@@ -1027,6 +1027,10 @@ describePostgres(
       const driftedFile = path.join(gen1WorkspacePath, "src/untracked-drift.mjs");
       writeFileSync(driftedFile, "export const drift = true;\n", "utf8");
 
+      await withLease(db.prisma, `dev-task-writer:${taskA.id}`, { ttlMs: 10_000 }, async () => {
+        const duringEdit = await ownerClient.devWorkspace.workspace.reconcile({ taskId: taskA.id });
+        expect(duringEdit.driftDetected).toBe(false);
+      });
       const reconciled = await ownerClient.devWorkspace.workspace.reconcile({ taskId: taskA.id });
       expect(reconciled.driftDetected).toBe(true);
       expect(readFileSync(driftedFile, "utf8")).toContain("drift = true");
@@ -1043,16 +1047,55 @@ describePostgres(
         }),
       ).rejects.toThrow(/drift detected/i);
 
-      const recovered = await ownerClient.devWorkspace.workspace.recover({
-        taskId: taskA.id,
-        action: "capture_drift",
-        operationKey: "recover-capture-1",
-      });
+      const capture = () =>
+        ownerClient.devWorkspace.workspace.recover({
+          taskId: taskA.id,
+          action: "capture_drift",
+          operationKey: "recover-capture-1",
+        });
+      const recovered = await capture();
+      expect((await capture()).activeCandidateId).toBe(recovered.activeCandidateId);
+      expect(recovered.status).toBe("review");
       expect(recovered.reconciliation.driftDetected).toBe(false);
       expect(recovered.activeCandidate?.sequence).toBe(3);
       expect(recovered.activeCandidate?.changedFiles.map((f) => f.path)).toContain(
         "src/untracked-drift.mjs",
       );
+      const nextEdit = await ownerClient.devWorkspace.workspace.applyEdit({
+        taskId: taskA.id,
+        planVersion: 2,
+        workspaceGeneration: 1,
+        operationKey: "edit-after-capture",
+        path: "src/formatter.mjs",
+        content: "export const formatSize = String;\n",
+      });
+      expect(nextEdit.sequence).toBe(4);
+      expect((await capture()).activeCandidateId).toBe(nextEdit.id);
+
+      const checkLastEdit = (operationKey: string) =>
+        ownerClient.devWorkspace.checks.run({
+          taskId: taskA.id,
+          candidateId: nextEdit.id,
+          checkName: "patch-whitespace",
+          operationKey,
+        });
+      await ownerClient.devWorkspace.plans.save({
+        taskId: taskA.id,
+        summary: "Revise the plan before checking the same patch",
+        planSteps: [{ id: "s1", title: "Check whitespace" }],
+        writeScope: ["src/"],
+        namedChecks: ["patch-whitespace"],
+      });
+      await expect(checkLastEdit("check-superseded-plan")).rejects.toThrow(
+        /approved current plan/i,
+      );
+      await ownerClient.devWorkspace.plans.approve({
+        taskId: taskA.id,
+        planVersion: 3,
+        workspaceGeneration: 1,
+        operation: "workspace.write",
+        operationKey: "approve-before-reset",
+      });
 
       await runAsSystem("simulate interrupted in-flight write", () =>
         system.devTask.update({
@@ -1072,7 +1115,7 @@ describePostgres(
       await expect(
         ownerClient.devWorkspace.workspace.applyEdit({
           taskId: taskA.id,
-          planVersion: 2,
+          planVersion: 3,
           workspaceGeneration: 1,
           operationKey: "edit-while-interrupted",
           path: "src/formatter.mjs",
@@ -1095,6 +1138,7 @@ describePostgres(
       expect(resetTask.latestCheckStatus).toBeNull();
       expect(resetTask.grants.every((grant) => grant.status !== "granted")).toBe(true);
       expect(existsSync(gen1WorkspacePath)).toBe(true);
+      await expect(checkLastEdit("check-reset-candidate")).rejects.toThrow(/active candidate/i);
 
       const listedAfterReset = await ownerClient.devWorkspace.tasks.list({ projectId: project.id });
       const listedTaskA = listedAfterReset.find((item) => item.id === taskA.id);
@@ -1105,7 +1149,7 @@ describePostgres(
       await expect(
         ownerClient.devWorkspace.workspace.applyEdit({
           taskId: taskA.id,
-          planVersion: 2,
+          planVersion: 3,
           workspaceGeneration: 1,
           operationKey: "edit-stale-gen",
           path: "src/formatter.mjs",
@@ -1240,7 +1284,7 @@ describePostgres(
         planVersion: 1,
         workspaceGeneration: 1,
         operation: "workspace.write",
-        operationKey: "single-use-write-grant",
+        operationKey: "write-grant",
       });
 
       const serviceDeps = {
@@ -1248,45 +1292,31 @@ describePostgres(
         events,
         config: { authorizedRoots: [isolatedRootsDir], stateDir },
       };
+      const grantStatus = async (operation: string) => {
+        const task = await ownerClient.devWorkspace.tasks.get({ taskId: defaultTask.id });
+        return task.grants.find((grant) => grant.operation === operation)?.status;
+      };
       await expect(
-        runAsTenant(ownerActor, () =>
-          applyApprovedTaskEdit(serviceDeps, ownerActor, {
-            taskId: defaultTask.id,
-            planVersion: 1,
-            workspaceGeneration: 1,
-            operationKey: "outside-scope",
-            path: "README.md",
-            content: "Title",
-            consumeGrantKey: "single-use-write-grant",
-          }),
-        ),
-      ).rejects.toThrow(/outside the approved plan write scope/i);
-      const firstGrantEdit = await runAsTenant(ownerActor, () =>
-        applyApprovedTaskEdit(serviceDeps, ownerActor, {
+        ownerClient.devWorkspace.workspace.applyEdit({
           taskId: defaultTask.id,
           planVersion: 1,
           workspaceGeneration: 1,
-          operationKey: "edit-consume-1",
-          path: "src/formatter.mjs",
-          content: "export function formatSize(bytes) {\n  return String(bytes) + ' B';\n}\n",
-          consumeGrantKey: "single-use-write-grant",
+          operationKey: "outside-scope",
+          path: "README.md",
+          content: "Title",
         }),
-      );
+      ).rejects.toThrow(/outside the approved plan write scope/i);
+      expect(await grantStatus("workspace.write")).toBe("granted");
+      const firstGrantEdit = await ownerClient.devWorkspace.workspace.applyEdit({
+        taskId: defaultTask.id,
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operationKey: "edit-consume-1",
+        path: "src/formatter.mjs",
+        content: "export function formatSize(bytes) {\n  return String(bytes) + ' B';\n}\n",
+      });
       expect(firstGrantEdit.sequence).toBe(1);
-
-      await expect(
-        runAsTenant(ownerActor, () =>
-          applyApprovedTaskEdit(serviceDeps, ownerActor, {
-            taskId: defaultTask.id,
-            planVersion: 1,
-            workspaceGeneration: 1,
-            operationKey: "edit-consume-2",
-            path: "src/formatter.mjs",
-            content: "export function formatSize(bytes) {\n  return String(bytes) + ' bytes';\n}\n",
-            consumeGrantKey: "single-use-write-grant",
-          }),
-        ),
-      ).rejects.toThrow(/already consumed/i);
+      expect(await grantStatus("workspace.write")).toBe("consumed");
 
       await expect(
         ownerClient.devWorkspace.checks.run({
@@ -1296,6 +1326,19 @@ describePostgres(
           operationKey: "check-unplanned",
         }),
       ).rejects.toThrow(/not listed in the current approved plan/i);
+
+      expect(await grantStatus("workspace.check")).toBe("granted");
+      const checkWithGrant = (operationKey: string) =>
+        ownerClient.devWorkspace.checks.run({
+          taskId: defaultTask.id,
+          candidateId: firstGrantEdit.id,
+          checkName: "patch-whitespace",
+          operationKey,
+        });
+      const checked = await checkWithGrant("check-consume-1");
+      expect(await grantStatus("workspace.check")).toBe("consumed");
+      expect((await checkWithGrant("check-consume-1")).id).toBe(checked.id);
+      expect((await checkWithGrant("check-reuse")).id).not.toBe(checked.id);
 
       await expect(
         ownerClient.devWorkspace.workspace.applyEdit({
@@ -1399,41 +1442,53 @@ describePostgres(
         }),
       ).rejects.toThrow(/different recovery action/i);
 
-      const orphan = await runAsSystem("seed orphaned running check", () =>
-        system.devTaskCheck.create({
-          data: {
-            spaceId: ownerActor.spaceId,
-            taskId: defaultTask.id,
-            ownerUserId: ownerActor.userId,
-            candidateId: gen2Candidate.id,
-            workspaceGeneration: 2,
-            checkName: "patch-whitespace",
-            commandSummary: "builtin patch-whitespace",
-            operationKey: "orphaned-running-check",
-            status: "running",
-            startedAt: new Date(),
-          },
-        }),
-      );
       const repair = createWorkspaceCheckRecoveryHandler({ prisma: db.prisma, events });
-      await withLease(
-        db.prisma,
-        `dev-task-writer:${defaultTask.id}`,
-        { ttlMs: 10_000 },
-        async () => {
-          await expect(repair({ checkId: orphan.id })).rejects.toThrow();
-        },
-      );
-      await repair({ checkId: orphan.id });
-      await repair({ checkId: orphan.id });
-      const checksAfterReconcile = await ownerClient.devWorkspace.checks.list({
-        taskId: defaultTask.id,
-      });
-      const reconciledOrphan = checksAfterReconcile.find(
-        (check) => check.operationKey === "orphaned-running-check",
-      );
-      expect(reconciledOrphan?.status).toBe("interrupted");
-      expect(reconciledOrphan?.finishedAt).toBeTruthy();
+      const changes = vi.spyOn(events, "publishSpaceChange");
+      const orphanIds = new Set<string>();
+      for (const first of ["read", "backup"]) {
+        const { id: checkId } = await runAsSystem("seed orphaned check", () =>
+          system.devTaskCheck.create({
+            data: {
+              spaceId: ownerActor.spaceId,
+              taskId: defaultTask.id,
+              ownerUserId: ownerActor.userId,
+              candidateId: gen2Candidate.id,
+              workspaceGeneration: 2,
+              checkName: "patch-whitespace",
+              commandSummary: "builtin patch-whitespace",
+              operationKey: `orphan-${first}`,
+              status: "running",
+              output: "partial output",
+              startedAt: new Date(),
+            },
+          }),
+        );
+        orphanIds.add(checkId);
+        const read = () => ownerClient.devWorkspace.tasks.get({ taskId: defaultTask.id });
+        changes.mockClear();
+        await withLease(
+          db.prisma,
+          `dev-task-writer:${defaultTask.id}`,
+          { ttlMs: 10_000 },
+          async () => {
+            await expect(repair({ checkId })).rejects.toThrow();
+            expect((await read()).checks.find((c) => c.id === checkId)?.status).toBe("running");
+          },
+        );
+        expect(changes).not.toHaveBeenCalled();
+        if (first === "read") await read();
+        else await repair({ checkId });
+        expect(changes.mock.calls, first).toEqual([[ownerActor.spaceId, "projects"]]);
+        await repair({ checkId });
+        const checks = (await read()).checks.filter((c) => c.candidateId === gen2Candidate.id);
+        expect(new Set(checks.map((c) => c.id))).toEqual(orphanIds);
+        const check = checks.find((c) => c.id === checkId);
+        expect(check?.status).toBe("interrupted");
+        expect(check?.finishedAt).toBeTruthy();
+        expect(changes).toHaveBeenCalledTimes(1);
+        expect(check?.output, first).toContain("partial output");
+      }
+      changes.mockRestore();
 
       await withLease(
         db.prisma,
@@ -1567,10 +1622,9 @@ describePostgres(
           taskId: defaultTask.id,
         });
         expect(taskAfterLeaseLoss.status).not.toBe("verified");
-        const lostCheck = taskAfterLeaseLoss.checks.find(
-          (check) => check.operationKey === "check-lease-lost",
-        );
-        expect(lostCheck?.status).toBe("interrupted");
+        expect(
+          taskAfterLeaseLoss.checks.filter((check) => check.candidateId === slowTestCandidate.id),
+        ).toMatchObject([{ id: unfinished.id, status: "interrupted" }]);
       }
 
       await expect(
