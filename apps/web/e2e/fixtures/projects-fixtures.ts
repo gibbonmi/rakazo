@@ -19,8 +19,6 @@ import type {
 import { planApprovalKey } from "../../src/pages/projects/inspector-helpers";
 import type { TaskPhase } from "../../src/pages/projects/task-phase";
 
-// Projects sample data, shared by the unit tests and the gallery.
-
 export const now = "2026-12-18T00:00:00.000Z";
 
 export const sampleCatalog: ModelCatalogEntry[] = [
@@ -91,7 +89,6 @@ export const sampleBot: Bot = {
   isOwner: true,
 } as unknown as Bot;
 
-/** What the server detects in the sample repository: its built-in check comes first. */
 const detectedChecks = [
   { name: "patch-whitespace", command: "builtin", args: ["patch-whitespace"] },
   { name: "test", command: "node", args: ["--test", "test/format.test.js"] },
@@ -300,7 +297,6 @@ export const sampleSnapshot: ThreadSnapshot = {
   run: null,
 } as unknown as ThreadSnapshot;
 
-/** What the task list carries for a task: the detail without its history. */
 export function summaryOf(task: DevTaskDetail): DevTaskSummary {
   const {
     project: _project,
@@ -318,9 +314,6 @@ export function summaryOf(task: DevTaskDetail): DevTaskSummary {
   } = task;
   return summary;
 }
-
-// One task as the server would return it in each phase. Each shape below builds on the one before
-// it, the way a task's history does, and each write the server makes raises the task's version.
 
 const draftPlan = sampleTaskDetail.plans[0]!;
 const approvedPlan: DevPlanRevision = {
@@ -410,9 +403,7 @@ function withCheck(
 ): DevTaskDetail {
   return {
     ...edited,
-    // Approving the checks makes the task ready; a check that ends without passing returns it to review.
     status: status === "running" ? "ready" : "review",
-    // Approving the checks is one write and a check that finishes is another.
     version: edited.version + (status === "running" ? 1 : 2),
     latestCheckStatus: status,
     grants: [grant("workspace.check", "consumed"), ...edited.grants],
@@ -464,7 +455,6 @@ const planReply = say(2, "bot", "Plan saved for your approval.");
 const goAhead = say(3, "user", "Plan v1 is approved. Continue implementing the approved plan.");
 const doneReply = say(4, "bot", "Added the petabyte branch to src/format.js. Ready for review.");
 
-/** The message a running agent is still writing. */
 function live(seq: number, tool: string, text: string): ThreadMessage {
   return message(
     seq,
@@ -499,7 +489,6 @@ function run(status: RunStatus, extra: Partial<Run> = {}): Run {
 
 type TaskFixture = { task: DevTaskDetail; snapshot: ThreadSnapshot };
 
-/** The server's snapshot names a run only while it is active, or when the latest one failed. */
 function fixture(
   phase: TaskPhase,
   task: DevTaskDetail,
@@ -560,7 +549,6 @@ export const TASK_PHASE_FIXTURES: Record<TaskPhase, TaskFixture> = {
     ],
     run("waiting_input"),
   ),
-  // The person pressed Stop: a cancelled run leaves no run on the snapshot.
   stopped: fixture("stopped", approved, [...planned, goAhead]),
   changed: fixture("changed", edited, implemented),
   checking: fixture("checking", withCheck("running", null, ""), implemented),
@@ -635,7 +623,6 @@ export const TASK_PHASE_FIXTURES: Record<TaskPhase, TaskFixture> = {
   ),
 };
 
-/** The states before a task exists. */
 export type SetupState =
   | "space-not-enabled"
   | "no-workspace-roots"
