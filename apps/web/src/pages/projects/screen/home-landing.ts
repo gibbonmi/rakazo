@@ -1,4 +1,4 @@
-export function createHomeLanding(opened: { pathname: string; search: string }) {
+export function createOneTimeHomeLanding(opened: { pathname: string; search: string }) {
   let undecided = (opened.pathname === "/" || opened.pathname === "/app") && !opened.search;
   return (projectsOn: boolean) => {
     const goes = undecided && projectsOn;

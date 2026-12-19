@@ -1,18 +1,20 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { hasReadAccount, subscribeLabs } from "../../../lib/bootstrap";
-import { useLab } from "../../../lib/use-lab";
-import { createHomeLanding } from "./home-landing";
+import { useLabOnceRead } from "../../../lib/use-lab";
+import { createOneTimeHomeLanding } from "./home-landing";
 
-const landsOnProjects = createHomeLanding(window.location);
+let landOnProjectsOnce: ReturnType<typeof createOneTimeHomeLanding> | null = null;
+
+export function captureOpeningAddress(opened: { pathname: string; search: string }) {
+  landOnProjectsOnce = createOneTimeHomeLanding(opened);
+}
 
 export function useHomeLanding() {
-  const accountRead = useSyncExternalStore(subscribeLabs, hasReadAccount, () => false);
-  const projectsOn = useLab("projects");
+  const projectsOn = useLabOnceRead("projects");
   const navigate = useNavigate();
   useEffect(() => {
-    if (accountRead && landsOnProjects(projectsOn)) {
+    if (projectsOn !== null && landOnProjectsOnce?.(projectsOn)) {
       void navigate("/app/projects", { replace: true });
     }
-  }, [accountRead, projectsOn, navigate]);
+  }, [projectsOn, navigate]);
 }
