@@ -1,37 +1,48 @@
 import { useLingui } from "@lingui/react/macro";
+import type { DevTaskDetail } from "@rakazo/contracts";
 import { thinkingLevelLabel } from "@rakazo/i18n/thinking-level";
 import { Field, FieldLabel, OptionSelect } from "@rakazo/ui-web";
 import { FolderGit2, GitBranch } from "lucide-react";
-import type { Ref } from "react";
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Notice } from "../../../components/Notice";
 import type { RailRepository } from "../rail/rail-model";
-import type { useStartTask } from "../screen/use-start-task";
+import { useStartTask } from "../screen/use-start-task";
 import { TaskComposer } from "../task/TaskComposer";
 
-/** The message box for a new change, naming the repository and branch it will act on. */
+/** Each repository keeps its own message box, so a send in one never holds or moves another. */
 export function FirstRun({
   repository,
-  start,
-  inputRef,
+  shown,
+  focusRequest,
+  defaultBotId,
+  onStarted,
 }: {
   repository: RailRepository;
-  start: ReturnType<typeof useStartTask>;
-  inputRef: Ref<HTMLTextAreaElement>;
+  shown: boolean;
+  /** Changes each time the person asks for this box, so it takes focus again. */
+  focusRequest: number;
+  defaultBotId: string | null;
+  onStarted: (task: DevTaskDetail) => void;
 }) {
   const { t } = useLingui();
+  const start = useStartTask({ repository, defaultBotId, onStarted });
+  const input = useRef<HTMLTextAreaElement>(null);
+  // Runs once the box is on screen, so focus lands on a field that can take it.
+  useEffect(() => {
+    if (shown) input.current?.focus();
+  }, [shown, focusRequest]);
   const { name } = repository;
   return (
-    <div className="m-auto w-full max-w-2xl space-y-3 p-4">
+    <div hidden={!shown} className="m-auto w-full max-w-2xl space-y-3 p-4">
       {start.botsError ? <Notice tone="error">{start.botsError}</Notice> : null}
       {start.noBot ? (
         <Notice tone="warning">{t`Create a bot in Chats first to assign it to a task.`}</Notice>
       ) : null}
       <TaskComposer
-        inputRef={inputRef}
-        value={start.draft(repository)}
-        onChange={(text) => start.setDraft(repository, text)}
-        onSend={(text) => start.send(repository, text)}
+        inputRef={input}
+        value={start.text}
+        onChange={start.setText}
+        onSend={start.send}
         placeholder={t`What should change in ${name}?`}
         pending={start.pending}
         disabled={!start.botId}
@@ -53,7 +64,6 @@ export function FirstRun({
   );
 }
 
-/** Bot and model, each shown only when there is something to choose between. */
 function Choices({ start }: { start: ReturnType<typeof useStartTask> }) {
   const { t } = useLingui();
   const { botModelLabel, defaultThinkingLevel } = start;

@@ -13,8 +13,8 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, FolderGit2 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { useSave, useSpaceQueries } from "../../../lib/query/query";
 import { errorText } from "../../../lib/query/user-error";
@@ -22,11 +22,11 @@ import { FirstRun } from "../first-run/FirstRun";
 import { ProjectPreferences } from "../rail/ProjectPreferences";
 import { ProjectsRail } from "../rail/ProjectsRail";
 import type { RailRepository } from "../rail/rail-model";
-import { projectToCreate, railRepositories, setupLines } from "../rail/rail-model";
+import { railRepositories, setupLines } from "../rail/rail-model";
 import type { NarrowPane } from "./TaskPanes";
 import { TaskPanes } from "./TaskPanes";
 import { useProjectsData, useTaskDetail } from "./use-projects-data";
-import { useStartTask } from "./use-start-task";
+import { openProject } from "./use-start-task";
 
 const projectPath = (projectId: string) => `/app/projects/${projectId}`;
 
@@ -58,6 +58,7 @@ function addFirst<T extends { id: string }>(list: T[] | undefined, item: T): T[]
 export function ProjectsScreen() {
   const { t } = useLingui();
   const navigate = useNavigate();
+  const location = useLocation();
   const { projectId, taskId } = useParams<{ projectId?: string; taskId?: string }>();
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
@@ -65,19 +66,23 @@ export function ProjectsScreen() {
 
   const [preferencesProjectId, setPreferencesProjectId] = useState<string | null>(null);
   const [activePane, setActivePane] = useState<NarrowPane>(() => (taskId ? "chat" : "tasks"));
-  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const [landedAt, setLandedAt] = useState<string | null>(null);
 
   const projects = data.projects.data ?? [];
   const tasks = data.tasks.data ?? [];
   const project = projects.find((item) => item.id === projectId);
   const summary = tasks.find((item) => item.id === taskId && item.projectId === projectId);
 
-  // The bare address moves on to the newest task. A repository's address holds its message box.
-  const newest = projectId ? undefined : tasks[0];
-  const newestPath = newest ? taskPath(newest.projectId, newest.id) : null;
+  // A bare address opens the task the server lists first, once per visit, so a later read of the
+  // list never takes the person out of the message box.
+  const landing = !projectId && !taskId && data.tasks.isSuccess && landedAt !== location.key;
+  const landOn = landing ? tasks[0] : undefined;
   useEffect(() => {
-    if (newestPath) void navigate(newestPath, { replace: true });
-  }, [newestPath, navigate]);
+    if (!landing) return;
+    setLandedAt(location.key);
+    if (landOn) void navigate(taskPath(landOn.projectId, landOn.id), { replace: true });
+  }, [landing, landOn, location.key, navigate]);
 
   const detailQuery = useTaskDetail(summary?.id);
   const detail =
@@ -105,7 +110,6 @@ export function ProjectsScreen() {
     detail,
     blocked ? [] : (capabilities?.authorizedRepositories ?? []),
   );
-  // The repository the message box acts on, while no task is open.
   const target = taskId
     ? undefined
     : projectId
@@ -113,26 +117,26 @@ export function ProjectsScreen() {
       : repositories[0];
   const preferencesProject = projects.find((item) => item.id === preferencesProjectId);
 
-  const startTask = useStartTask({
-    tasks,
-    onStarted: (created) => {
-      const listKey = queries.devWorkspace.tasks.list.queryKey({ input: {} });
-      queryClient.setQueryData<DevTaskSummary[]>(listKey, (current) =>
-        addFirst(current, taskDetailToSummary(created)),
-      );
-      const detailKey = queries.devWorkspace.tasks.get.queryKey({ input: { taskId: created.id } });
-      queryClient.setQueryData<DevTaskDetail>(detailKey, created);
-      setActivePane("chat");
-      data.refresh();
-      void navigate(taskPath(created.projectId, created.id));
-    },
-  });
+  const lastMade = tasks.reduce<DevTaskSummary | null>(
+    (latest, task) => (!latest || task.createdAt > latest.createdAt ? task : latest),
+    null,
+  );
 
-  /** Puts the person in this repository's message box. */
+  function started(created: DevTaskDetail) {
+    const listKey = queries.devWorkspace.tasks.list.queryKey({ input: {} });
+    queryClient.setQueryData<DevTaskSummary[]>(listKey, (current) =>
+      addFirst(current, taskDetailToSummary(created)),
+    );
+    const detailKey = queries.devWorkspace.tasks.get.queryKey({ input: { taskId: created.id } });
+    queryClient.setQueryData<DevTaskDetail>(detailKey, created);
+    setActivePane("chat");
+    void navigate(taskPath(created.projectId, created.id));
+  }
+
   function showComposer(inProject: string) {
     setActivePane("chat");
+    setFocusRequest((count) => count + 1);
     void navigate(projectPath(inProject));
-    composerRef.current?.focus();
   }
 
   // A narrow screen offers only the columns that have something in them.
@@ -144,8 +148,7 @@ export function ProjectsScreen() {
   const pane = offered[activePane] ? activePane : "chat";
 
   const openRepository = useSave({
-    save: (repository: RailRepository, client) =>
-      client.devWorkspace.projects.create(projectToCreate(repository)),
+    save: (repository: RailRepository, client) => openProject(client, repository),
     stale: [queries.devWorkspace.projects.list.key()],
     onSaved: (created) => {
       const key = queries.devWorkspace.projects.list.queryKey({ input: {} });
@@ -168,7 +171,7 @@ export function ProjectsScreen() {
     }
     if (
       loading ||
-      newest ||
+      landOn ||
       (projectId && !project && data.projects.isFetching) ||
       (taskId && !summary && data.tasks.isFetching)
     ) {
@@ -192,11 +195,17 @@ export function ProjectsScreen() {
       );
     }
     if (!taskId) {
-      return target ? (
-        <FirstRun repository={target} start={startTask} inputRef={composerRef} />
-      ) : (
-        <NoRepository />
-      );
+      if (!target) return <NoRepository />;
+      return repositories.map((repository) => (
+        <FirstRun
+          key={repository.key}
+          repository={repository}
+          shown={repository.key === target.key}
+          focusRequest={focusRequest}
+          defaultBotId={lastMade?.botId ?? null}
+          onStarted={started}
+        />
+      ));
     }
     if (detailQuery.error) {
       return (
@@ -314,7 +323,6 @@ function Problem({ tone, children }: { tone: "error" | "warning"; children: Reac
   );
 }
 
-/** Nothing is listed to work on; the rail shows the lines that change that. */
 function NoRepository() {
   return (
     <div className="flex flex-1 items-center justify-center p-6">

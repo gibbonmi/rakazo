@@ -3,7 +3,7 @@
 import { i18n } from "@lingui/core";
 import { I18nProvider } from "@lingui/react";
 import type { DevProject, DevTaskDetail, ThreadSnapshot } from "@rakazo/contracts";
-import { flush } from "@rakazo/core/test-async";
+import { deferred, flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -256,8 +256,15 @@ const field = (selector: string) =>
   document.body.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
 
 async function enterText(selector: string, text: string) {
-  const target = field(selector);
-  if (!target) throw new Error(`Missing field ${selector}`);
+  return typeInto(field(selector), text, selector);
+}
+
+async function typeInto(
+  target: HTMLInputElement | HTMLTextAreaElement | null | undefined,
+  text: string,
+  what: string,
+) {
+  if (!target) throw new Error(`Missing field ${what}`);
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), "value")!.set!;
     setter.call(target, text);
@@ -268,17 +275,28 @@ async function enterText(selector: string, text: string) {
 
 const composer = () => field("textarea[aria-label^='Message for']");
 
-/** The box a change is described in, which names its repository. */
-const describeBox = () => field("textarea[aria-label^='What should change in']");
+const shown = (element: Element) => !element.closest("[hidden]");
 
-const describeChange = (text: string) =>
-  enterText("textarea[aria-label^='What should change in']", text);
+const describeBox = () =>
+  all<HTMLTextAreaElement>("textarea[aria-label^='What should change in']").find(shown) ?? null;
 
-/** The list behind one of the message box's labelled choices, or nothing when it is not offered. */
+const describeChange = (text: string) => typeInto(describeBox(), text, "description box");
+
+const send = () => click("Send message", describeBox()?.closest("form") ?? undefined);
+
 const choice = (label: string) => {
-  const found = all<HTMLLabelElement>("label").find((item) => item.textContent === label);
+  const found = all<HTMLLabelElement>("label").find(
+    (item) => item.textContent === label && shown(item),
+  );
   return found ? document.getElementById(found.htmlFor) : null;
 };
+
+/** Leaves the screen and opens it again, as a reload would. */
+async function reopen(at: string) {
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await open(at);
+}
 
 async function choose(label: string, option: string) {
   await press(choice(label), `choice ${label}`);
@@ -443,7 +461,6 @@ describe("The Projects frame", () => {
     expect(composer()?.value).toBe("Only for petabytes");
   });
 
-  /** A server with nothing opened yet, which opens the sample repository when asked. */
   function serveUnopened() {
     answer("devWorkspace/projects/list", []);
     answer("devWorkspace/tasks/list", []);
@@ -528,7 +545,6 @@ describe("The Projects frame", () => {
     ...over,
   });
 
-  /** Creating a task adds it to what the server answers. */
   function serveCreate(created: DevTaskDetail) {
     answer("devWorkspace/tasks/create", () => {
       serveTasks(created, sampleTaskDetail);
@@ -543,14 +559,14 @@ describe("The Projects frame", () => {
     await open();
 
     await click("New task", repository("second-repo"));
-    expect(describeBox()?.getAttribute("aria-label")).toBe("What should change in second-repo?");
+    expect(describeBox()?.getAttribute("aria-label")).toContain("second-repo");
     expect(document.activeElement).toBe(describeBox());
     const message = "Format counts\nInspect the count formatter";
     await describeChange(message);
-    await click("Send message");
+    await send();
     expect(describeBox()?.value).toBe(message);
 
-    await click("Send message");
+    await send();
     const [first, second] = sentTo("devWorkspace/tasks/create");
     expect(first?.clientNonce).toMatch(/^task:/);
     expect(second).toEqual({
@@ -575,6 +591,127 @@ describe("The Projects frame", () => {
 
     await press(repository("sample-repo").querySelector("button"), "sample repository");
     expect(describeBox()?.value).toBe("Only for the sample");
+
+    await reopen("/app/projects/proj-1");
+    expect(describeBox()?.value).toBe("Only for the sample");
+  });
+
+  it("keeps words typed while a change is being sent", async () => {
+    const answered = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await answered.promise;
+      serveTasks(created, sampleTaskDetail);
+      return created;
+    });
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+    await describeChange("Also the totals");
+
+    await act(async () => answered.resolve(startedTask({})));
+    await settle();
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    expect(describeBox()?.value).toBe("Also the totals");
+  });
+
+  it("stays in the message box until the first message is accepted, and keeps it for a retry", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const created = startedTask({});
+    const refused = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", () => {
+      serveTasks(created);
+      return refused.promise;
+    });
+    await open("/app/projects");
+    await describeChange("Format counts");
+    await send();
+
+    await signal("projects");
+    expect(address).toBe("/app/projects");
+    await act(async () => refused.reject(new Error("The first message was not accepted")));
+    await settle();
+    expect(address).toBe("/app/projects");
+    expect(describeBox()?.value).toBe("Format counts");
+
+    serveCreate(created);
+    await send();
+    const [first, retry] = sentTo("devWorkspace/tasks/create");
+    expect(retry?.clientNonce).toBe(first?.clientNonce);
+    expect(address).toBe("/app/projects/proj-1/tasks/task-new");
+  });
+
+  it("leaves you in the repository you moved to when an earlier send finishes", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    expect(control("Send message", describeBox()?.closest("form") ?? undefined)).toBeTruthy();
+    await act(async () => answered.resolve(startedTask({})));
+    await settle();
+    expect(address).toBe("/app/projects/proj-2");
+  });
+
+  it("forgets a sent description even when the screen closed before the answer", async () => {
+    const answered = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => answered.resolve(startedTask({})));
+    await settle();
+    await open("/app/projects/proj-1");
+    expect(describeBox()?.value).toBe("");
+  });
+
+  it("keeps a failed send's key for its retry when another repository's send goes through", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    serveCreate(startedTask({ projectId: "proj-2" }));
+    dropNext("devWorkspace/tasks/create");
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    await describeChange("Tidy the readme");
+    await send();
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    await send();
+
+    const [failed, other, retry] = sentTo("devWorkspace/tasks/create");
+    expect(other?.clientNonce).not.toBe(failed?.clientNonce);
+    expect(retry?.clientNonce).toBe(failed?.clientNonce);
+  });
+
+  it("starts a later change in the same repository with a new key", async () => {
+    serveCreate(startedTask({}));
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    await describeChange("Format counts");
+    await send();
+
+    const [first, second] = sentTo("devWorkspace/tasks/create");
+    expect(second?.clientNonce).not.toBe(first?.clientNonce);
+  });
+
+  it("puts the cursor in the message box of the repository you pick", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects/proj-1");
+
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    expect(describeBox()?.getAttribute("aria-label")).toContain("second-repo");
+    expect(document.activeElement).toBe(describeBox());
   });
 
   it("opens the repository it names when the first change is sent from it", async () => {
@@ -583,7 +720,7 @@ describe("The Projects frame", () => {
     await open("/app/projects");
 
     await describeChange("Format counts");
-    await click("Send message");
+    await send();
 
     expect(sentTo("devWorkspace/projects/create")).toHaveLength(1);
     expect(sentTo("devWorkspace/tasks/create")).toEqual([
@@ -594,6 +731,21 @@ describe("The Projects frame", () => {
 
   it("offers a bot only when there are two, starting with the newest task's", async () => {
     const reviewer = { ...sampleBot, id: "bot-2", name: "Reviewer" };
+    // The server lists the task changed last first; the newer one was made with the first bot.
+    answer("devWorkspace/tasks/list", [
+      {
+        ...sampleTaskSummary,
+        id: "task-old",
+        botId: reviewer.id,
+        createdAt: "2026-04-01T00:00:00.000Z",
+        updatedAt: "2026-04-20T00:00:00.000Z",
+      },
+      {
+        ...sampleTaskSummary,
+        createdAt: "2026-04-10T00:00:00.000Z",
+        updatedAt: "2026-04-10T00:00:00.000Z",
+      },
+    ]);
     await open("/app/projects/proj-1");
     expect(choice("Bot")).toBeNull();
 
@@ -604,7 +756,7 @@ describe("The Projects frame", () => {
     serveCreate(startedTask({}));
     await choose("Bot", reviewer.name);
     await describeChange("Format counts");
-    await click("Send message");
+    await send();
     expect(sentTo("devWorkspace/tasks/create")).toEqual([
       expect.objectContaining({ botId: "bot-2" }),
     ]);
@@ -617,7 +769,7 @@ describe("The Projects frame", () => {
 
     await choose("Model", "Claude Sonnet 4.6");
     await describeChange("Use Claude for the refactor");
-    await click("Send message");
+    await send();
     expect(sentTo("devWorkspace/tasks/create")).toEqual([
       expect.objectContaining({ modelProvider: "anthropic", modelId: "claude-sonnet-4-6" }),
     ]);
@@ -631,6 +783,53 @@ describe("The Projects frame", () => {
     await click("New task", rail());
     expect(describeBox()).toBeTruthy();
     expect(choice("Model")).toBeNull();
+  });
+
+  it("keeps a model picked for one change to that change", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await choose("Model", "Claude Sonnet 4.6");
+    await describeChange("Use Claude for the refactor");
+    await send();
+
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    expect(choice("Model")?.textContent).toBe("Bot default (GPT-5)");
+    await act(async () => answered.resolve(startedTask({})));
+    await settle();
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    expect(choice("Model")?.textContent).toBe("Bot default (GPT-5)");
+  });
+
+  it("names no model by its raw id", async () => {
+    const opus = { ...sampleCatalog[1]!, id: "claude-opus-4-1", label: "Claude Opus 4.1" };
+    answer("models/list", [...sampleCatalog, opus]);
+    await open("/app/projects/proj-1");
+    await choose("Model", "Claude Sonnet 4.6");
+
+    answer("models/list", [sampleCatalog[0]!, opus]);
+    await rereadEverything();
+    expect(choice("Model")?.textContent).toBe("Bot default (GPT-5)");
+
+    answer("models/list", [sampleCatalog[1]!, opus]);
+    await rereadEverything();
+    expect(choice("Model")?.textContent).toBe("Bot default");
+  });
+
+  it("offers thinking for the bot's own model when it is the only one connected", async () => {
+    answer("models/credentials", [sampleCredentials[0]!]);
+    serveCreate(startedTask({}));
+    await open("/app/projects/proj-1");
+    expect(choice("Model")).toBeNull();
+
+    await choose("Thinking", "Low");
+    await describeChange("Format counts");
+    await send();
+    const [created] = sentTo("devWorkspace/tasks/create");
+    expect(created).toMatchObject({ thinkingLevel: "low" });
+    expect(created).not.toHaveProperty("modelId");
   });
 });
 
@@ -980,8 +1179,8 @@ describe("The open task", () => {
 
     await enterText("textarea[aria-label^='Message for']", "Check retry nonce");
     dropNext("threads/send");
-    await click("Send message");
-    await click("Send message");
+    await send();
+    await send();
 
     const [first, retried] = sentTo("threads/send");
     expect(sentTo("threads/send")).toHaveLength(2);

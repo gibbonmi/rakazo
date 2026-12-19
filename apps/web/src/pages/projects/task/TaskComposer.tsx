@@ -4,36 +4,33 @@ import { ArrowUp } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 import { IconAction } from "../IconAction";
 
-/** The message box: what it will act on above the text, and what can be changed below it. */
 export function TaskComposer({
   value,
   onChange,
   onSend,
   placeholder,
-  pending = false,
-  disabled = false,
+  pending,
+  disabled,
   chips,
   footer,
   inputRef,
 }: {
   value: string;
   onChange: (value: string) => void;
-  onSend: (text: string) => void;
+  onSend: () => void;
   /** Also the box's accessible name. */
   placeholder: string;
-  /** A send is on its way. */
-  pending?: boolean;
+  pending: boolean;
   /** Nothing can be sent yet, though the person may already write. */
-  disabled?: boolean;
-  chips?: ReactNode;
-  footer?: ReactNode;
-  inputRef?: Ref<HTMLTextAreaElement>;
+  disabled: boolean;
+  chips: ReactNode;
+  footer: ReactNode;
+  inputRef: Ref<HTMLTextAreaElement>;
 }) {
   const { t } = useLingui();
-  const text = value.trim();
-  const sendable = Boolean(text) && !pending && !disabled;
+  const sendable = Boolean(value.trim()) && !pending && !disabled;
   const send = () => {
-    if (sendable) onSend(text);
+    if (sendable) onSend();
   };
   return (
     <form
@@ -49,7 +46,6 @@ export function TaskComposer({
           ref={inputRef}
           aria-label={placeholder}
           placeholder={placeholder}
-          autoFocus
           rows={2}
           value={value}
           onChange={(event) => onChange(event.target.value)}

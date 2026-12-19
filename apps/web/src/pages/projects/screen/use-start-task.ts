@@ -1,122 +1,180 @@
 import { useLingui } from "@lingui/react/macro";
-import type { DevTaskDetail, DevTaskSummary } from "@rakazo/contracts";
-import { credentialForModel, modelDefaultThinkingLevel, modelThinkingLevels } from "@rakazo/core";
+import type { DevTaskDetail } from "@rakazo/contracts";
+import {
+  credentialForModel,
+  modelDefaultThinkingLevel,
+  modelThinkingLevels,
+  newClientId,
+} from "@rakazo/core";
+import { localizeModelEntry } from "@rakazo/i18n/model-provider";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { readComposerDraft, writeComposerDraft } from "../../../lib/composer/composer-draft";
-import { connectedModelOptions, parseModelOptionKey } from "../../../lib/models/model-catalog";
+import { useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
+import {
+  beginComposerDraftSubmission,
+  keepComposerRetryNonce,
+  readComposerDraft,
+  readComposerRetryNonce,
+  settleComposerDraftSubmission,
+  subscribeComposerDraftAccepted,
+  writeComposerDraft,
+  writeComposerRetryNonce,
+} from "../../../lib/composer/composer-draft";
+import {
+  connectedModelOptions,
+  modelOptionKey,
+  parseModelOptionKey,
+} from "../../../lib/models/model-catalog";
 import { useSave, useSpaceQueries } from "../../../lib/query/query";
+import type { RpcClient } from "../../../lib/query/rpc";
 import { selectedSpaceId } from "../../../lib/query/rpc";
 import { errorText } from "../../../lib/query/user-error";
 import { useMemberLimits } from "../../../lib/spaces/space-policy";
 import { offeredModels } from "../first-run/offered-models";
 import { taskTitle } from "../first-run/task-title";
-import { useRetryKeyPool } from "../inspector-helpers";
-import { formatTaskModelLabel, useProjectLabels } from "../project-labels";
 import type { RailRepository } from "../rail/rail-model";
+import { projectToCreate } from "../rail/rail-model";
 
-/** The unsent description of a change, kept with the repository it is about. */
-const draftKey = (repository: RailRepository) =>
-  `devTask:new:${selectedSpaceId() ?? ""}:${repository.key}`;
+type Submission = {
+  draftKey: string;
+  text: string;
+  retryKey: string;
+  botId: string;
+  model?: string;
+  thinking?: string;
+};
+
+/** Opens a repository: the one way both its row and a first message do it. */
+export const openProject = (client: RpcClient, repository: RailRepository) =>
+  client.devWorkspace.projects.create(projectToCreate(repository));
 
 /**
- * Describing a change starts a task: what can be chosen for it, the unsent words, and the send that
- * opens the repository if needed and creates the task from the message.
+ * The message box of one repository: its unsent words, what can be chosen for the change, and the
+ * send that opens the repository if needed and creates the task from the message.
  */
 export function useStartTask({
-  tasks,
+  repository,
+  defaultBotId,
   onStarted,
 }: {
-  tasks: readonly DevTaskSummary[];
+  repository: RailRepository;
+  /** The bot of the task made last, so a person who has settled on one is not asked again. */
+  defaultBotId: string | null;
   onStarted: (task: DevTaskDetail) => void;
 }) {
   const { t } = useLingui();
-  const labels = useProjectLabels();
   const queries = useSpaceQueries();
   const botsQuery = useQuery(queries.bots.list.queryOptions());
   const credentials = useQuery(queries.models.credentials.queryOptions()).data ?? [];
   const catalog = useQuery(queries.models.list.queryOptions()).data ?? [];
   const lockedModel = useMemberLimits().model;
-  const creationKeys = useRetryKeyPool();
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draftKey = `devTask:new:${selectedSpaceId() ?? ""}:${repository.key}`;
+  const [text, setText] = useState(() => readComposerDraft(draftKey));
   const [pickedBotId, setBotId] = useState<string | null>(null);
   const [modelKey, setModelKey] = useState("");
-  const [thinkingLevel, setThinkingLevel] = useState("");
+  const [thinking, setThinking] = useState("");
+
+  // A send follows its new task only from the address it was sent at.
+  const location = useLocation().key;
+  const here = useRef(location);
+  const sentFrom = useRef<string | null>(null);
+  useEffect(() => {
+    here.current = location;
+  }, [location]);
+
+  useEffect(
+    () =>
+      subscribeComposerDraftAccepted(draftKey, (sent) => {
+        setText((current) => (current === sent ? "" : current));
+      }),
+    [draftKey],
+  );
 
   const bots = (botsQuery.data ?? []).filter((bot) => !bot.archivedAt);
-  // The bot of the newest task, so a person who has settled on one is not asked again.
-  const newest = tasks.reduce<DevTaskSummary | null>(
-    (latest, task) => (!latest || task.createdAt > latest.createdAt ? task : latest),
-    null,
-  );
   const bot =
     bots.find((item) => item.id === pickedBotId) ??
-    bots.find((item) => item.id === newest?.botId) ??
+    bots.find((item) => item.id === defaultBotId) ??
     bots[0] ??
     null;
 
-  const modelOptions = lockedModel
-    ? []
-    : offeredModels(connectedModelOptions(credentials, catalog), bot);
-  // A pick that is no longer offered is not sent from behind a hidden control.
-  const model = modelOptions.some((option) => option.key === modelKey)
-    ? parseModelOptionKey(modelKey)
-    : null;
-  const credential = credentialForModel(credentials, model?.provider, model?.modelId);
-  const thinkingLevels = model
-    ? modelThinkingLevels(
-        credential,
-        catalog.find((entry) => entry.provider === model.provider && entry.id === model.modelId),
-        model.modelId,
-      ).filter((level) => level !== "off")
-    : [];
-  const botModelLabel = bot?.modelId
-    ? formatTaskModelLabel(
-        { provider: bot.modelProvider, modelId: bot.modelId },
-        catalog,
-        credentials,
-        labels.defaultModelLabel,
+  const connected = connectedModelOptions(credentials, catalog);
+  const modelOptions = lockedModel ? [] : offeredModels(connected, bot);
+  // A pick that is no longer offered is neither shown nor sent.
+  const model = modelOptions.find((option) => option.key === modelKey) ?? null;
+  const ownKey =
+    bot?.modelProvider && bot.modelId ? modelOptionKey(bot.modelProvider, bot.modelId) : null;
+  const botModel = connected.find((option) => option.key === ownKey) ?? null;
+  const entryOf = (option: { provider: string; modelId: string }) =>
+    catalog.find((entry) => entry.provider === option.provider && entry.id === option.modelId);
+  // A model the catalog does not list has only its id to show, so it goes unnamed.
+  const botEntry = botModel ? entryOf(botModel) : undefined;
+  // Thinking applies to the model the task runs on: the one picked, or else the bot's own.
+  const runsOn = lockedModel ? null : (model ?? botModel);
+  const credential = runsOn
+    ? credentialForModel(credentials, runsOn.provider, runsOn.modelId)
+    : undefined;
+  const thinkingLevels = runsOn
+    ? modelThinkingLevels(credential, entryOf(runsOn), runsOn.modelId).filter(
+        (level) => level !== "off",
       )
-    : null;
+    : [];
+  const thinkingLevel = thinkingLevels.find((level) => level === thinking) ?? null;
 
   const save = useSave({
-    save: async (input: { repository: RailRepository; botId: string; message: string }, client) => {
-      const { repository } = input;
-      const projectId =
-        repository.projectId ??
-        (
-          await client.devWorkspace.projects.create({
-            name: repository.name,
-            repositoryKey: repository.key,
-            defaultBaseRef: repository.branch,
-          })
-        ).id;
-      const task = {
-        projectId,
-        botId: input.botId,
-        title: taskTitle(input.message),
-        initialPrompt: input.message,
-        ...(model ? { modelProvider: model.provider, modelId: model.modelId } : {}),
-        ...(model && thinkingLevel ? { thinkingLevel } : {}),
-      };
-      // The same words for the same target reuse the key, so a retry cannot create a second task.
-      const created = await client.devWorkspace.tasks.create({
-        clientNonce: creationKeys.obtain(JSON.stringify(task), "task"),
-        ...task,
-      });
-      creationKeys.clear();
+    save: async (submission: Submission, client) => {
+      const { draftKey: key, text: message, retryKey } = submission;
+      const sending = beginComposerDraftSubmission(key, message);
+      // Kept beside the draft until the answer, so a send repeated from a reopened box is this one.
+      writeComposerRetryNonce(key, retryKey);
+      const picked = submission.model ? parseModelOptionKey(submission.model) : null;
+      let created: DevTaskDetail;
+      try {
+        const projectId = repository.projectId ?? (await openProject(client, repository)).id;
+        created = await client.devWorkspace.tasks.create({
+          clientNonce: retryKey,
+          projectId,
+          botId: submission.botId,
+          title: taskTitle(message),
+          initialPrompt: message.trim(),
+          ...(picked ? { modelProvider: picked.provider, modelId: picked.modelId } : {}),
+          ...(submission.thinking ? { thinkingLevel: submission.thinking } : {}),
+        });
+      } catch (error) {
+        settleComposerDraftSubmission(key, sending, false);
+        keepComposerRetryNonce(key, sending, retryKey);
+        throw error;
+      }
+      settleComposerDraftSubmission(key, sending, true);
       return created;
     },
     stale: [queries.devWorkspace.projects.list.key(), queries.devWorkspace.tasks.list.key()],
-    onSaved: (created, { repository }) => {
-      writeComposerDraft(draftKey(repository), "");
-      setDrafts((current) => ({ ...current, [draftKey(repository)]: "" }));
-      onStarted(created);
+    onSaved: (created) => {
+      setModelKey("");
+      setThinking("");
+      if (sentFrom.current === here.current) onStarted(created);
     },
     failed: t`Could not create task`,
   });
 
   return {
+    text,
+    setText: (next: string) => {
+      writeComposerDraft(draftKey, next);
+      setText(next);
+    },
+    pending: save.pending,
+    send: () => {
+      if (!bot) return;
+      sentFrom.current = here.current;
+      save.run({
+        draftKey,
+        text,
+        retryKey: readComposerRetryNonce(draftKey) ?? `task:${newClientId()}`,
+        botId: bot.id,
+        ...(model ? { model: model.key } : {}),
+        ...(thinkingLevel ? { thinking: thinkingLevel } : {}),
+      });
+    },
     bots,
     botId: bot?.id ?? null,
     setBotId,
@@ -124,27 +182,17 @@ export function useStartTask({
     /** Whether the server has answered that there is no bot to do the work. */
     noBot: botsQuery.isSuccess && bots.length === 0,
     modelOptions,
-    botModelLabel,
-    modelKey,
+    modelKey: model?.key ?? "",
     setModelKey: (key: string) => {
       setModelKey(key);
-      setThinkingLevel("");
+      setThinking("");
     },
+    botModelLabel: botEntry ? localizeModelEntry(botEntry).label : null,
     thinkingLevels,
-    defaultThinkingLevel: model
-      ? modelDefaultThinkingLevel(credential, model.modelId, thinkingLevels)
+    defaultThinkingLevel: runsOn
+      ? modelDefaultThinkingLevel(credential, runsOn.modelId, thinkingLevels)
       : null,
-    thinkingLevel,
-    setThinkingLevel,
-    draft: (repository: RailRepository) =>
-      drafts[draftKey(repository)] ?? readComposerDraft(draftKey(repository)),
-    setDraft: (repository: RailRepository, text: string) => {
-      writeComposerDraft(draftKey(repository), text);
-      setDrafts((current) => ({ ...current, [draftKey(repository)]: text }));
-    },
-    pending: save.pending,
-    send: (repository: RailRepository, message: string) => {
-      if (bot) save.run({ repository, botId: bot.id, message });
-    },
+    thinkingLevel: thinkingLevel ?? "",
+    setThinkingLevel: setThinking,
   };
 }
