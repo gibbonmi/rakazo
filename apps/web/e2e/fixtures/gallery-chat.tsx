@@ -7,8 +7,6 @@ import { productCards, restockChat } from "./product-fixtures";
 import { BOT } from "./thread-fixture";
 import { toolApproval } from "./tool-approval";
 
-// The gallery's chat scenarios: every chat surface over fake data.
-
 const SCOUT = { botId: "bot-2", name: "Scout", color: botColor("green") };
 const LEDGER = { botId: "bot-3", name: "Ledger", color: botColor("red") };
 const INSTRUCTIONS_BEFORE = [
@@ -60,7 +58,6 @@ type ChatScenario = {
   messages: ThreadMessage[];
   running?: boolean;
   bots?: GroupAvatarMember[];
-  /** Asks that render as no longer active instead of taking an answer. */
   inactiveAsks?: string[];
 };
 
@@ -219,7 +216,6 @@ const approvals: ChatScenario = {
   label: "Approvals",
   messages: [
     bot([emailDraftAsk], { runId: "draft-run" }),
-    // A tool's server asking mid-call; its text is the server's, so markdown stays literal.
     bot([
       {
         kind: "tool_question",
@@ -300,7 +296,6 @@ const approvals: ChatScenario = {
     ]),
     bot([
       {
-        // As the adapters' purchase card words a pay click, with the order lines the page lists.
         kind: "ask",
         approvalEffectId: "effect-6",
         text: "Pay on freshcart.test?",
@@ -730,7 +725,6 @@ const rich: ChatScenario = {
   ],
 };
 
-// Call messages carry their callId; the transcript groups a call's turns into one card.
 const calls: ChatScenario = {
   id: "calls",
   label: "Calls",
@@ -791,7 +785,6 @@ const calls: ChatScenario = {
   ],
 };
 
-// Every markdown style a reply can use, so type and weight changes can be judged in one place.
 const textStyles: ChatScenario = {
   id: "text-styles",
   label: "Text styles",

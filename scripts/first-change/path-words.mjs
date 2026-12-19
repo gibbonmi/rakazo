@@ -1,9 +1,5 @@
 #!/usr/bin/env node
-// Counts the words a person can read on the first-change path: every catalog message whose
-// source is one of the path's files, split into words shown on screen and words only a screen
-// reader gets. Run `pnpm --filter @rakazo/web exec lingui extract-template` first so the template
-// matches the source, then `node scripts/first-change/path-words.mjs`.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,7 +23,6 @@ export function parseCatalog(text) {
   return messages;
 }
 
-/** The text a reader sees: no placeholders, no tags, and one branch of a plural. */
 export function readableText(msgid) {
   let text = msgid;
   for (let previous = ""; previous !== text; ) {
@@ -53,7 +48,6 @@ export function countWords(msgid) {
     .filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
 }
 
-/** Messages a sighted reader never sees: used only as an accessible name in the source. */
 export function accessibleNameOnly(msgid, sources) {
   const literal = msgid
     .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -104,6 +98,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const value = (flag) => args.flatMap((arg, index) => (arg === flag ? [args[index + 1]] : []));
   const catalog = value("--catalog")[0] ?? DEFAULT_CATALOG;
   const prefixes = value("--prefix").length ? value("--prefix") : DEFAULT_PREFIXES;
+  if (!existsSync(path.resolve(root, catalog))) {
+    console.error(`No message template at ${catalog}. Run \`pnpm intl:extract\` first.`);
+    process.exit(1);
+  }
   const result = pathWords({
     catalogText: readFileSync(path.resolve(root, catalog), "utf8"),
     prefixes,

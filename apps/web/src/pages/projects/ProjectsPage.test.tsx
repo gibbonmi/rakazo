@@ -265,7 +265,6 @@ async function clickTab(label: string) {
   await settle();
 }
 
-/** Runs the named check from its row on the Checks tab. */
 async function runCheck(name: string) {
   const button = [...host.querySelectorAll("button")].find(
     (item) =>
