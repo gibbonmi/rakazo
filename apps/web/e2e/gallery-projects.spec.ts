@@ -51,8 +51,11 @@ for (const theme of ["dark", "light"] as const) {
     await picture(page, testInfo, "projects-preferences", theme);
     expect(errors, "projects-preferences").toEqual([]);
 
-    // A narrow screen shows one column; this is the rail.
     await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "projects-setup-space-not-enabled", theme);
+    await expect(page.getByText(SETUP_TEXT["space-not-enabled"], { exact: true })).toBeVisible();
+    await picture(page, testInfo, "projects-narrow-refused", theme);
+
     await open(page, "projects-task-verified", theme);
     await page.getByRole("button", { name: "Tasks", exact: true }).click();
     await picture(page, testInfo, "projects-narrow-rail", theme);

@@ -106,6 +106,15 @@ export function ProjectsScreen() {
   const preferencesProject = projects.find((item) => item.id === preferencesProjectId);
 
   const openNewTask = (inProject: string) => setNewTask({ projectId: inProject, open: true });
+  const repositories = railRepositories(projects, tasks, detail);
+
+  // A narrow screen offers only the columns that have something in them.
+  const offered: Record<NarrowPane, boolean> = {
+    tasks: repositories.length > 0,
+    chat: true,
+    review: Boolean(detail),
+  };
+  const pane = offered[activePane] ? activePane : "chat";
 
   function centre(): ReactNode {
     if (loadError) {
@@ -175,7 +184,7 @@ export function ProjectsScreen() {
       <TaskPanes
         key={detail.id}
         task={detail}
-        activePane={activePane}
+        activePane={pane}
         onShowChat={() => setActivePane("chat")}
         onTaskUpdated={data.refresh}
       />
@@ -200,36 +209,40 @@ export function ProjectsScreen() {
           <ChevronLeft className="size-4" aria-hidden="true" />
           <Trans>Back to chats</Trans>
         </Link>
-        <ToggleGroup
-          variant="segmented"
-          size="sm"
-          spacing={1}
-          value={[activePane]}
-          onValueChange={(values) => {
-            const next = values[0];
-            if (next === "tasks" || next === "chat" || next === "review") {
-              setActivePane(next);
-            }
-          }}
-        >
-          <ToggleGroupItem value="tasks">
-            <Trans>Tasks</Trans>
-          </ToggleGroupItem>
-          <ToggleGroupItem value="chat">
-            <Trans>Chat</Trans>
-          </ToggleGroupItem>
-          <ToggleGroupItem value="review">
-            <Trans>Review</Trans>
-          </ToggleGroupItem>
-        </ToggleGroup>
+        {offered.tasks || offered.review ? (
+          <ToggleGroup
+            variant="segmented"
+            size="sm"
+            spacing={1}
+            value={[pane]}
+            onValueChange={(values) => {
+              const next = values[0];
+              if (next === "tasks" || next === "chat" || next === "review") setActivePane(next);
+            }}
+          >
+            {offered.tasks ? (
+              <ToggleGroupItem value="tasks">
+                <Trans>Tasks</Trans>
+              </ToggleGroupItem>
+            ) : null}
+            <ToggleGroupItem value="chat">
+              <Trans>Chat</Trans>
+            </ToggleGroupItem>
+            {offered.review ? (
+              <ToggleGroupItem value="review">
+                <Trans>Review</Trans>
+              </ToggleGroupItem>
+            ) : null}
+          </ToggleGroup>
+        ) : null}
       </nav>
 
       <div className="flex min-h-0 min-w-0 flex-1">
         <ProjectsRail
-          repositories={railRepositories(projects, tasks, detail)}
+          repositories={repositories}
           selectedTaskId={summary?.id ?? null}
           loading={loading}
-          className={activePane === "tasks" ? "flex" : "hidden lg:flex"}
+          className={pane === "tasks" ? "flex" : "hidden lg:flex"}
           onSelectTask={(inProject, selected) => {
             setActivePane("chat");
             void navigate(taskPath(inProject, selected));
@@ -240,7 +253,7 @@ export function ProjectsScreen() {
           onOpenProject={blocked ? undefined : () => setOpenProjectOpen(true)}
         />
         <main
-          className={`${activePane === "tasks" ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 lg:flex`}
+          className={`${pane === "tasks" ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 lg:flex`}
         >
           {centre()}
         </main>
