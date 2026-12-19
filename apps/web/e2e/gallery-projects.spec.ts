@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import type { TaskPhase } from "../src/pages/projects/task-phase";
 import { TASK_PHASE_TURN, TASK_PHASES } from "../src/pages/projects/task-phase";
 import type { SetupState } from "./fixtures/projects-fixtures";
-import { SETUP_FIXTURES, TASK_PHASE_FIXTURES } from "./fixtures/projects-fixtures";
+import { now, SETUP_FIXTURES, TASK_PHASE_FIXTURES } from "./fixtures/projects-fixtures";
 import { captureScreenshot } from "./helpers/helpers";
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -23,6 +23,8 @@ const SETUP_TEXT: Record<SetupState, string> = {
 for (const theme of ["dark", "light"] as const) {
   test(`pictures every Projects state in ${theme}`, async ({ page }, testInfo) => {
     test.setTimeout(240_000);
+    // A live screen counts seconds, and two pictures of one state must be the same picture.
+    await page.clock.setFixedTime(Date.parse(now) + 5 * 60_000);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
 

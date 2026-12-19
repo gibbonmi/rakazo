@@ -3,7 +3,7 @@ import { TaskWorkspaceInspector } from "../TaskWorkspaceInspector";
 import { TaskHeader } from "../task/TaskHeader";
 import { TaskTimeline } from "../task/TaskTimeline";
 import { taskView } from "../task/task-view";
-import { timelineItems } from "../task/timeline";
+import { lastEventAt, timelineItems } from "../task/timeline";
 import { useApprovePlan } from "./task-actions";
 import { useTaskThread } from "./use-task-thread";
 
@@ -21,11 +21,13 @@ export function TaskPanes({
   const thread = useTaskThread(task, onTaskUpdated);
   const approval = useApprovePlan(task, thread.moved);
   const view = taskView(task, thread.snapshot?.run?.status ?? null);
-  const items = timelineItems(task, thread.snapshot);
+  const quietSince =
+    view.turn === "agent" ? lastEventAt(task, thread.snapshot, thread.heardAt) : null;
+  const items = timelineItems(task, thread.snapshot, quietSince);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <TaskHeader task={task} view={view} />
+      <TaskHeader task={task} view={view} quietSince={quietSince} />
       <div className="flex min-h-0 min-w-0 flex-1">
         <TaskTimeline
           task={task}

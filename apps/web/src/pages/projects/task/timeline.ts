@@ -1,5 +1,7 @@
 import type {
+  DevCandidateFile,
   DevPlanRevision,
+  DevTaskCheck,
   DevTaskDetail,
   MessageBlock,
   ThreadMessage,
@@ -28,6 +30,10 @@ export type TimelineItem = { key: string; at: string } & (
       revision: number | null;
       standing: "draft" | "approved";
     }
+  | { kind: "edit"; file: DevCandidateFile }
+  | { kind: "check"; run: DevTaskCheck }
+  /** The agent has the turn; `since` is when anything last arrived. */
+  | { kind: "tail"; since: number }
 );
 
 function blockItem(
@@ -79,12 +85,64 @@ function planItems(task: DevTaskDetail): TimelineItem[] {
   ];
 }
 
+/** A candidate holds the whole change so far, so an edit is what differs from the one before. */
+function editItems(task: DevTaskDetail): TimelineItem[] {
+  const written = new Map<string, string>();
+  return task.candidates
+    .filter((candidate) => candidate.workspaceGeneration === task.workspaceGeneration)
+    .toSorted((a, b) => a.sequence - b.sequence)
+    .flatMap((candidate) =>
+      candidate.changedFiles
+        .filter((file) => written.get(file.path) !== file.patch)
+        .map((file) => {
+          written.set(file.path, file.patch);
+          const key = `edit:${candidate.id}:${file.path}`;
+          return { key, at: candidate.createdAt, kind: "edit" as const, file };
+        }),
+    );
+}
+
+function checkItems(task: DevTaskDetail): TimelineItem[] {
+  return task.checks
+    .filter((run) => run.workspaceGeneration === task.workspaceGeneration)
+    .map((run) => ({
+      // A row that fails must mount afresh to arrive open.
+      key: `check:${run.id}:${run.status}`,
+      at: run.startedAt ?? run.createdAt,
+      kind: "check",
+      run,
+    }));
+}
+
+/** When anything last arrived about the task: what a quiet spell is counted from. */
+export function lastEventAt(
+  task: DevTaskDetail,
+  snapshot: ThreadSnapshot | null,
+  heardAt: number,
+): number {
+  const stamps = [
+    task.updatedAt,
+    snapshot?.run?.createdAt,
+    ...(snapshot?.messages.map((message) => message.createdAt) ?? []),
+    ...task.candidates.map((candidate) => candidate.createdAt),
+    ...task.checks.flatMap((run) => [run.createdAt, run.startedAt, run.finishedAt]),
+  ];
+  return Math.max(heardAt, ...stamps.flatMap((at) => (at ? [Date.parse(at)] : [])));
+}
+
 export function timelineItems(
   task: DevTaskDetail,
   snapshot: ThreadSnapshot | null,
+  quietSince: number | null,
 ): TimelineItem[] {
   // A stable sort keeps what was said ahead of what it led to when both carry one instant.
-  return [...saidItems(snapshot), ...planItems(task)].sort(
-    (a, b) => Date.parse(a.at) - Date.parse(b.at),
-  );
+  const items = [
+    ...saidItems(snapshot),
+    ...planItems(task),
+    ...editItems(task),
+    ...checkItems(task),
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  if (quietSince === null) return items;
+  const at = new Date(quietSince).toISOString();
+  return [...items, { key: "tail", at, kind: "tail", since: quietSince }];
 }

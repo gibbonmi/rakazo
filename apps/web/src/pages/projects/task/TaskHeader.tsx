@@ -2,16 +2,18 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import type { DevTaskDetail } from "@rakazo/contracts";
 import { Badge, SectionHeading } from "@rakazo/ui-web";
 import { Archive, GitBranch } from "lucide-react";
+import { LiveMark } from "./LiveMark";
 import { PermissionStrip } from "./PermissionStrip";
 import { TurnMark } from "./TurnMark";
 import type { TaskView } from "./task-view";
 
 /** The rail row's mark, with a word only where the mark alone leaves the person guessing. */
-function PhaseMark({ view }: { view: TaskView }) {
+function PhaseMark({ view, quietSince }: { view: TaskView; quietSince: number | null }) {
   const { t } = useLingui();
   if (view.turn === "closed") {
     return <Archive role="img" aria-label={t`Archived`} className="size-3.5 shrink-0" />;
   }
+  if (quietSince !== null) return <LiveMark since={quietSince} />;
   return (
     <span className="flex shrink-0 items-center gap-1">
       <TurnMark turn={view.turn} />
@@ -26,7 +28,16 @@ function PhaseMark({ view }: { view: TaskView }) {
   );
 }
 
-export function TaskHeader({ task, view }: { task: DevTaskDetail; view: TaskView }) {
+export function TaskHeader({
+  task,
+  view,
+  quietSince,
+}: {
+  task: DevTaskDetail;
+  view: TaskView;
+  /** Set while the agent has the turn. */
+  quietSince: number | null;
+}) {
   return (
     <header className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border px-4 py-2">
       <div className="min-w-0 flex-1 basis-56">
@@ -39,7 +50,7 @@ export function TaskHeader({ task, view }: { task: DevTaskDetail; view: TaskView
             <GitBranch aria-hidden className="size-3 shrink-0" />
             <span className="truncate font-mono">{task.baseRef}</span>
           </span>
-          <PhaseMark view={view} />
+          <PhaseMark view={view} quietSince={quietSince} />
         </div>
       </div>
       <PermissionStrip permission={view.permission} />

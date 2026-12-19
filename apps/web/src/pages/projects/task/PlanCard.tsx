@@ -6,6 +6,7 @@ import { Check, ChevronRight, Pencil, Play } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { IconAction } from "../IconAction";
+import { CheckMark } from "./CheckMark";
 import { Chip } from "./Chip";
 import { PlanForm } from "./PlanForm";
 import { commandLine } from "./task-view";
@@ -22,11 +23,33 @@ function ChipRow({ label, children }: { label: ReactNode; children: ReactNode })
   );
 }
 
-function PlanBody({ task, plan }: { task: DevTaskDetail; plan: DevPlanRevision }) {
+/** For the tick only; the server decides what may be written. */
+function touches(rule: string, path: string): boolean {
+  const base = rule.replace(/^\.\//, "").replace(/\/?\**$/, "");
+  return base === "" || base === "." || path === base || path.startsWith(`${base}/`);
+}
+
+function PlanBody({
+  task,
+  plan,
+  approved,
+}: {
+  task: DevTaskDetail;
+  plan: DevPlanRevision;
+  approved: boolean;
+}) {
+  const { t } = useLingui();
+  const candidate = approved ? task.activeCandidate : null;
   const commands = plan.namedChecks.map((name) => {
     const check = task.project.checkCommands.find((configured) => configured.name === name);
-    return { name, command: check ? commandLine(check) : name };
+    const run = task.checks
+      .filter((made) => made.checkName === name && made.candidateId === candidate?.id)
+      .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      .at(-1);
+    return { name, command: check ? commandLine(check) : name, run };
   });
+  const written = (rule: string) =>
+    candidate?.changedFiles.some((file) => touches(rule, file.path));
   return (
     <div className="space-y-3">
       <p className="text-body-sm break-words">{plan.summary}</p>
@@ -43,12 +66,23 @@ function PlanBody({ task, plan }: { task: DevTaskDetail; plan: DevPlanRevision }
       <div className="space-y-1.5">
         <ChipRow label={<Trans>May edit</Trans>}>
           {plan.writeScope.map((path) => (
-            <Chip key={path}>{path}</Chip>
+            <Chip
+              key={path}
+              mark={
+                written(path) ? (
+                  <Check role="img" aria-label={t`Edited`} className="size-3 text-success" />
+                ) : null
+              }
+            >
+              {path}
+            </Chip>
           ))}
         </ChipRow>
         <ChipRow label={<Trans>May run</Trans>}>
-          {commands.map(({ name, command }) => (
-            <Chip key={name}>{command}</Chip>
+          {commands.map(({ name, command, run }) => (
+            <Chip key={name} mark={run ? <CheckMark state={run.status} /> : null}>
+              {command}
+            </Chip>
           ))}
         </ChipRow>
       </div>
@@ -106,7 +140,7 @@ export function PlanCard({
     return (
       <section aria-label={t`Plan`} className="space-y-3 rounded-xl border border-border p-3">
         {title}
-        <PlanBody task={task} plan={plan} />
+        <PlanBody task={task} plan={plan} approved={false} />
         <div className="flex justify-end gap-2">
           {edit}
           {approve ? (
@@ -164,7 +198,7 @@ export function PlanCard({
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="space-y-2 border-t border-border p-3">
-            <PlanBody task={task} plan={plan} />
+            <PlanBody task={task} plan={plan} approved />
             {edit ? <div className="flex justify-end">{edit}</div> : null}
           </div>
         </CollapsibleContent>

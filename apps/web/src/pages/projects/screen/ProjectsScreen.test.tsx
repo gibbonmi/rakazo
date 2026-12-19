@@ -177,6 +177,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await act(async () => root.unmount());
   queryClient.clear();
   document.body.innerHTML = "";
@@ -985,7 +986,7 @@ describe("The open task", () => {
 
     await press(addedLine(), "added line");
     await enterText(feedbackField, "Only about format.js");
-    await click("src/units.js");
+    await click("src/units.js", document.body.querySelector('[aria-label="Task workspace"]')!);
     expect(field(feedbackField)).toBeNull();
     await press(
       all("button").find((button) => button.textContent?.includes("'PB',")),
@@ -1385,5 +1386,108 @@ describe("Watching a run", () => {
     expect(readsOfTask().slice(before)).toEqual(["task-1"]);
     expect(control("Stop", composerForm())).toBeUndefined();
     expect(host.textContent).toContain("Stopped");
+  });
+});
+
+describe("What the agent did", () => {
+  const approvedPlan = { ...sampleTaskDetail.plans[0]!, status: "approved" as const };
+
+  const ran: DevTaskDetail = {
+    ...sampleTaskDetail,
+    phase: "changed",
+    approvedPlanVersion: 1,
+    approvedWorkspaceGeneration: 1,
+    plans: [approvedPlan],
+    grants: [
+      {
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operation: "workspace.write",
+        status: "consumed",
+      } as DevTaskDetail["grants"][number],
+    ],
+  };
+
+  const withCheck = (
+    status: "failed" | "interrupted",
+    exitCode: number | null,
+    output: string,
+  ): DevTaskDetail => ({
+    ...ran,
+    phase: status === "failed" ? "check_failed" : "check_interrupted",
+    checks: [{ ...sampleTaskDetail.checks[0]!, status, exitCode, output }],
+  });
+
+  const running = {
+    ...sampleSnapshot,
+    run: { id: "run-1", status: "running", trigger: "user", userId: "user-1" },
+  } as unknown as ThreadSnapshot;
+
+  const thread = () => document.body.querySelector('[data-pane="chat"]')!;
+  const header = () => document.body.querySelector("main header")!;
+  const mark = (name: string) => thread().querySelector(`[aria-label="${name}"]`);
+
+  it("shows each edit and check where it happened, and opens an edit to its lines", async () => {
+    serveTasks(ran);
+    await open();
+
+    expect(thread().textContent).toContain("$ node --test test/format.test.js");
+    expect(thread().textContent).not.toContain("ok 1 - formatBytes PB");
+    expect(thread().textContent).not.toContain("if (n >= 1e15) return '1 PB';");
+
+    await click("src/format.js", thread());
+    expect(thread().textContent).toContain("if (n >= 1e15) return '1 PB';");
+  });
+
+  it("fills in the approved plan's chips as the agent uses what they allow", async () => {
+    serveTasks(ran);
+    await open();
+
+    await press(
+      thread().querySelector('[aria-label="Plan"] button') as HTMLElement,
+      "approved plan",
+    );
+
+    expect(mark("Edited")).toBeTruthy();
+    expect(mark("Plan")!.querySelector('[aria-label="Passed"]')).toBeTruthy();
+  });
+
+  it("opens a failed check on its output and leaves an interrupted one shut", async () => {
+    serveTasks(withCheck("failed", 1, "not ok 1 - formatBytes PB"));
+    await open();
+    expect(mark("Failed")).toBeTruthy();
+    expect(thread().textContent).toContain("exit 1");
+    expect(thread().textContent).toContain("not ok 1 - formatBytes PB");
+
+    serveTasks(withCheck("interrupted", null, "Isolated check timed out."));
+    await rereadEverything();
+    expect(mark("Interrupted")).toBeTruthy();
+    expect(mark("Failed")).toBeNull();
+    expect(thread().textContent).not.toContain("Isolated check timed out.");
+  });
+
+  it("counts the seconds since the last event beside the spinner, in the header and the tail", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse(now) + 12_000);
+    serveTasks({ ...ran, phase: "working", candidates: [], activeCandidate: null, checks: [] });
+    answer("threads/get", running);
+    await open();
+
+    expect(header().textContent).toContain("12s");
+    expect(thread().textContent).toContain("12s");
+  });
+
+  it("says a run changed nothing, offers to continue and takes the next words", async () => {
+    const idle = { ...ran, candidates: [], activeCandidate: null, checks: [] };
+    serveTasks({ ...idle, phase: "working" });
+    await open();
+    expect(thread().textContent).not.toContain("No changes");
+
+    serveTasks({ ...idle, phase: "stopped" });
+    await signal("runs");
+
+    expect(thread().textContent).toContain("No changes");
+    expect(control("Continue", thread())).toBeTruthy();
+    expect(document.activeElement).toBe(composer());
   });
 });

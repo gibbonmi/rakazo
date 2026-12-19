@@ -28,7 +28,8 @@ stated gap, not a parity failure.
    in the thread shows the steps, the paths it may edit and the commands it may run; one approval
    goes through the [grant policy](../../packages/adapters/src/dev-workspace/workspace-plan-grants.ts).
 5. **Watch it work.** The [timeline](../../apps/web/src/pages/projects/task/TaskTimeline.tsx)
-   lists each step. It does not yet show a command's output while it runs.
+   lists each step, edit and check where it happened, and counts the seconds since anything arrived.
+   It does not yet show a command's output while it runs.
 6. **See what changed and whether checks passed.** The diff and checks tabs in the
    [workspace inspector](../../apps/web/src/pages/projects/TaskWorkspaceInspector.tsx), fed by the
    [checks service](../../packages/adapters/src/dev-workspace/workspace-checks-service.ts).
@@ -104,7 +105,9 @@ result and how it was measured.
   lock while the agent can only read and otherwise the paths it may edit and the commands it may run.
   AI judges answered 48 of 48 with the strip, and 8 of 24 once the agent worked when only the plan
   card said it. One approval on the plan card grants both.
-- **Working or stuck.** How the agent's state shows: a timeline, the plan first, or the diff first.
+- **Working or stuck.** Decided: a timeline with each step, edit and check where it happened, and the
+  seconds since the last event beside the spinner. AI judges could not separate it from a plan-first
+  or a diff-first screen; it drew no wrong answer and is what engineers know from other tools.
 - **Where the plan and approvals sit.** Decided: in a plan card in the thread. The same judges could
   not separate the thread from the side pane; the thread is where the person is already asked.
 - **Which controls lose their text label.** Decided: a control is an icon with an accessible name
