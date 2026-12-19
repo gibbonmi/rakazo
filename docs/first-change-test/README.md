@@ -143,6 +143,7 @@ You need Git, Node 24, pnpm, Docker, a clone of the Rakazo repository, T3 Code, 
    ```
 
 5. Open each build in its own browser profile, named by the build's name. Both builds run on `127.0.0.1`, and a browser shares sign-in cookies across ports on one host.
+6. Both build terminals stay busy while their apps run. Open a third terminal out of the person's view, run the block from step 2 in it, and run every other command of the study there.
 
 A test runs every shell block in this guide, the starts without `--run`, from a fresh clone, and the `--enable-projects` commands of the next section, so they stay correct.
 
@@ -162,6 +163,8 @@ One run of the script works on a build at a time. A second start or `--stop` exi
 The script records each stage before it acts. If a run is interrupted, the next run adopts what the interrupted run made, when it carries the build's token: the checkout, or the one container that carries the build's label and token when the run stopped before it recorded the container's id.
 
 A second `--run` with the same arguments restarts the build with its data.
+
+The launcher defends against one facilitator's slips, not against another program. One command runs on a build at a time, and the lock holds off a second. Between commands anything may change, so every command checks the build before it changes anything. During a command the kit names the container only by the id Docker gave it, and files only by paths it has checked. Another program that rewrites the kit's files while a command runs is outside that defense.
 
 Every command checks the build before it changes anything, with one gate: what a command is about to touch decides what it checks. When a check fails, the command changes nothing, exits with 2, and names each problem, with a command to look at it where one helps:
 
@@ -417,7 +420,7 @@ node scripts/first-change/test-kit/summarise.mjs "$SESSIONS/sheet.csv" "$SESSION
 The summary has a section for each condition. Its first line gives the steps where two or more people stalled over 60 seconds of working time, counting each person once across first and later encounters; the pass line reads it. Then first encounters and later encounters each give:
 
 - How many sessions ended with the agent's fix committed, unaided.
-- How many were aided, typed by hand, or unfinished.
+- How many were aided, typed by hand, or unfinished. Each session counts once: a person who typed the fix after an assist counts under typed by hand, so aided counts only fixes the agent wrote.
 - The seconds of working time to the agent's unaided fix, for each person.
 - The stalls at each step, with `n/a` for a step done before the clock started.
 - The steps where two or more people in that group stalled over 60 seconds.

@@ -89,6 +89,9 @@ const inBuild =
 const recorded = (ctx) => ctx.recorded.slice(0, 12);
 const newest = ({ state }) => state.containers.at(-1).Id.slice(0, 12);
 
+// The gate defends against one facilitator's slips: one command at a time, which the lock enforces.
+// Between commands anything may change, so each row changes the build there, and each command must
+// check before it changes anything. Another program rewriting the kit's files mid-command is outside it.
 const ROWS = [
   {
     check: "regularFile",
