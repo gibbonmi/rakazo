@@ -219,7 +219,7 @@ export async function isAcceptedCommitIntact(input: {
 }
 
 /** The reflog message an accepted branch is created with, naming the candidate it holds. */
-export function acceptReceipt(candidateId: string): string {
+function acceptReceipt(candidateId: string): string {
   return `rakazo: accepted candidate ${candidateId}`;
 }
 
@@ -363,7 +363,7 @@ type AcceptedBranchState = "ours" | "gone" | "moved" | "unproven";
  * reflog holds one entry, its creation at `commit` with the candidate's receipt. Deleting a
  * branch deletes its reflog, so a branch recreated by anyone else never carries the receipt.
  */
-export async function inspectAcceptedBranch(input: {
+async function inspectAcceptedBranch(input: {
   repoPath: string;
   ref: string;
   commit: string;
