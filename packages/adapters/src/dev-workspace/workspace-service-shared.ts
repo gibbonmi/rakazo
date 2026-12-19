@@ -404,7 +404,6 @@ export async function invalidatePendingTaskGrants(
   return count;
 }
 
-/** Withdraws a task's approvals before a refusal; signals task lists only if one was withdrawn. */
 async function withdrawGrantsOnRefusal(
   deps: Pick<DevWorkspaceDeps, "prisma" | "events">,
   actor: WorkspaceActor,

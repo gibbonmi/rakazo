@@ -510,7 +510,6 @@ describePostgres(
         const { workspacePath } = await taskRow(taskId);
         writeFileSync(path.join(workspacePath!, "src/formatter.mjs"), "// changed by hand\n");
       };
-      /** Each signal `work` sends, with the task's stored status when it is sent. */
       const signalsDuring = async (taskId: string, work: () => Promise<unknown>) => {
         const sent: [string, string][] = [];
         const changes = vi
@@ -618,7 +617,6 @@ describePostgres(
       await client.devWorkspace.tasks.archive({ taskId: archived, archived: true });
       await expectPhase(archived, "archived");
       await settleRun(archived, "cancelled");
-      // Archiving withdrew the write approval: the person has to allow the change again.
       await client.devWorkspace.tasks.archive({ taskId: archived, archived: false });
       await expectPhase(archived, "plan_ready");
 
@@ -645,7 +643,6 @@ describePostgres(
       expect((await check(passedOnOldChange, oldChange.id)).status).toBe("passed");
       await expectPhase(passedOnOldChange, "stopped");
 
-      /** A change whose check failed, then plan v2 approved for one operation. */
       const failedThenRevised = async (operation: "workspace.write" | "workspace.check") => {
         const taskId = await createTask(`Failed check, then v2 for ${operation}`);
         await savePlan(taskId);
@@ -662,7 +659,6 @@ describePostgres(
       await expectPhase(await failedThenRevised("workspace.check"), "changed");
       const revisedToWrite = await failedThenRevised("workspace.write");
       await expectPhase(revisedToWrite, "stopped");
-      // An edit that fails after using the write approval leaves plan v2 still not carried out.
       await expect(edit(revisedToWrite, 2, "x\n", "ignored.log")).rejects.toThrow(
         /ignored by Git/i,
       );
@@ -680,7 +676,6 @@ describePostgres(
         await approve(twoChecks, "workspace.check");
         const candidate = await edit(twoChecks, 1, cleanEdit);
         await ctx.recordCheck(twoChecks, candidate.id, "test", status);
-        // Reading the task finds a `running` check with no writer behind it and interrupts it.
         await expectPhase(twoChecks, phase);
         await check(twoChecks, candidate.id);
         await expectPhase(twoChecks, phase);
@@ -704,7 +699,6 @@ describePostgres(
       await expectPhase(approvedAfterFailure, "stopped");
     });
 
-    /** A task with a change under approved plan v1, both operations approved. */
     async function seedChangedTask(overrides: Parameters<typeof makeClient>[1] = {}) {
       const ctx = await seedTaskList(overrides);
       const taskId = await ctx.createTask("A change");
@@ -748,8 +742,7 @@ describePostgres(
       );
       expect(undone).toEqual([]);
 
-      // Another write lands on disk while the edit holds the task, so undoing the edit cannot
-      // bring the files back to the change.
+      // A write landing while the edit holds the task leaves undo unable to restore the change.
       const { workspacePath } = await taskRow(taskId);
       const concurrentWrite = db.prisma.$extends({
         query: {
@@ -871,7 +864,6 @@ describePostgres(
       expect((await check(taskId, candidate.id)).status).toBe("passed");
       expect((await check(taskId, candidate.id, "test")).status).toBe("passed");
       await expectPhase(taskId, "verified");
-      // The same test, run where Node is missing, fails.
       const withoutNode = makeClient(ownerActor, { workspaceCheckImage: NO_NODE_IMAGE });
       const rerun = await withoutNode.devWorkspace.checks.run({
         taskId,
@@ -886,7 +878,6 @@ describePostgres(
     it("tells task lists about a restore whose workspace read then fails", async () => {
       const { taskId, client, ownerActor, signalsDuring, taskRow } = await seedChangedTask();
       await client.devWorkspace.tasks.archive({ taskId, archived: true });
-      // The restore commits, then the read of the task that checks its workspace fails once.
       let restored = false;
       const failingRead = db.prisma.$extends({
         query: {
@@ -917,8 +908,7 @@ describePostgres(
       await editOnDisk(taskId);
       expect((await client.devWorkspace.tasks.get({ taskId })).status).toBe("drifted");
       const { workspacePath } = await taskRow(taskId);
-      // The task's recovery receipts are kept beside its worktrees; a folder in their place
-      // makes the write fail after the database has committed.
+      // Recovery receipts live beside the worktrees; a folder at their path fails the write.
       mkdirSync(path.join(path.dirname(workspacePath!), ".recovery-ops.json"));
       const sent = await signalsDuring(taskId, () =>
         expect(
@@ -997,7 +987,6 @@ describePostgres(
         return system.attempt.create({ data: { runId, fence: 1, status: "running" } });
       });
 
-    /** The agent asks the person through the real pause; a helper asks in `requestThreadId`. */
     const askPerson = async (
       run: { id: string; spaceId: string; botId: string; threadId: string },
       requestThreadId?: string,
@@ -1018,7 +1007,6 @@ describePostgres(
       expect(paused).not.toBe(false);
     };
 
-    /** A helper of the task's agent: its card in `cardThreadId`, its run in a thread of its own. */
     const startHelper = (
       ctx: Awaited<ReturnType<typeof seedSpaceAndBot>>,
       cardThreadId: string,
@@ -1216,7 +1204,6 @@ describePostgres(
         }
       }
 
-      /** Whose turn the task chat shows, read from what it renders. */
       const chatTurn = (chat: Awaited<ReturnType<typeof client.threads.get>>, threadId: string) => {
         if (chat.activeRuns?.some((run) => isRunWaitingOnUser(run.status))) return "asking";
         if (chat.activeRuns?.some((run) => run.threadId === threadId && isRunWorking(run.status)))

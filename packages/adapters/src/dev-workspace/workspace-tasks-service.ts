@@ -330,7 +330,6 @@ export async function reconcileTaskWorkspace(
         lastReconciledAt: reconciledAt,
       },
     });
-    // Reading one task can find it drifted or interrupted; its list row has to say so too.
     if (reconciled.count > 0 && nextStatus !== task.status) {
       await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
     }
@@ -390,7 +389,7 @@ export async function getDevTaskDetail(
   const turn = turns.get(task.threadId) ?? { kind: "idle" };
   const phaseCandidate =
     candidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null;
-  // The detail's own check list is capped; the phase reads every check on the active candidate.
+  // Uncapped: the detail's check list stops at 50.
   const phaseChecks = phaseCandidate
     ? await deps.prisma.devTaskCheck.findMany({
         where: { taskId: task.id, candidateId: phaseCandidate.id },
@@ -623,8 +622,6 @@ export async function archiveDevTask(
       await invalidatePendingTaskGrants(tx, task.id, "Task archived.");
     }
   });
-  // The workspace may have drifted or been left mid-edit while the task was archived. The archive
-  // has committed, so task lists hear of it even when reading the workspace fails.
   try {
     if (!archived) await reconcileTaskWorkspace(deps, actor, task.id);
   } finally {
@@ -795,9 +792,6 @@ export async function recoverTaskWorkspace(
         completedAt: new Date().toISOString(),
       });
     }
-  }).finally(() =>
-    // A file step can fail after the database committed: task lists hear of the recovery anyway.
-    deps.events?.publishSpaceChange?.(actor.spaceId, "projects"),
-  );
+  }).finally(() => deps.events?.publishSpaceChange?.(actor.spaceId, "projects"));
   return getDevTaskDetail(deps, actor, input.taskId);
 }

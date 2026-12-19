@@ -13,7 +13,6 @@ function check(checkName: string, status: string, minute: number) {
 
 const failedAt = (minute: number): Facts["turn"] => ({ kind: "failed", endedAt: at(minute) });
 
-/** A change under approved plan v1, both checks approved, and every check that ran passed. */
 const changed: Facts = {
   task: {
     status: "review",

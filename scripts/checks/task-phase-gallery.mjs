@@ -1,6 +1,5 @@
 // Every phase the server names for a task has sample data carrying that phase, a Projects gallery
-// scenario and a place in the loop that takes the pictures, so each one stays pictured. Comments
-// are blanked first, and string contents too wherever the check reads code rather than names.
+// scenario and a place in the loop that takes the pictures, so each one stays pictured.
 
 import { stripCommentsAndStrings } from "./source-text.mjs";
 
@@ -10,10 +9,6 @@ export const GALLERY_FILE = "apps/web/e2e/fixtures/gallery-projects.tsx";
 export const FIXTURES_FILE = "apps/web/e2e/fixtures/projects-fixtures.ts";
 export const SPEC_FILE = "apps/web/e2e/gallery-projects.spec.ts";
 
-/**
- * The names in DEV_TASK_PHASES. Refuses a list written in another form, an empty list and an empty
- * entry between two commas; one trailing comma is allowed.
- */
 export function taskPhases(source) {
   const list = /\bconst DEV_TASK_PHASES = \[([^\]]*)\]\s*as const\s*;/.exec(
     stripCommentsAndStrings(source, { keepStrings: true }),
@@ -46,7 +41,6 @@ export function taskPhases(source) {
   });
 }
 
-/** Whether the web's TASK_PHASES, which the gallery and the capture loop walk, is the contract's. */
 export function webUsesContractPhases(source) {
   return /\bexport const TASK_PHASES = DevTaskPhaseSchema\.options\s*;/.test(
     stripCommentsAndStrings(source),
@@ -110,7 +104,6 @@ export function galleryMapsPhases(source) {
   return false;
 }
 
-/** Each sample task's key, and the phase it passes first to `fixture` (null when it passes none). */
 export function fixturePhases(source) {
   const { body, from } = topLevel(
     stripCommentsAndStrings(source),

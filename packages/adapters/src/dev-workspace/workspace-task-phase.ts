@@ -12,10 +12,7 @@ import { parsePlanStringList } from "./workspace-service-shared.js";
 
 type CheckReceipt = { checkName: string; status: string; createdAt: Date };
 
-/**
- * The receipt each check a plan names stands on: its newest run on the candidate since the plan was
- * created. `checks` are the candidate's, newest first.
- */
+/** `checks` must be newest first: the first run per name wins. */
 export function latestNamedCheckReceipts<T extends CheckReceipt>(
   checks: readonly T[],
   plan: { namedChecks: readonly string[]; createdAt: Date },
@@ -53,11 +50,7 @@ type ThreadTurn =
 const FINISHED_RUN_STATUSES = RunStatus.options.filter(isTerminal);
 const HELPER_ASKING_STATUS = "waiting_input" satisfies RunStatus;
 
-/**
- * Whose turn each task chat is, read as the chat reads its runs (`threadSnapshot` in the API, held
- * to this by a differential test): a run waits on the person, a helper's question included; else a
- * run works in the chat; else the newest finished run failed. One row per thread.
- */
+/** Must agree with the chat's `threadSnapshot`; a differential test holds them together. */
 export async function readThreadTurns(
   prisma: PrismaClient,
   threads: readonly { threadId: string; botId: string }[],
@@ -132,7 +125,7 @@ export interface TaskPhaseFacts {
     namedChecks: Prisma.JsonValue;
     createdAt: Date;
   }[];
-  /** Approvals that still stand, as `taskPhaseGrantRead` reads them. */
+  /** Standing approvals only, as `taskPhaseGrantRead` reads them. */
   grants: readonly {
     planVersion: number;
     workspaceGeneration: number;
@@ -140,7 +133,7 @@ export interface TaskPhaseFacts {
     grantedAt: Date;
   }[];
   candidate: { planVersion: number; createdAt: Date } | null;
-  /** The active candidate's checks, newest first. */
+  /** Newest first. */
   checks: readonly CheckReceipt[];
   turn: ThreadTurn;
 }
@@ -170,11 +163,6 @@ function currentPlan({ task, plans, grants }: TaskPhaseFacts) {
   };
 }
 
-/**
- * Whether the person or the agent moved the task on after the run ended. A check counts from when
- * its row was created, so one recorded before the run failed does not answer the failure; a reset
- * leaves no newer row, so the failure still shows after it.
- */
 function movedOnSince(
   facts: TaskPhaseFacts,
   plan: ReturnType<typeof currentPlan>,
@@ -200,11 +188,9 @@ export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
   const plan = currentPlan(facts);
   if (turn.kind === "working") return plan?.mayWrite ? "working" : "planning";
   if (turn.kind === "failed" && !movedOnSince(facts, plan, turn.endedAt)) return "failed";
-  // A new draft outranks an earlier candidate's results: the person approves it next.
+  // A new draft outranks an earlier candidate's results.
   if (plan && !plan.approved) return "plan_ready";
   if (plan && candidate) {
-    // Checks that pass on a change made under an earlier plan say nothing of the plan the person
-    // has since allowed to write.
     if (candidate.planVersion < plan.version && plan.mayWrite) return "stopped";
     if (task.status === "verified") return "verified";
     const receipts = latestNamedCheckReceipts(facts.checks, plan);
@@ -212,8 +198,6 @@ export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
     if (receipts.some((check) => check.status === "interrupted")) return "check_interrupted";
     return "changed";
   }
-  // An approved plan with no change yet: without a standing write approval (checks alone were
-  // approved, or the write approval was withdrawn) the person has still to allow the change.
   if (plan) return plan.mayWrite ? "stopped" : "plan_ready";
   return "new";
 }
