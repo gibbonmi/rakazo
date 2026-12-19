@@ -16,15 +16,10 @@ import {
   TASK_PHASE_FIXTURES,
 } from "./projects-fixtures";
 
-// The real Projects page over fake reads: one scenario for each phase a task can be in, and one
-// for each state before a task exists. scripts/checks/task-phase-gallery.test.mjs keeps the task
-// scenarios mapped from TASK_PHASES.
-
 type PageScenario = {
   id: string;
   label: string;
   render: () => ReactNode;
-  /** The answer to a read the page makes, or undefined for one that has no fake. */
   answer: (pathname: string) => Promise<Response> | undefined;
 };
 
@@ -59,7 +54,6 @@ function projectsPage(id: string, path: string, reads: Record<string, unknown>):
     ),
     answer: (pathname) => {
       const read = pathname.slice("/rpc/".length);
-      // Live streams stay open and say nothing.
       if (read === "notifications/subscribe" || read === "threads/subscribe") {
         return new Promise<Response>(() => {});
       }
@@ -75,7 +69,6 @@ function taskScenario(phase: TaskPhase): PageScenario {
     `/app/projects/${task.projectId}/tasks/${task.id}`,
     {
       "devWorkspace/capabilities": sampleCapabilities,
-      // As the server does, the count and the list leave archived tasks out.
       "devWorkspace/projects/list": [
         task.archivedAt ? { ...sampleProject, taskCount: 0 } : sampleProject,
       ],
