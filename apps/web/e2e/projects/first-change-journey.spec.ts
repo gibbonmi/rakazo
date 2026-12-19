@@ -58,7 +58,6 @@ test("a first change goes from an empty app to the engineer's repository", async
 
   await page.goto("/");
   await expect(page).toHaveURL(/\/app\/projects$/);
-  // The message box already names the one repository the server lists.
   const message = page.getByPlaceholder(`What should change in ${repository.name}?`);
   await expect(message).toBeVisible();
   await capture(page, testInfo, "03-projects-empty");
@@ -67,7 +66,6 @@ test("a first change goes from an empty app to the engineer's repository", async
   await expect(page).not.toHaveURL(/\/app\/projects/);
   await page.getByRole("link", { name: "Projects", exact: true }).click();
 
-  // One click opens the repository with its defaults.
   await clickAndWaitForRpc(
     page,
     page
@@ -79,7 +77,6 @@ test("a first change goes from an empty app to the engineer's repository", async
   await expect(message).toBeVisible();
   await capture(page, testInfo, "05-project-without-tasks");
 
-  // Describing the change is all it takes to start a task.
   await message.fill(`Add release notes\nPlan it: create ${file} containing "${line}".`);
   await capture(page, testInfo, "06-describe-change");
   await clickAndWaitForRpc(

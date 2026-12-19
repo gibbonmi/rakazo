@@ -75,7 +75,6 @@ function RepositoryGroup({
 }: {
   repository: RailRepository;
   opening: boolean;
-  /** The message box is acting on this repository. */
   selected: boolean;
   selectedTaskId: string | null;
   onSelectTask: (projectId: string, taskId: string) => void;
@@ -163,7 +162,6 @@ export function ProjectsRail({
   setup: readonly SetupLine[];
   className?: string;
   onSelectTask: (projectId: string, taskId: string) => void;
-  /** Describe a change to this repository, opening it first if it is not opened yet. */
   onCompose: (repository: RailRepository) => void;
   onShowPreferences: (projectId: string) => void;
 }) {

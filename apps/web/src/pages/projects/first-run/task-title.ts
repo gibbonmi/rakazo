@@ -1,6 +1,9 @@
 const TITLE_LENGTH = 80;
 
-/** A task's title: the first line of what was asked, cut after a word to 80 characters. */
+/**
+ * A task's title: the first line of what was asked, cut after a word to 80 characters, or at 80
+ * when a single word runs past them.
+ */
 export function taskTitle(message: string): string {
   const [line = ""] = message.trim().split("\n");
   const characters = Array.from(line.trim());
