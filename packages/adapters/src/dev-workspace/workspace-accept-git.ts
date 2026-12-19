@@ -3,17 +3,7 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  closeSync,
-  constants as fsConstants,
-  fstatSync,
-  mkdtempSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -305,22 +295,9 @@ function ifPresent<T>(read: () => T): T | null {
   }
 }
 
-/** A small regular file's text; a link, a pipe or anything large is not read. */
-function readSmallFile(filePath: string): string | null {
-  return ifPresent(() => {
-    const flags = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
-    const fd = openSync(filePath, flags);
-    try {
-      const stat = fstatSync(fd);
-      return stat.isFile() && stat.size <= 4096 ? readFileSync(fd, "utf8") : null;
-    } finally {
-      closeSync(fd);
-    }
-  });
-}
-
-/** Branches a checkout has as HEAD or is rebasing or bisecting: those `git branch -d` keeps. */
-async function branchesInUse(repoPath: string): Promise<string[]> {
+// Any rebase or bisect in any checkout counts, whatever branch it names: a rebase can hold
+// branches it will update in state this code does not read, such as --update-refs.
+async function rebaseOrBisectInProgress(repoPath: string): Promise<boolean> {
   const { stdout } = await execGit(repoPath, [
     "rev-parse",
     "--path-format=absolute",
@@ -332,14 +309,11 @@ async function branchesInUse(repoPath: string): Promise<string[]> {
     commonDir,
     ...(ifPresent(() => readdirSync(linked)) ?? []).map((id) => path.join(linked, id)),
   ];
-  const named = adminDirs.flatMap((dir) =>
-    ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"].flatMap((file) => {
-      const value = readSmallFile(path.join(dir, file))?.trim();
-      if (!value) return [];
-      return [value.startsWith("refs/") ? value : `refs/heads/${value}`];
-    }),
+  return adminDirs.some((dir) =>
+    ["rebase-merge", "rebase-apply", "BISECT_START"].some(
+      (name) => ifPresent(() => lstatSync(path.join(dir, name))) !== null,
+    ),
   );
-  return [...(await checkedOutBranches(repoPath)), ...named];
 }
 
 /** The first of `names` that no branch or checkout, whatever its case, could be confused with. */
@@ -523,12 +497,15 @@ export async function deleteAcceptedBranch(input: {
     );
   }
 
-  // Between this look and the delete a checkout could still start using it, as with git branch -d.
-  const users = await branchesInUse(input.repoPath);
-  if (users.some((user) => refNamesCollide(user, input.ref))) {
+  // A checkout or a rebase could still start between this look and the delete.
+  const checkedOut = await checkedOutBranches(input.repoPath);
+  if (
+    checkedOut.some((name) => refNamesCollide(name, input.ref)) ||
+    (await rebaseOrBisectInProgress(input.repoPath))
+  ) {
     throw new ClientError(
       "CONFLICT",
-      `Branch "${branch}" is checked out, or a rebase or bisect is using it. Switch that checkout to another branch or finish the rebase or bisect, then undo again.`,
+      `Branch "${branch}" is checked out, or a rebase or bisect is in progress in this repository, so it was left in place. Switch to another branch or finish the rebase or bisect, then undo again. To delete it yourself, run: git branch -D ${branch}`,
     );
   }
   try {

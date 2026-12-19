@@ -367,27 +367,98 @@ describe("accepting a task change into the person's repository", () => {
     expect(sharedIndexes()).toEqual(before);
   });
 
-  it("leaves a branch that a rebase or a bisect is using", async () => {
+  it("refuses undo wherever Git keeps the branch, and while any rebase or bisect is in progress", async () => {
     const { root, repoPath, head, candidate } = await setup();
     const { commit, ref } = await accept(candidate);
     const undo = () => deleteAcceptedBranch({ repoPath, ref, commit, candidateId: CANDIDATE_ID });
-    const inUse = `Branch "rakazo/${SLUG}" is checked out, or a rebase or bisect is using it.`;
-
+    const name = `rakazo/${SLUG}`;
     const sibling = path.join(root, "sibling");
-    git(repoPath, ["worktree", "add", "-q", sibling, `rakazo/${SLUG}`]);
-    git(sibling, ["bisect", "start"]);
-    git(sibling, ["switch", "-q", "--detach", head]);
-    await expect(undo()).rejects.toThrow(inUse);
-    git(sibling, ["bisect", "reset", head]);
-    git(repoPath, ["worktree", "remove", sibling]);
-
+    const conflicts = (args: string[]) => expect(() => git(sibling, args)).toThrow();
     writeFileSync(path.join(repoPath, "src/a.txt"), "a competing edit\n");
     git(repoPath, ["commit", "-qam", "competing edit"]);
-    git(repoPath, ["switch", "-q", `rakazo/${SLUG}`]);
-    expect(() => git(repoPath, ["rebase", "-q", "main"])).toThrow();
-    await expect(undo()).rejects.toThrow(inUse);
-    expect(git(repoPath, ["rev-parse", ref])).toBe(commit);
-    expect(existsSync(path.join(repoPath, ".git/rebase-merge"))).toBe(true);
+    const leaveSibling = () => git(repoPath, ["worktree", "remove", "--force", sibling]);
+    const abortRebase = () => {
+      git(sibling, ["rebase", "--abort"]);
+      leaveSibling();
+    };
+
+    const inUse: Array<[string, () => void, () => void]> = [
+      [
+        "checked out here",
+        () => git(repoPath, ["switch", "-q", name]),
+        () => git(repoPath, ["switch", "-q", "main"]),
+      ],
+      [
+        "checked out in a linked worktree",
+        () => git(repoPath, ["worktree", "add", "-q", sibling, name]),
+        leaveSibling,
+      ],
+      [
+        "rebased",
+        () => {
+          git(repoPath, ["worktree", "add", "-q", sibling, name]);
+          conflicts(["rebase", "-q", "main"]);
+        },
+        abortRebase,
+      ],
+      [
+        "rebased with the apply backend",
+        () => {
+          git(repoPath, ["worktree", "add", "-q", sibling, name]);
+          conflicts(["rebase", "-q", "--apply", "main"]);
+        },
+        abortRebase,
+      ],
+      [
+        "updated by a rebase of a branch built on it",
+        () => {
+          git(repoPath, ["worktree", "add", "-q", "-b", "topic", sibling, name]);
+          git(sibling, ["commit", "-q", "--allow-empty", "-m", "built on the accepted change"]);
+          conflicts(["rebase", "-q", "--update-refs", "main"]);
+          const plan = path.join(repoPath, ".git/worktrees/sibling/rebase-merge/update-refs");
+          expect(readFileSync(plan, "utf8")).toContain(ref);
+        },
+        () => {
+          abortRebase();
+          git(repoPath, ["branch", "-D", "topic"]);
+        },
+      ],
+      [
+        "bisected",
+        () => {
+          git(repoPath, ["worktree", "add", "-q", sibling, name]);
+          git(sibling, ["bisect", "start"]);
+          git(sibling, ["switch", "-q", "--detach", head]);
+        },
+        () => {
+          git(sibling, ["bisect", "reset"]);
+          leaveSibling();
+        },
+      ],
+    ];
+    for (const [situation, start, finish] of inUse) {
+      start();
+      const refusal = await undo().then(
+        () => "deleted",
+        (error: Error) => error.message,
+      );
+      expect(refusal, situation).toContain(`git branch -D ${name}`);
+      expect(git(repoPath, ["rev-parse", ref]), situation).toBe(commit);
+      expect(() => git(repoPath, ["branch", "-D", name]), situation).toThrow(/used by worktree/);
+      expect(git(repoPath, ["rev-parse", ref]), situation).toBe(commit);
+      finish();
+    }
+
+    // Git would delete the branch during a rebase of another branch; undo still waits.
+    git(repoPath, ["worktree", "add", "-q", "-b", "other", sibling, head]);
+    writeFileSync(path.join(sibling, "src/a.txt"), "another edit\n");
+    git(sibling, ["commit", "-qam", "another edit"]);
+    conflicts(["rebase", "-q", "main"]);
+    await expect(undo()).rejects.toThrow("a rebase or bisect is in progress");
+    abortRebase();
+
+    await undo();
+    expect(() => git(repoPath, ["rev-parse", "--verify", "-q", ref])).toThrow();
   });
 
   it("runs no hook from the person's repository", async () => {

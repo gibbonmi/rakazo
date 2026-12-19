@@ -1828,6 +1828,7 @@ describePostgres(
       });
       return {
         client,
+        repoPath,
         git,
         head,
         bot,
@@ -1902,6 +1903,37 @@ describePostgres(
         git("rev-parse", "refs/heads/rakazo/revised-task-name"),
       );
       expect(branches()).toBe("refs/heads/rakazo/revised-task-name");
+    });
+
+    it("leaves an accepted branch that a paused rebase in another checkout will update", async () => {
+      const fixture = await acceptFixture("accept-update-refs");
+      const { client, repoPath, git, task } = fixture;
+      const branch = "refs/heads/rakazo/add-petabyte-formatting";
+      const commit = (await fixture.accept("accept-1")).activeCandidate!.acceptedCommit!;
+      writeFileSync(
+        path.join(repoPath, "src/formatter.mjs"),
+        "export const formatSize = String;\n",
+      );
+      git("commit", "-qam", "A competing change");
+      const topic = path.join(rootTmp, "accept-update-refs-topic");
+      git("worktree", "add", "-q", "-b", "topic", topic, branch);
+      const inTopic = (...args: string[]) =>
+        execFileSync("git", args, { cwd: topic, env: gitEnv, encoding: "utf8", stdio: "pipe" });
+      inTopic("commit", "-q", "--allow-empty", "-m", "Built on the accepted change");
+      expect(() => inTopic("rebase", "-q", "--update-refs", "main")).toThrow();
+
+      await expect(fixture.undo("undo-1")).rejects.toThrow(
+        "git branch -D rakazo/add-petabyte-formatting",
+      );
+      expect(git("rev-parse", branch)).toBe(commit);
+      expect(
+        (await client.devWorkspace.tasks.get({ taskId: task.id })).activeCandidate,
+      ).toMatchObject({ acceptedRef: branch, acceptedCommit: commit, acceptedRefState: "present" });
+
+      writeFileSync(path.join(topic, "src/formatter.mjs"), "export const formatSize = Number;\n");
+      inTopic("add", "src/formatter.mjs");
+      inTopic("-c", "core.editor=true", "rebase", "--continue");
+      expect(git("rev-parse", `${branch}^`)).toBe(git("rev-parse", "main"));
     });
 
     it("does nothing for an accept or undo replayed out of order", async () => {
