@@ -1,6 +1,6 @@
 // Every phase the server names for a task has sample data carrying that phase, a Projects gallery
 // scenario and a place in the loop that takes the pictures, so each one stays pictured. Comments
-// and string contents are blanked first: only code counts.
+// are blanked first, and string contents too wherever the check reads code rather than names.
 
 import { stripCommentsAndStrings } from "./source-text.mjs";
 
@@ -10,7 +10,10 @@ export const GALLERY_FILE = "apps/web/e2e/fixtures/gallery-projects.tsx";
 export const FIXTURES_FILE = "apps/web/e2e/fixtures/projects-fixtures.ts";
 export const SPEC_FILE = "apps/web/e2e/gallery-projects.spec.ts";
 
-/** The names in DEV_TASK_PHASES. Refuses a list it cannot read whole, so no phase goes unseen. */
+/**
+ * The names in DEV_TASK_PHASES. Refuses a list written in another form, an empty list and an empty
+ * entry between two commas; one trailing comma is allowed.
+ */
 export function taskPhases(source) {
   const list = /\bconst DEV_TASK_PHASES = \[([^\]]*)\]\s*as const\s*;/.exec(
     stripCommentsAndStrings(source, { keepStrings: true }),
@@ -21,7 +24,18 @@ export function taskPhases(source) {
     );
   }
   const entries = list[1].split(",").map((entry) => entry.trim());
-  return entries.filter(Boolean).map((entry) => {
+  if (entries.at(-1) === "") entries.pop();
+  if (entries.length === 0) {
+    throw new Error(
+      `DEV_TASK_PHASES in ${PHASES_FILE} names no phase: list every phase the server names.`,
+    );
+  }
+  if (entries.includes("")) {
+    throw new Error(
+      `DEV_TASK_PHASES in ${PHASES_FILE} has an empty entry between two commas: remove the extra comma.`,
+    );
+  }
+  return entries.map((entry) => {
     const name = /^"(\w+)"$/.exec(entry);
     if (!name) {
       throw new Error(

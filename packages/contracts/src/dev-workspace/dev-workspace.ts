@@ -21,7 +21,7 @@ export const DevExecutorKindSchema = z.enum(DEV_EXECUTOR_KINDS);
 const DEV_PLAN_STATUSES = ["draft", "approved", "superseded", "invalidated"] as const;
 export const DevPlanStatusSchema = z.enum(DEV_PLAN_STATUSES);
 
-/** Where a task stands, in the order a first change passes through; the server works it out. */
+/** Where a task stands, as the server names it; in display order, not a sequence a task follows. */
 const DEV_TASK_PHASES = [
   "new",
   "planning",
