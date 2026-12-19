@@ -64,6 +64,28 @@ it.each<[string, Facts, DevTaskPhase]>([
     "check_failed",
   ],
   [
+    "a failed check run again and passing, with the receipts listed oldest first",
+    amend({
+      checks: [
+        check("patch-whitespace", "passed", 6),
+        check("test", "failed", 7),
+        check("test", "passed", 8),
+      ],
+    }),
+    "changed",
+  ],
+  [
+    "a check that passed after the run failed, with the receipts listed oldest first",
+    amend(
+      {
+        checks: [check("patch-whitespace", "passed", 6), check("test", "passed", 8)],
+        turn: failedAt(7),
+      },
+      { status: "verified" },
+    ),
+    "verified",
+  ],
+  [
     "a check that started before the run failed and passed after it",
     amend(
       {

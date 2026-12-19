@@ -742,7 +742,7 @@ describePostgres(
       expect(undone).toEqual([]);
 
       const { workspacePath } = await taskRow(taskId);
-      const concurrentWrite = db.prisma.$extends({
+      const prismaThatWritesDuringTheEdit = db.prisma.$extends({
         query: {
           devTask: {
             async update({ args, query }) {
@@ -755,7 +755,7 @@ describePostgres(
           },
         },
       });
-      const racing = makeClient(ownerActor, { prisma: concurrentWrite });
+      const racing = makeClient(ownerActor, { prisma: prismaThatWritesDuringTheEdit });
       const interrupted = await signalsDuring(taskId, () =>
         expect(
           racing.devWorkspace.workspace.applyEdit({
@@ -1048,7 +1048,7 @@ describePostgres(
 
     const workerLease = { leaseOwner: "test-worker", leaseFence: 1 };
 
-    const holdRun = (runId: string) =>
+    const takeRunAsWorker = (runId: string) =>
       runAsSystem("a worker takes the run", async () => {
         await system.run.update({
           where: { id: runId },
@@ -1065,7 +1065,7 @@ describePostgres(
       run: { id: string; spaceId: string; botId: string; threadId: string },
       requestThreadId?: string,
     ) => {
-      const attempt = await holdRun(run.id);
+      const attempt = await takeRunAsWorker(run.id);
       const paused = await runAsSystem("the agent asks the person", () =>
         events.pauseRunForInput({
           spaceId: run.spaceId,

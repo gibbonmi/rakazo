@@ -19,7 +19,8 @@ export function latestNamedCheckReceipts(
   const latest = new Map<string, CheckReceipt>();
   for (const check of checks) {
     if (check.createdAt < plan.createdAt || !plan.namedChecks.includes(check.checkName)) continue;
-    if (!latest.has(check.checkName)) latest.set(check.checkName, check);
+    const seen = latest.get(check.checkName);
+    if (!seen || check.createdAt > seen.createdAt) latest.set(check.checkName, check);
   }
   return [...latest.values()];
 }
@@ -115,20 +116,8 @@ export interface TaskPhaseFacts {
     approvedPlanVersion: number | null;
     approvedWorkspaceGeneration: number | null;
   };
-  plans: readonly {
-    id: string;
-    version: number;
-    workspaceGeneration: number;
-    status: string;
-    namedChecks: Prisma.JsonValue;
-    createdAt: Date;
-  }[];
-  grants: readonly {
-    planVersion: number;
-    workspaceGeneration: number;
-    operation: string;
-    grantedAt: Date;
-  }[];
+  plans: readonly Prisma.DevPlanRevisionGetPayload<typeof taskPhasePlanRead>[];
+  grants: readonly Prisma.DevPlanGrantGetPayload<typeof taskPhaseGrantRead>[];
   candidate: { planVersion: number; createdAt: Date } | null;
   checks: readonly CheckReceipt[];
   turn: ThreadTurn;
@@ -168,7 +157,7 @@ function movedOnSince(
     plan?.createdAt,
     ...(plan?.approvedAt ?? []),
     facts.candidate?.createdAt,
-    facts.checks[0]?.createdAt,
+    ...facts.checks.map((check) => check.createdAt),
   ].some((at) => at !== undefined && at > ended);
 }
 
