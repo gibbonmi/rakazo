@@ -163,6 +163,28 @@ describe("accepting a task change into the person's repository", () => {
     expect((await accept(candidate)).ref).toBe(`${BRANCH}-3`);
   });
 
+  it("takes no name that a branch or checkout could share on any file system", async () => {
+    const { root, repoPath, head, candidate } = await setup();
+    const sibling = path.join(root, "sibling");
+    git(repoPath, ["branch", "rakazo/Add-A-Thing", head]);
+    git(repoPath, ["pack-refs", "--all"]);
+    git(repoPath, ["symbolic-ref", `${BRANCH}-2`, "refs/heads/unborn"]);
+    git(repoPath, ["branch", `rakazo/${SLUG}-3/sub`, head]);
+    git(repoPath, ["worktree", "add", "-q", "--detach", sibling, head]);
+    git(sibling, ["switch", "-q", "--orphan", `rakazo/${SLUG}-4`]);
+    const before = refs(repoPath);
+    const reflog = git(repoPath, ["reflog", "show", "--format=%H %gs", "rakazo/Add-A-Thing"]);
+
+    const { ref } = await accept(candidate);
+    expect(ref).toBe(`${BRANCH}-5`);
+    expect(git(repoPath, ["symbolic-ref", `${BRANCH}-2`])).toBe("refs/heads/unborn");
+    expect(git(sibling, ["status", "--porcelain", "-b"])).toBe(`## No commits yet on rakazo/${SLUG}-4`);
+    expect(refs(repoPath)).toBe(
+      [...before.split("\n"), `${ref} ${git(repoPath, ["rev-parse", ref])}`].sort().join("\n"),
+    );
+    expect(git(repoPath, ["reflog", "show", "--format=%H %gs", "rakazo/Add-A-Thing"])).toBe(reflog);
+  });
+
   it("says what to rename when a branch named rakazo blocks the namespace", async () => {
     const { repoPath, head, candidate } = await setup();
     git(repoPath, ["update-ref", "refs/heads/rakazo", head]);

@@ -212,6 +212,51 @@ async function refExists(repoPath: string, ref: string): Promise<boolean> {
   );
 }
 
+/**
+ * A ref name as a case-insensitive, normalization-insensitive file system might see it, erring
+ * towards a match: two names that fold alike could be the same file on some machine.
+ */
+function foldRefName(name: string): string {
+  return name
+    .normalize("NFKC")
+    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, "")
+    .toUpperCase()
+    .toLowerCase()
+    .normalize("NFKC")
+    .split("/")
+    .map((part) => part.replace(/\.+$/, ""))
+    .join("/");
+}
+
+/** Whether two ref names could be the same file, or one a folder holding the other. */
+function refNamesCollide(a: string, b: string): boolean {
+  const [x, y] = [foldRefName(a), foldRefName(b)];
+  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+}
+
+/** Branches some checkout has as HEAD, unborn ones included. */
+async function checkedOutBranches(repoPath: string): Promise<string[]> {
+  const { stdout } = await execGit(repoPath, ["worktree", "list", "--porcelain", "-z"]);
+  return stdout
+    .split("\0")
+    .filter((line) => line.startsWith("branch "))
+    .map((line) => line.slice("branch ".length));
+}
+
+/** The first of `names` that no branch or checkout, whatever its case, could be confused with. */
+async function firstFreeBranchName(repoPath: string, names: string[]): Promise<string | null> {
+  const taken = [
+    ...(await readBranches(repoPath)).map((branch) => branch.name),
+    ...(await checkedOutBranches(repoPath)),
+  ];
+  for (const name of names) {
+    if (taken.some((other) => refNamesCollide(other, name))) continue;
+    if (await refExists(repoPath, name)) continue;
+    return name;
+  }
+  return null;
+}
+
 type AcceptedBranchState = "ours" | "gone" | "moved" | "unproven";
 
 /**
@@ -302,13 +347,23 @@ export async function createAcceptedBranch(input: {
       return name;
     }
   }
-  for (const name of names) {
-    if (branches.has(name)) continue;
+  const tried = new Set<string>();
+  for (;;) {
+    const name = await firstFreeBranchName(
+      input.repoPath,
+      names.filter((candidate) => !tried.has(candidate)),
+    );
+    if (!name) break;
     if (await createBranch({ ...input, ref: name })) return name;
+    // Taken since it was found free: try the next one.
+    tried.add(name);
   }
+  const blocked =
+    [...branches].some((name) => foldRefName(name) === foldRefName(BRANCH_NAMESPACE)) ||
+    (await refExists(input.repoPath, BRANCH_NAMESPACE));
   throw new ClientError(
     "CONFLICT",
-    branches.has(BRANCH_NAMESPACE)
+    blocked
       ? 'A branch named "rakazo" stops new rakazo/ branches. Rename it, then accept again.'
       : "Could not create a rakazo/ branch for this change. Delete or rename old rakazo/ branches, then accept again.",
   );
