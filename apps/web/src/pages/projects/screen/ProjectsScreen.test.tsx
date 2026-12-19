@@ -330,6 +330,19 @@ describe("The Projects frame", () => {
     expect(composer()?.getAttribute("aria-label")).toContain(sampleTaskDetail.title);
   });
 
+  it("keeps you where you are when a list read reorders the repositories or adds a task", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects");
+    expect(host.textContent).toContain("Create your first task in sample-repo");
+
+    answer("devWorkspace/projects/list", [secondProject, sampleProject]);
+    serveTasks({ ...formatTask, projectId: secondProject.id, project: secondProject });
+    await rereadEverything();
+    expect(address).toBe("/app/projects");
+    expect(host.textContent).toContain("Create your first task in sample-repo");
+  });
+
   it("does not show a different task when opening a stale link", async () => {
     await open("/app/projects/proj-1/tasks/archived-task");
     expect(sentTo("threads/get")).toHaveLength(0);
@@ -439,7 +452,7 @@ describe("The Projects frame", () => {
       { name: "sample-repo", repositoryKey: "root0:sample-repo", defaultBaseRef: "main" },
     ]);
     expect(repository("sample-repo")).toBeTruthy();
-    expect(address).toBe("/app/projects/proj-1");
+    expect(address).toBe("/app/projects");
     expect(host.textContent).toContain("Create your first task in sample-repo");
   });
 

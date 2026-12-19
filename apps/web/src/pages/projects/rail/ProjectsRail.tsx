@@ -55,8 +55,8 @@ export function ProjectsRail({
   selectedTaskId: string | null;
   loading: boolean;
   className?: string;
-  onSelectTask: (projectId: string, taskId: string) => void;
-  onSelectRepository: (projectId: string) => void;
+  onSelectTask: (repository: RailRepository, taskId: string) => void;
+  onSelectRepository: (repository: RailRepository) => void;
   onNewTask: (projectId: string) => void;
   onShowPreferences: (projectId: string) => void;
   onOpenProject?: () => void;
@@ -80,7 +80,7 @@ export function ProjectsRail({
             <div className="flex items-center">
               <button
                 type="button"
-                onClick={() => onSelectRepository(repository.projectId)}
+                onClick={() => onSelectRepository(repository)}
                 className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-start text-body-sm hover:bg-accent"
               >
                 <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
@@ -109,7 +109,7 @@ export function ProjectsRail({
                     key={task.id}
                     task={task}
                     selected={task.id === selectedTaskId}
-                    onSelect={() => onSelectTask(repository.projectId, task.id)}
+                    onSelect={() => onSelectTask(repository, task.id)}
                   />
                 ))}
               </ul>

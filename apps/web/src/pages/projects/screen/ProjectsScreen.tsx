@@ -16,7 +16,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, FolderGit2, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { useSpaceQueries } from "../../../lib/query/query";
 import { errorText } from "../../../lib/query/user-error";
@@ -27,10 +27,9 @@ import { ProjectsRail } from "../rail/ProjectsRail";
 import { railRepositories } from "../rail/rail-model";
 import type { NarrowPane } from "./TaskPanes";
 import { TaskPanes } from "./TaskPanes";
+import type { Destination, Place } from "./use-place";
+import { usePlace } from "./use-place";
 import { useProjectsData, useTaskDetail } from "./use-projects-data";
-
-const taskPath = (projectId: string, taskId: string) =>
-  `/app/projects/${projectId}/tasks/${taskId}`;
 
 function taskDetailToSummary(detail: DevTaskDetail): DevTaskSummary {
   const {
@@ -55,9 +54,18 @@ function addFirst<T extends { id: string }>(list: T[] | undefined, item: T): T[]
   return list.some((existing) => existing.id === item.id) ? list : [item, ...list];
 }
 
+function defaultPlace(
+  projects: readonly DevProject[],
+  tasks: readonly DevTaskSummary[],
+): Destination | null {
+  const [task] = tasks;
+  const project = task ? projects.find((item) => item.id === task.projectId) : projects[0];
+  if (!project) return null;
+  return { repositoryKey: project.repositoryKey, projectId: project.id, taskId: task?.id ?? null };
+}
+
 export function ProjectsScreen() {
   const { t } = useLingui();
-  const navigate = useNavigate();
   const { projectId, taskId } = useParams<{ projectId?: string; taskId?: string }>();
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
@@ -67,23 +75,26 @@ export function ProjectsScreen() {
   const modelCatalogQuery = useQuery(queries.models.list.queryOptions());
   const spacePolicyModel = useMemberLimits().model;
 
-  const [openProjectOpen, setOpenProjectOpen] = useState(false);
-  const [newTask, setNewTask] = useState<{ projectId: string; open: boolean } | null>(null);
+  const [openProject, setOpenProject] = useState<{ startedIn: Place | null } | null>(null);
+  const [newTask, setNewTask] = useState<{
+    projectId: string;
+    open: boolean;
+    startedIn: Place | null;
+  } | null>(null);
   const [preferencesProjectId, setPreferencesProjectId] = useState<string | null>(null);
   const [activePane, setActivePane] = useState<NarrowPane>(() => (taskId ? "chat" : "tasks"));
 
   const projects = data.projects.data ?? [];
   const tasks = data.tasks.data ?? [];
-  const project = projectId ? projects.find((item) => item.id === projectId) : projects[0];
+  const { place, chosen, move } = usePlace(projects);
+  const project = projects.find((item) => item.repositoryKey === place?.repositoryKey);
   const summary = tasks.find((item) => item.id === taskId && item.projectId === projectId);
 
-  const newest = taskId
-    ? undefined
-    : tasks.find((item) => !projectId || item.projectId === projectId);
-  const newestPath = newest ? taskPath(newest.projectId, newest.id) : null;
+  const listed = data.projects.isSuccess && data.tasks.isSuccess;
+  const fallback = chosen || !listed ? null : defaultPlace(projects, tasks);
   useEffect(() => {
-    if (newestPath) void navigate(newestPath, { replace: true });
-  }, [newestPath, navigate]);
+    if (fallback) move(fallback, { by: "default" });
+  }, [fallback, move]);
 
   const detailQuery = useTaskDetail(summary?.id);
   const detail =
@@ -101,7 +112,8 @@ export function ProjectsScreen() {
   const newTaskProject = projects.find((item) => item.id === newTask?.projectId);
   const preferencesProject = projects.find((item) => item.id === preferencesProjectId);
 
-  const openNewTask = (inProject: string) => setNewTask({ projectId: inProject, open: true });
+  const openNewTask = (inProject: string) =>
+    setNewTask({ projectId: inProject, open: true, startedIn: place });
   const repositories = railRepositories(projects, tasks, detail);
 
   const offered: Record<NarrowPane, boolean> = {
@@ -124,7 +136,7 @@ export function ProjectsScreen() {
     }
     if (
       loading ||
-      newest ||
+      fallback ||
       (projectId && !project && data.projects.isFetching) ||
       (taskId && !summary && data.tasks.isFetching)
     ) {
@@ -150,7 +162,7 @@ export function ProjectsScreen() {
     if (!project) {
       return (
         <Start title={<Trans>Open an authorized project</Trans>}>
-          <Button onClick={() => setOpenProjectOpen(true)}>
+          <Button onClick={() => setOpenProject({ startedIn: place })}>
             <Plus className="size-4" data-icon="inline-start" />
             <Trans>Open project</Trans>
           </Button>
@@ -238,14 +250,26 @@ export function ProjectsScreen() {
           selectedTaskId={summary?.id ?? null}
           loading={loading}
           className={pane === "tasks" ? "flex" : "hidden lg:flex"}
-          onSelectTask={(inProject, selected) => {
+          onSelectTask={(repository, selected) => {
             setActivePane("chat");
-            void navigate(taskPath(inProject, selected));
+            move(
+              { repositoryKey: repository.key, projectId: repository.projectId, taskId: selected },
+              { by: "person" },
+            );
           }}
-          onSelectRepository={(selected) => void navigate(`/app/projects/${selected}`)}
+          onSelectRepository={(repository) =>
+            move(
+              {
+                repositoryKey: repository.key,
+                projectId: repository.projectId,
+                taskId: repository.tasks[0]?.id ?? null,
+              },
+              { by: "person" },
+            )
+          }
           onNewTask={openNewTask}
           onShowPreferences={setPreferencesProjectId}
-          onOpenProject={blocked ? undefined : () => setOpenProjectOpen(true)}
+          onOpenProject={blocked ? undefined : () => setOpenProject({ startedIn: place })}
         />
         <main className={`${pane === "tasks" ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 lg:flex`}>
           {centre()}
@@ -253,14 +277,19 @@ export function ProjectsScreen() {
       </div>
 
       <OpenProjectDialog
-        open={openProjectOpen}
-        onOpenChange={setOpenProjectOpen}
+        open={openProject !== null}
+        onOpenChange={(open) => {
+          if (!open) setOpenProject(null);
+        }}
         repositories={data.capabilities.data?.authorizedRepositories ?? []}
         onCreated={(created) => {
           const key = queries.devWorkspace.projects.list.queryKey({ input: {} });
           queryClient.setQueryData<DevProject[]>(key, (current) => addFirst(current, created));
           setActivePane("tasks");
-          void navigate(`/app/projects/${created.id}`);
+          move(
+            { repositoryKey: created.repositoryKey, projectId: created.id, taskId: null },
+            { by: "request", startedIn: openProject?.startedIn ?? null },
+          );
         }}
       />
 
@@ -268,7 +297,7 @@ export function ProjectsScreen() {
         <CreateTaskDialog
           key={newTaskProject.id}
           open={newTask.open}
-          onOpenChange={(open) => setNewTask({ projectId: newTaskProject.id, open })}
+          onOpenChange={(open) => setNewTask({ ...newTask, open })}
           project={newTaskProject}
           bots={botsQuery.data ?? []}
           credentials={modelCredentialsQuery.data ?? []}
@@ -284,7 +313,14 @@ export function ProjectsScreen() {
             });
             queryClient.setQueryData<DevTaskDetail>(detailKey, created);
             setActivePane("chat");
-            void navigate(taskPath(created.projectId, created.id));
+            move(
+              {
+                repositoryKey: created.project.repositoryKey,
+                projectId: created.projectId,
+                taskId: created.id,
+              },
+              { by: "request", startedIn: newTask.startedIn },
+            );
           }}
         />
       ) : null}
