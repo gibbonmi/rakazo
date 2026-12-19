@@ -52,8 +52,6 @@
   "apps/web/src/pages/shell/chat/message-cards.tsx": 3,
   "apps/web/src/pages/shell/chat/routine-event-row.tsx": 1,
   "apps/web/src/pages/shell/composer/chat-composer-area.tsx": 1,
-  "apps/web/src/pages/shell/composer/composer-error.tsx": 1,
-  "apps/web/src/pages/shell/computers/computer-overlay.tsx": 1,
   "apps/web/src/pages/shell/computers/use-computer-controls.tsx": 1,
   "apps/web/src/pages/shell/create-delete-dialogs.tsx": 4,
   "apps/web/src/pages/shell/host-computer-prompt.tsx": 1,

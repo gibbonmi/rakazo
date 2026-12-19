@@ -112,7 +112,8 @@ const TEXT = [
 ];
 // Text the app draws on a tint or a fill of its own, where the app draws it. Each surface is
 // painted bottom first, and `token/10` is the token at 10% opacity, as in Tailwind's
-// `bg-success/10`; on text it is the opacity of the element.
+// `bg-success/10`; on text it is the opacity of the element. A fourth entry names the one theme
+// that draws the pair. Tints are measured over card, where text on them reads worst.
 const DRAWN = [
   ["text in your chat bubble", "chat-user-foreground", ["chat-user"]],
   ["a quote in your reply", "chat-user-foreground/90", ["chat-user", "chat-user-foreground/15"]],
@@ -126,6 +127,15 @@ const DRAWN = [
   ["the sign on a removed diff line", "muted-foreground", ["card", "destructive/10"]],
   ["a diff's added-line count", "success", ["card", "muted/40"]],
   ["a diff's removed-line count", "destructive", ["card", "muted/40"]],
+  ["a destructive button", "destructive", ["card", "destructive-fill/10"], "light"],
+  ["a hovered destructive button", "destructive", ["card", "destructive-fill/20"], "light"],
+  ["a destructive button", "destructive", ["card", "destructive-fill/20"], "dark"],
+  ["a hovered destructive button", "destructive", ["card", "destructive-fill/30"], "dark"],
+  ["a failed step's badge", "destructive", ["card", "destructive-fill/15"]],
+  ["text in an error box", "foreground", ["card", "destructive/10"]],
+  ["text in a warning box", "foreground", ["card", "warning/10"]],
+  ["a warning button", "foreground", ["card", "warning/15"]],
+  ["a hovered warning button", "foreground", ["card", "warning/25"]],
 ];
 const PURPLES = ["primary", "link", "ring"];
 // Unread is the one other hue that marks state in the chrome, so it is kept apart like a status.
@@ -138,8 +148,8 @@ function paint(palette, drawn) {
   return `${palette[name].slice(0, 7)}${byte((parseHex(palette[name]).alpha * Number(percent)) / 100)}`;
 }
 
-/** Every floor one theme misses, each named with what was measured. */
-export function paletteFailures(palette, botViolet) {
+/** Every floor one theme (`"dark"` or `"light"`) misses, each named with what was measured. */
+export function paletteFailures(palette, botViolet, theme) {
   const failures = [];
   const readable = (text, layers, floor, where) => {
     const surface = composite(...layers.map((layer) => paint(palette, layer)));
@@ -165,7 +175,9 @@ export function paletteFailures(palette, botViolet) {
     readable("ring", [surface], 3);
   }
   readable("primary-foreground", ["primary"], 4.5);
-  for (const [where, text, layers] of DRAWN) readable(text, layers, 4.5, where);
+  for (const [where, text, layers, only] of DRAWN) {
+    if (!only || only === theme) readable(text, layers, 4.5, where);
+  }
   for (const purple of PURPLES) {
     for (const vision of VISIONS) {
       for (const status of STATUS) {

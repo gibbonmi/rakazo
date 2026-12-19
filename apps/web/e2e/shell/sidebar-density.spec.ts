@@ -55,7 +55,7 @@ test("compact bot sidebar hides previews and preserves roster status accessibly"
   // Times are tertiary text; a hovered row takes the light hover fill, lighter than selection.
   await expect(previewRow.locator("[data-roster-time]")).toHaveCSS(
     "color",
-    "rgba(28, 28, 28, 0.616)",
+    "rgba(28, 28, 28, 0.63)",
   );
   await previewRow.hover();
   await expect(previewRow).toHaveCSS("background-color", "rgba(28, 28, 28, 0.06)");

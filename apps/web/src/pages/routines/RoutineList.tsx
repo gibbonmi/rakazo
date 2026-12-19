@@ -221,7 +221,7 @@ function RoutineListRow({
           <Button
             size="xs"
             onClick={onStop}
-            className="shrink-0 bg-warning/15 text-warning hover:bg-warning/25"
+            className="shrink-0 bg-warning/15 text-foreground hover:bg-warning/25"
           >
             <Trans>Stop</Trans>
           </Button>

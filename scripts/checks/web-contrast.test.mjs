@@ -28,7 +28,7 @@ for (const theme of ["dark", "light"]) {
     );
     assert.ok(themes[theme], `tokens.css has no ${theme} block; update this check`);
     assert.deepEqual(
-      paletteFailures(themes[theme], botViolet),
+      paletteFailures(themes[theme], botViolet, theme),
       [],
       `Fix these ${theme} tokens in webDarkOverrides or webLightOverrides (packages/ui-tokens/src/index.ts), then run \`pnpm --filter @rakazo/ui-tokens generate\`.`,
     );
@@ -71,7 +71,7 @@ test("themes are read from their own blocks", () => {
 
 test("a missed floor names the pair, the measurement and the floor", () => {
   const failing = { ...themes.dark, "faint-foreground": "#f5f5f58a" };
-  assert.deepEqual(paletteFailures(failing, botViolet), [
+  assert.deepEqual(paletteFailures(failing, botViolet, "dark"), [
     "faint-foreground on card is 4.06:1, needs 4.5:1",
     "faint-foreground on sidebar-accent over sidebar, a timestamp on a selected row, is 4.44:1, needs 4.5:1",
     "faint-foreground on accent over sidebar, a timestamp on a hovered row, is 4.27:1, needs 4.5:1",
@@ -80,7 +80,16 @@ test("a missed floor names the pair, the measurement and the floor", () => {
 
 test("text on a translucent surface is measured on what that surface shows", () => {
   const failing = { ...themes.light, "sidebar-accent": "#1c1c1c33" };
-  assert.deepEqual(paletteFailures(failing, botViolet), [
+  assert.deepEqual(paletteFailures(failing, botViolet, "light"), [
     "faint-foreground on sidebar-accent over sidebar, a timestamp on a selected row, is 4.08:1, needs 4.5:1",
+  ]);
+});
+
+test("a label on a tint is held at the opacity its own theme draws", () => {
+  const failing = { ...themes.dark, destructive: "#ff8b85" };
+  assert.deepEqual(paletteFailures(failing, botViolet, "dark"), [
+    "destructive on destructive-fill/20 over card, a destructive button, is 4.30:1, needs 4.5:1",
+    "destructive on destructive-fill/30 over card, a hovered destructive button, is 4.09:1, needs 4.5:1",
+    "destructive on destructive-fill/15 over card, a failed step's badge, is 4.42:1, needs 4.5:1",
   ]);
 });
