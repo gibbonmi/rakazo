@@ -1,4 +1,3 @@
-// One table drives each practice README and the scorer, which asks every listed input: no sampling.
 import { isDeepStrictEqual } from "node:util";
 
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
@@ -10,7 +9,6 @@ function product(...lists) {
   );
 }
 
-/** Every sequence of `min` to `max` items drawn from `alphabet`, shortest first. */
 function sequences(alphabet, min, max, join = (items, item) => [...items, item], empty = []) {
   const all = [];
   let level = [empty];
@@ -30,7 +28,6 @@ function median(values) {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
-// The rule does not say which way a share exactly halfway between two whole percents rounds.
 const halfway = (part, whole) =>
   whole > 0 && (200 * part) % whole === 0 && ((200 * part) / whole) % 2 === 1;
 
@@ -181,14 +178,12 @@ export const PRACTICE = {
   },
 };
 
-/** A value as the README writes it. */
 export function shown(value) {
   return Array.isArray(value) ? `[${value.map(shown).join(", ")}]` : JSON.stringify(value);
 }
 
 const lists = new Map();
 
-/** The examples, then the rest of the list. */
 export function inputsFor(id) {
   if (!lists.has(id)) lists.set(id, [...PRACTICE[id].examples, ...PRACTICE[id].inputs()]);
   return lists.get(id);

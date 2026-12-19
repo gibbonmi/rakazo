@@ -1,4 +1,3 @@
-// What a command is about to touch decides which checks it must pass; no command checks on its own.
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -86,7 +85,6 @@ function notHeldByAnotherRun(build) {
     return build.lock.held()
       ? []
       : [`${buildPaths(build.base).lock} no longer holds this run's lock`];
-  // A folder the kit did not make gets no lock file; the manifest's checks name it.
   if (regularFile(build).length) return [];
   try {
     build.lock = acquireLock(build.base);
@@ -153,7 +151,6 @@ function worktreeRecords(tools) {
   return records;
 }
 
-/** `ours` only when Git's record and the worktree's own Git directory both hold the token. */
 export function checkoutState(manifest, base, tools) {
   const { checkout } = buildPaths(base);
   const record = worktreeRecords(tools).find((candidate) => candidate.worktree === checkout);
@@ -239,7 +236,6 @@ const forbiddenEnvFile = (file, tracked) => {
   return name.startsWith(".env") && !(name.endsWith(".example") && tracked.has(file));
 };
 
-/** Before the checkout exists, the commit's own files are what it will hold. */
 function noForbiddenEnvFile(build) {
   const { manifest, tools } = build;
   const { checkout } = buildPaths(build.base);
@@ -305,7 +301,6 @@ function noStrangers(build) {
   ];
 }
 
-/** A start adopts a container the manifest does not record when its labels say the kit made it. */
 function containerIdMatches(build) {
   const { container } = dockerOf(build);
   if (!container) return [];
@@ -390,18 +385,14 @@ export const CHECKS = {
   ],
 };
 
-// The lock comes first, so nothing is read while another run writes. Enable runs beside the app.
 export const COMMANDS = {
   start: { needs: ["lock", "manifest", "folders", "checkout", "docker"] },
   stop: { needs: ["lock", "manifest", "docker"] },
   enable: { needs: ["manifest", "folders", "checkout", "docker"] },
 };
-// A first start makes these, so its later guard checks them once they exist.
 const MADE_BY_A_FIRST_START = new Set(["lock", "manifest", "folders"]);
-// Every later check reads the manifest, and none runs while another run holds the build.
 const FIRST_REFUSAL_ENDS = new Set(["lock", "manifest"]);
 
-/** Every problem the command's needs find; a refusal releases a lock this call took. */
 export function guard(command, build) {
   build.command = command;
   build.docker = undefined;

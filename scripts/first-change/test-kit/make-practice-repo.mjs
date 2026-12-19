@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Variants A, B and C plant different faults, so a fix cannot be repeated from memory.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -319,7 +318,6 @@ export function makePracticeRepo(name, target) {
   git(target, "init", "--quiet", "--initial-branch=main", "--object-format=sha1");
   git(target, "add", "--all");
   git(target, "commit", "--quiet", "--no-verify", "-m", "Start report-helpers");
-  // A participant's commits carry this placeholder, never the identity of the machine's owner.
   git(target, "config", "user.name", "Participant");
   git(target, "config", "user.email", "participant@example.com");
   return git(target, "rev-parse", "HEAD");

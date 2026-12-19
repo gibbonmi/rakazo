@@ -1,4 +1,3 @@
-// Docker is asked each time: the stage is never proof that a container or volume exists.
 export const LABEL = "rakazo.first-change-kit";
 export const TOKEN_LABEL = "rakazo.first-change-kit.token";
 export const POSTGRES_IMAGE = "postgres:18";

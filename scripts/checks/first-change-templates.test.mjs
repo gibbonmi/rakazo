@@ -11,7 +11,6 @@ import {
   STALL_COLUMNS,
 } from "../first-change/test-kit/summarise.mjs";
 
-// The repository is public: no results file may sit beside the templates.
 const KIT_DOCS = fileURLToPath(new URL("../../docs/first-change-test/", import.meta.url));
 const TEMPLATES = {
   "sheet.csv": `${SHEET_COLUMNS.join(",")}\n${EXAMPLE_ROWS.sheet}\n`,

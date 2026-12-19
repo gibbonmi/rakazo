@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// The sheet and the stall log hold clock times only; every duration is working time, less pauses.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -64,8 +63,6 @@ const START_STATE = {
 const CHECKS = ["whitespace", "repo-tests"];
 const STEPS = ["open", "add repository", "describe", "plan", "watch", "review", "accept"];
 const DONE_AT_START = { old: [], new: [], t3: ["open", "add repository"] };
-// An approval may come before a plan is seen: the person can approve a request to act, and a
-// plan can follow.
 const MILESTONE_ORDER = [
   ["start", "first_message_sent"],
   ["first_message_sent", "plan_seen"],
@@ -306,7 +303,6 @@ function sessionOf(sessions, row, fail) {
   return session;
 }
 
-/** Pauses or stalls: each inside its session, end after start, and none overlapping another. */
 function intervals(rows, sessions, label, kind) {
   for (const row of rows) {
     const fail = (problem) => refuse(label, row, problem);

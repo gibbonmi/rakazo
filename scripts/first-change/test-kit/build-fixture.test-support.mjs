@@ -147,7 +147,6 @@ export const deletingCommands = (state) =>
         !args.includes("list")),
   );
 
-/** Everything a command could change: the study's files, Docker's state, Git's worktrees and pnpm's calls. */
 export function snapshot({ study, clone, state }) {
   const files = readdirSync(study, { recursive: true })
     .sort()

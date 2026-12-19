@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// The folder must sit outside every Git work tree, so filled sheets never land in a repository.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -8,7 +7,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const TEMPLATES = fileURLToPath(new URL("../../../docs/first-change-test/", import.meta.url));
 const FILES = ["sheet.csv", "stalls.csv", "pauses.csv", "assists.md"];
 
-/** The Git work tree that holds `target`, or null. `target` need not exist yet. */
 export function workTreeHolding(target) {
   let dir = target;
   while (!existsSync(dir)) dir = path.dirname(dir);
@@ -18,7 +16,6 @@ export function workTreeHolding(target) {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
-/** Copies the templates into `target` and returns the paths written. */
 export function newStudy(target) {
   const workTree = workTreeHolding(target);
   if (workTree)

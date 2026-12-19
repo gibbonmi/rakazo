@@ -18,7 +18,6 @@ import {
 
 export const EXIT = { accepted: 0, changed: 3, nothing: 4, error: 2 };
 const CHECK_TIMEOUT_MS = 10_000;
-// The answers come back on descriptor 3, so the library's own output cannot change them.
 const ANSWER_FD = 3;
 
 const RUNNER = `
@@ -44,8 +43,6 @@ for (const [id, list] of Object.entries(inputs)) answers[id] = list.map((args) =
 writeSync(${ANSWER_FD}, serialize(answers));
 `;
 
-// Git reads no user or system configuration, no variable that points it at another repository,
-// and no replacement object that would make one commit read as another.
 const GIT_ENV = {
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
   GIT_CONFIG_GLOBAL: "/dev/null",
@@ -87,7 +84,6 @@ export function candidateOutcomes(dir, inputs) {
   }
 }
 
-/** The faults whose function agrees with the reference on every input its README lists. */
 export function faultsFixedIn(dir, faults) {
   const inputs = Object.fromEntries(faults.map((fault) => [fault.id, inputsFor(fault.id)]));
   const answers = candidateOutcomes(dir, inputs);
@@ -112,7 +108,6 @@ function withTemporaryDir(run) {
 
 const KINDS = { 120000: "a symbolic link", 160000: "a submodule" };
 
-/** A non-regular entry under src/ is an error: the library would not be what the commit holds. */
 function writeTree(repository, tree, dir) {
   const entries = git(repository, ["ls-tree", "-r", "-z", "--full-tree", tree])
     .split("\0")

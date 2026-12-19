@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// The kit deletes nothing on disk.
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, realpathSync } from "node:fs";
 import net from "node:net";
@@ -58,7 +57,6 @@ export function buildEnvironment(manifest, base, parent = process.env) {
   return {
     ...Object.fromEntries(Object.entries(parent).filter(([name]) => PARENT_SETTINGS.test(name))),
     NODE_ENV: "development",
-    // The app would otherwise read a .env from the checkout or any folder above it.
     RAKAZO_ENV_FILE: "none",
     RAKAZO_DEV_HOST: "127.0.0.1",
     RAKAZO_WEB_BIND: "127.0.0.1",
@@ -101,7 +99,6 @@ function resolveCommit(tools, ref) {
   return result.stdout.trim();
 }
 
-/** What a start needs besides the guard: the build it asks for, and the parts a run left. */
 function startProblems(build, wanted) {
   const { manifest, docker, checkout } = build;
   const { container } = manifest;
@@ -151,7 +148,6 @@ function buildSteps(build) {
     if (result.status !== 0)
       throw new Error(`${[file, ...args].join(" ")} exited with ${result.status ?? result.signal}`);
   };
-  // Locked in the step that makes it, so no prune can forget the token.
   const worktreeAdd = [
     "git",
     "-C",

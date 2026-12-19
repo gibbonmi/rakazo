@@ -46,7 +46,6 @@ const relabel = (labels, label, value) => {
   else labels[label] = value;
 };
 
-// Each row breaks one check of a running build; each cell is what that command does then.
 const ROWS = [
   {
     check: "regularFile",
@@ -324,7 +323,6 @@ const hook =
       mode: 0o755,
     });
 
-// A first start makes the manifest, the lock and the folders, so their rows do not apply to it.
 const FIRST_START = [
   {
     check: "noForbiddenEnvFile",

@@ -1,4 +1,3 @@
-// The kit deletes nothing here but the lock file its own run wrote.
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -17,12 +16,9 @@ import { workTreeHolding } from "./new-study.mjs";
 export const KIT = "rakazo-first-change-test-kit";
 export const MANIFEST_FILE = "first-change-build.json";
 export const LOCK_FILE = "first-change-build.lock";
-/** Holds the build's token, so a swapped folder is seen. */
 export const MARKER_FILE = ".rakazo-first-change-kit";
 export const FOLDERS = ["data", "workspaces", "repos"];
-/** Neutral names, so nothing a participant sees says which build is older. */
 export const NAMES = ["build-1", "build-2", "build-3"];
-// A "creating-" stage is written before its thing is made. A stopped build never starts again.
 export const STAGES = [
   "new",
   "creating-worktree",
@@ -44,7 +40,6 @@ const MANIFEST_KEYS = [
   "token",
 ];
 export const PORT_NAMES = ["web", "api", "supervisor", "db"];
-// A developer's own `pnpm dev` listens on these; a session must never take them over.
 const RESERVED_PORTS = [3100, 5173, 7091];
 export const APP_SECRETS = [
   "BETTER_AUTH_SECRET",
@@ -63,7 +58,6 @@ export function redact(text) {
   return clean;
 }
 
-/** How many characters at the end of text could begin a secret that the next chunk completes. */
 function openSecretLength(text) {
   let open = 0;
   for (const secret of secretsSeen)
@@ -75,7 +69,6 @@ function openSecretLength(text) {
   return open;
 }
 
-/** Holds back only what could begin a secret, so a secret split across chunks is still caught. */
 export function redactingWriter(write) {
   let held = "";
   return {
@@ -144,7 +137,6 @@ export function shownPath(text) {
 }
 
 export function buildDirProblems(base) {
-  // A newline in a path would split a line of Git's or this kit's own output in two.
   if (/\p{Cc}/u.test(base))
     return [
       `${shownPath(base)} holds a control character, such as a newline or a tab. Give a path without one.`,
@@ -236,7 +228,6 @@ export function manifestProblems(manifest, base) {
   return problems;
 }
 
-/** So every line the kit prints has them replaced, even when the manifest is refused. */
 export function rememberSecrets(manifest) {
   for (const secret of Object.values(manifest?.secrets ?? {}))
     if (typeof secret === "string" && secret.length >= 16) secretsSeen.add(secret);
@@ -307,7 +298,6 @@ function processAlive(pid) {
   }
 }
 
-/** The kit never clears another run's lock. */
 export function acquireLock(base) {
   const file = buildPaths(base).lock;
   const mine = `${process.pid} ${randomBytes(8).toString("hex")}\n`;

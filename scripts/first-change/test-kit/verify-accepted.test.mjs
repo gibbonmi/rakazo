@@ -188,11 +188,9 @@ test("review 3, high 3: a smudge filter cannot turn a wrong commit into a fix, o
     });
     return seen;
   };
-  // The commit holds the seed's wrong truncate; the filter would write the fix on a checkout.
   const [wrong, wrongFiltered] = verdicts(null, 'sed "s/text.length < max/text.length <= max/"');
   assert.deepEqual(wrong, NO_FIX);
   assert.deepEqual(wrongFiltered, wrong);
-  // The commit holds a correct truncate; the filter would break it on a checkout.
   const [right, rightFiltered] = verdicts(
     ["src/text.js", "if (text.length < max)", "if (max >= text.length)"],
     'sed "s/max >= text.length/max > text.length/"',

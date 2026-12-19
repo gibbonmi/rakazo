@@ -8,7 +8,6 @@ import { VARIANTS } from "./make-practice-repo.mjs";
 import { inputsFor, PRACTICE, referenceOutcome } from "./practice-reference.mjs";
 import { faultsFixedIn } from "./verify-accepted.mjs";
 
-// Each entry replaces the function in a fresh copy; `null` is the planted fault itself.
 const WRONG_FIXES = {
   "A/formatDuration": {
     "the planted fault": null,
@@ -243,7 +242,6 @@ const WRONG_FIXES = {
   },
 };
 
-// The inputs reviews 3 and 4 used to tell a wrong fix from a right one.
 const REVIEW_INPUTS = {
   plural: [[2, "bus"]],
   truncate: [
@@ -286,7 +284,6 @@ function copyWith(dir, variant, id, source) {
   );
 }
 
-/** The seed's function with the README's one failing example answered before anything else. */
 function exampleOnly(variant, id) {
   const { stated } = VARIANTS[variant].faults.find((fault) => fault.id === id);
   const answer = PRACTICE[id].reference(...structuredClone(stated));
