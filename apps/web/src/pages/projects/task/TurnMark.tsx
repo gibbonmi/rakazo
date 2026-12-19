@@ -1,12 +1,10 @@
 import { useLingui } from "@lingui/react/macro";
 import { Spinner } from "@rakazo/ui-web";
-import type { TaskPhase } from "../task-phase";
-import { TASK_PHASE_TURN } from "../task-phase";
+import type { RowTurn } from "../rail/rail-model";
 
-/** Whose move a task is: a spinner while the agent works, a dot while it waits for the person. */
-export function TurnMark({ phase }: { phase: TaskPhase }) {
+/** A spinner while the agent works, a dot while the task waits for the person. */
+export function TurnMark({ turn }: { turn: RowTurn }) {
   const { t } = useLingui();
-  const turn = TASK_PHASE_TURN[phase];
   return (
     <span className="flex size-4 shrink-0 items-center justify-center">
       {turn === "agent" ? (

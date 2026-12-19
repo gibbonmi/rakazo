@@ -189,6 +189,7 @@ export async function spaceChanged(kind: ReadChangeKind, client = queryClient): 
       if (kind === "projects" && path[2] === "devWorkspace") {
         return true;
       }
+      if (kind === "runs" && path.slice(-3).join(".") === "devWorkspace.tasks.list") return true;
       if (kind === "mail" && path[2] === "mail") {
         return true;
       }

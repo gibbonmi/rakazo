@@ -1,4 +1,4 @@
-import type { DevTaskDetail, RunStatus } from "@rakazo/contracts";
+import type { DevTaskDetail } from "@rakazo/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSpaceQueries } from "../../../lib/query/query";
@@ -15,13 +15,11 @@ export function TaskPanes({
   activePane,
   onShowChat,
   onTaskUpdated,
-  onRunStatus,
 }: {
   task: DevTaskDetail;
   activePane: NarrowPane;
   onShowChat: () => void;
   onTaskUpdated: () => void;
-  onRunStatus: (status: RunStatus | null) => void;
 }) {
   const labels = useProjectLabels();
   const queries = useSpaceQueries();
@@ -45,7 +43,6 @@ export function TaskPanes({
         activeOnNarrow={activePane === "chat"}
         className={activePane === "chat" ? "flex" : "hidden lg:flex"}
         onTaskUpdated={onTaskUpdated}
-        onRunStatus={onRunStatus}
       />
       <TaskWorkspaceInspector
         key={task.id}

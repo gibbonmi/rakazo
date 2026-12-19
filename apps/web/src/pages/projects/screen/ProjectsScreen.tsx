@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { DevProject, DevTaskDetail, DevTaskSummary, RunStatus } from "@rakazo/contracts";
+import type { DevProject, DevTaskDetail, DevTaskSummary } from "@rakazo/contracts";
 import {
   Button,
   buttonVariants,
@@ -15,7 +15,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, FolderGit2, Plus } from "lucide-react";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { useSpaceQueries } from "../../../lib/query/query";
@@ -74,7 +74,6 @@ export function ProjectsScreen() {
   const [newTask, setNewTask] = useState<{ projectId: string; open: boolean } | null>(null);
   const [preferencesProjectId, setPreferencesProjectId] = useState<string | null>(null);
   const [activePane, setActivePane] = useState<NarrowPane>(() => (taskId ? "chat" : "tasks"));
-  const [run, setRun] = useState<{ taskId: string; status: RunStatus | null } | null>(null);
 
   const projects = data.projects.data ?? [];
   const tasks = data.tasks.data ?? [];
@@ -97,14 +96,6 @@ export function ProjectsScreen() {
     detailQuery.data.projectId === summary.projectId
       ? detailQuery.data
       : null;
-  const openTaskId = detail?.id;
-  const reportRun = useCallback(
-    (status: RunStatus | null) => {
-      if (openTaskId) setRun({ taskId: openTaskId, status });
-    },
-    [openTaskId],
-  );
-
   const blocked = data.capabilities.data?.spaceAllowed === false;
   const loadError = data.capabilities.error ?? data.projects.error;
   const loading =
@@ -187,7 +178,6 @@ export function ProjectsScreen() {
         activePane={activePane}
         onShowChat={() => setActivePane("chat")}
         onTaskUpdated={data.refresh}
-        onRunStatus={reportRun}
       />
     );
   }
@@ -236,13 +226,7 @@ export function ProjectsScreen() {
 
       <div className="flex min-h-0 min-w-0 flex-1">
         <ProjectsRail
-          repositories={railRepositories(
-            projects,
-            tasks,
-            detail
-              ? { task: detail, runStatus: run?.taskId === detail.id ? run.status : null }
-              : null,
-          )}
+          repositories={railRepositories(projects, tasks, detail)}
           selectedTaskId={summary?.id ?? null}
           loading={loading}
           className={activePane === "tasks" ? "flex" : "hidden lg:flex"}

@@ -1,11 +1,14 @@
-import type { DevProject, DevTaskDetail, DevTaskSummary, RunStatus } from "@rakazo/contracts";
+import type { DevProject, DevTaskDetail, DevTaskSummary } from "@rakazo/contracts";
 import type { TaskPhase } from "../task-phase";
-import { phaseOf } from "../task-phase";
+import { TASK_PHASE_TURN } from "../task-phase";
+
+/** Whose move a task is, as the server's phase says. */
+export type RowTurn = (typeof TASK_PHASE_TURN)[TaskPhase] | "unknown";
 
 export type RailTask = {
   id: string;
   title: string;
-  phase: TaskPhase;
+  turn: RowTurn;
   /** Lines added and removed by the current change, which only the full task carries. */
   stats: { additions: number; deletions: number } | null;
   checks: "passed" | "failed" | null;
@@ -19,17 +22,15 @@ export type RailRepository = {
   tasks: RailTask[];
 };
 
-/** The open task in full, with the status of the run its thread is following. */
-type OpenTask = { task: DevTaskDetail; runStatus: RunStatus | null };
-
-function railTask(summary: DevTaskSummary, open: OpenTask | null): RailTask {
-  const detail = open?.task.id === summary.id ? open.task : null;
-  const phase = phaseOf(detail ?? summary, detail ? (open?.runStatus ?? null) : null);
-  const files = detail?.activeCandidate?.changedFiles;
+function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask {
+  // compat-shim(after v0.32.0): a server one release older sends no phase, and the row claims no
+  // turn rather than guess one.
+  const phase: TaskPhase | undefined = summary.phase;
+  const files = open?.id === summary.id ? open.activeCandidate?.changedFiles : undefined;
   return {
     id: summary.id,
-    title: (detail ?? summary).title,
-    phase,
+    title: summary.title,
+    turn: phase ? TASK_PHASE_TURN[phase] : "unknown",
     stats: files
       ? {
           additions: files.reduce((total, file) => total + file.additions, 0),
@@ -44,7 +45,7 @@ function railTask(summary: DevTaskSummary, open: OpenTask | null): RailTask {
 export function railRepositories(
   projects: readonly DevProject[],
   tasks: readonly DevTaskSummary[],
-  open: OpenTask | null,
+  open: DevTaskDetail | null,
 ): RailRepository[] {
   return projects.map((project) => ({
     key: project.repositoryKey,

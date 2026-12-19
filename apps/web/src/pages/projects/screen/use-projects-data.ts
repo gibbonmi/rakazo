@@ -5,8 +5,8 @@ import { useSpaceQueries } from "../../../lib/query/query";
 import { spaceChanged } from "../../../lib/query/space-changes";
 
 /**
- * What the Projects screen reads: the server's capabilities, the opened projects and every task in
- * one list. It reads once, then again on the server's `projects` signal, on focus and on reconnect.
+ * The server's capabilities, the opened projects and every task in one list, read again on focus
+ * and on the server's `projects` and `runs` signals: a task's phase moves when its run does.
  */
 export function useProjectsData() {
   const queries = useSpaceQueries();
@@ -34,8 +34,8 @@ export function useProjectsData() {
       followStream(
         (signal) => queries.notifications.subscribe.call(undefined, { signal }),
         (frame) => {
-          if (frame.type === "projects") {
-            void spaceChanged("projects", queryClient);
+          if (frame.type === "projects" || frame.type === "runs") {
+            void spaceChanged(frame.type, queryClient);
           }
         },
       ),

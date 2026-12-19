@@ -36,6 +36,7 @@ let reads: Record<string, Read>;
 let sent: Record<string, Input[]>;
 let failures: Record<string, number>;
 let events: unknown[];
+let signals: ReadableStreamDefaultController<Uint8Array> | null;
 
 /** The inputs the screen sent to one procedure, oldest first. */
 const sentTo = (path: string) => sent[path] ?? [];
@@ -49,26 +50,40 @@ function dropNext(path: string) {
   failures[path] = (failures[path] ?? 0) + 1;
 }
 
+const encoder = new TextEncoder();
+const streamed = (frame: unknown) =>
+  encoder.encode(`event: message\ndata: ${JSON.stringify({ json: frame })}\n\n`);
+
 /** A live stream that sends what it has and then stays open. */
-function openStream(frames: readonly unknown[]): Response {
-  const encoder = new TextEncoder();
+function openStream(
+  frames: readonly unknown[],
+  opened?: (controller: ReadableStreamDefaultController<Uint8Array>) => void,
+): Response {
   return new Response(
-    new ReadableStream({
+    new ReadableStream<Uint8Array>({
       start(controller) {
-        for (const frame of frames) {
-          controller.enqueue(
-            encoder.encode(`event: message\ndata: ${JSON.stringify({ json: frame })}\n\n`),
-          );
-        }
+        for (const frame of frames) controller.enqueue(streamed(frame));
+        opened?.(controller);
       },
     }),
     { headers: { "content-type": "text/event-stream" } },
   );
 }
 
+/** The server's content-free signal that reads of this kind may have changed. */
+async function signal(type: string) {
+  signals?.enqueue(streamed({ type }));
+  await settle();
+}
+
 async function fakeServer(request: Request): Promise<Response> {
   const path = new URL(request.url).pathname.slice("/rpc/".length);
   if (path === "threads/subscribe" && events.length > 0) return openStream(events);
+  if (path === "notifications/subscribe") {
+    return openStream([], (controller) => {
+      signals = controller;
+    });
+  }
   if (path.endsWith("/subscribe")) return new Promise<Response>(() => {});
   const body = (await request
     .clone()
@@ -110,6 +125,7 @@ beforeEach(() => {
   sent = {};
   failures = {};
   events = [];
+  signals = null;
   vi.stubGlobal("fetch", fakeServer);
   // Avatars ask about reduced motion, which jsdom does not answer.
   vi.stubGlobal("matchMedia", () => ({
@@ -329,22 +345,34 @@ describe("The Projects frame", () => {
     expect(host.textContent).toContain("Task unavailable");
   });
 
-  it("marks the open task as working while its run is running, and as your turn after", async () => {
-    answer("threads/get", {
-      ...sampleSnapshot,
-      run: { id: "run-9", status: "running", trigger: "user", userId: "user-1" },
-    });
-    await open();
-    const row = () => rail().querySelector('[aria-current="page"]')!;
-    expect(row().querySelector('[aria-label="Agent working"]')).toBeTruthy();
+  const taskRow = (title: string) =>
+    all("li button", rail()).find((item) => item.textContent?.includes(title))!;
 
-    answer("threads/get", sampleSnapshot);
-    await act(async () => root.unmount());
-    queryClient.clear();
-    root = createRoot(host);
+  it("keeps a task the agent is working on marked as the agent's after you leave it", async () => {
+    serveTasks({ ...sampleTaskDetail, phase: "planning" }, formatTask);
     await open();
-    expect(row().querySelector('[aria-label="Agent working"]')).toBeNull();
-    expect(row().querySelector('[aria-label="Your turn"]')).toBeTruthy();
+    await openTask(formatTask.title);
+
+    expect(
+      taskRow(sampleTaskDetail.title).querySelector('[aria-label="Agent working"]'),
+    ).toBeTruthy();
+    expect(taskRow(sampleTaskDetail.title).querySelector('[aria-label="Your turn"]')).toBeNull();
+  });
+
+  it("moves a task's mark when the server signals that a run changed", async () => {
+    serveTasks({ ...sampleTaskDetail, phase: "working" }, formatTask);
+    await open();
+    await openTask(formatTask.title);
+    expect(
+      taskRow(sampleTaskDetail.title).querySelector('[aria-label="Agent working"]'),
+    ).toBeTruthy();
+
+    serveTasks({ ...sampleTaskDetail, phase: "changed" }, formatTask);
+    await signal("runs");
+    expect(
+      taskRow(sampleTaskDetail.title).querySelector('[aria-label="Agent working"]'),
+    ).toBeNull();
+    expect(taskRow(sampleTaskDetail.title).querySelector('[aria-label="Your turn"]')).toBeTruthy();
   });
 
   it("keeps preferences with their repository", async () => {

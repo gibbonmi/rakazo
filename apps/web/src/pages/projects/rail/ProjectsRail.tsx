@@ -36,7 +36,7 @@ function TaskRow({
           selected ? "bg-sidebar-accent text-sidebar-accent-foreground" : "hover:bg-accent",
         )}
       >
-        <TurnMark phase={task.phase} />
+        <TurnMark turn={task.turn} />
         <span className="min-w-0 flex-1 truncate">{task.title}</span>
         {task.stats ? <LineCounts {...task.stats} /> : null}
         {task.checks === "passed" ? (
