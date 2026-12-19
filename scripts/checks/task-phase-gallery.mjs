@@ -1,22 +1,23 @@
-// Every phase a task can be in has sample data, a Projects gallery scenario and a place in the
-// loop that takes the pictures, so each one stays pictured. Comments and string contents are
-// blanked first: only code counts.
+// Every phase the server names for a task has sample data carrying that phase, a Projects gallery
+// scenario and a place in the loop that takes the pictures, so each one stays pictured. Comments
+// and string contents are blanked first: only code counts.
 
 import { stripCommentsAndStrings } from "./source-text.mjs";
 
-export const PHASES_FILE = "apps/web/src/pages/projects/task-phase.ts";
+export const PHASES_FILE = "packages/contracts/src/dev-workspace/dev-workspace.ts";
+export const WEB_PHASES_FILE = "apps/web/src/pages/projects/task-phase.ts";
 export const GALLERY_FILE = "apps/web/e2e/fixtures/gallery-projects.tsx";
 export const FIXTURES_FILE = "apps/web/e2e/fixtures/projects-fixtures.ts";
 export const SPEC_FILE = "apps/web/e2e/gallery-projects.spec.ts";
 
-/** The names in TASK_PHASES. Refuses a list it cannot read whole, so no phase goes unseen. */
+/** The names in DEV_TASK_PHASES. Refuses a list it cannot read whole, so no phase goes unseen. */
 export function taskPhases(source) {
-  const list = /export const TASK_PHASES = \[([^\]]*)\]\s*as const\s*;/.exec(
+  const list = /\bconst DEV_TASK_PHASES = \[([^\]]*)\]\s*as const\s*;/.exec(
     stripCommentsAndStrings(source, { keepStrings: true }),
   );
   if (!list) {
     throw new Error(
-      `Cannot read TASK_PHASES from ${PHASES_FILE}: keep it one list of names ending "] as const;".`,
+      `Cannot read DEV_TASK_PHASES from ${PHASES_FILE}: keep it one list of names ending "] as const;".`,
     );
   }
   const entries = list[1].split(",").map((entry) => entry.trim());
@@ -31,10 +32,17 @@ export function taskPhases(source) {
   });
 }
 
+/** Whether the web's TASK_PHASES, which the gallery and the capture loop walk, is the contract's. */
+export function webUsesContractPhases(source) {
+  return /\bexport const TASK_PHASES = DevTaskPhaseSchema\.options\s*;/.test(
+    stripCommentsAndStrings(source),
+  );
+}
+
 /**
  * The bracket or brace that `opening` ends with: its code with nested brackets blanked (`body`),
- * the same span untouched (`raw`, equal in length) and the code after it (`rest`). `form` is how
- * the declaration has to be written, for the message when it is not.
+ * the same span untouched (`raw`, equal in length), where it starts (`from`) and the code after it
+ * (`rest`). `form` is how the declaration has to be written, for the message when it is not.
  */
 function topLevel(code, opening, file, form) {
   const start = opening.exec(code);
@@ -45,7 +53,7 @@ function topLevel(code, opening, file, form) {
   for (let i = from; i < code.length; i += 1) {
     const ch = code[i];
     if (")]}".includes(ch)) {
-      if (depth === 0) return { body, raw: code.slice(from, i), rest: code.slice(i + 1) };
+      if (depth === 0) return { body, raw: code.slice(from, i), from, rest: code.slice(i + 1) };
       depth -= 1;
     }
     body += depth === 0 || ch === "\n" ? ch : " ";
@@ -88,33 +96,56 @@ export function galleryMapsPhases(source) {
   return false;
 }
 
-export function fixtureKeys(source) {
-  const { body } = topLevel(
+/** Each sample task's key, and the phase it passes first to `fixture` (null when it passes none). */
+export function fixturePhases(source) {
+  const { body, from } = topLevel(
     stripCommentsAndStrings(source),
     /export const TASK_PHASE_FIXTURES\b[^=]*=\s*\{/,
     FIXTURES_FILE,
     "export const TASK_PHASE_FIXTURES = { ... };",
   );
-  return [...body.matchAll(/(?:^|,)\s*(\w+)\s*(?=[:,]|$)/g)].map((match) => match[1]);
+  const withStrings = stripCommentsAndStrings(source, { keepStrings: true });
+  const entries = [];
+  let at = from;
+  for (const blanked of body.split(",")) {
+    const entry = withStrings.slice(at, at + blanked.length);
+    at += blanked.length + 1;
+    const key = /^\s*(\w+)\s*(?=:|$)/.exec(blanked);
+    if (!key) continue;
+    const phase = /^\s*\w+\s*:\s*fixture\s*\(\s*"(\w+)"\s*,/.exec(entry);
+    entries.push({ key: key[1], phase: phase ? phase[1] : null });
+  }
+  return entries;
 }
 
 /** What keeps a phase out of the gallery, one line each, naming the file to edit. */
-export function galleryProblems({ phases, gallery, fixtures, spec }) {
+export function galleryProblems({ phases, web, gallery, fixtures, spec }) {
   const all = taskPhases(phases);
-  const problems = galleryMapsPhases(gallery)
+  const problems = webUsesContractPhases(web)
     ? []
     : [
-        `No task phase is pictured: add ...TASK_PHASES.map(taskScenario) to projectsScenarios in ${GALLERY_FILE}.`,
+        `The web's task phases are not the server's: write "export const TASK_PHASES = DevTaskPhaseSchema.options;" in ${WEB_PHASES_FILE}.`,
       ];
+  if (!galleryMapsPhases(gallery)) {
+    problems.push(
+      `No task phase is pictured: add ...TASK_PHASES.map(taskScenario) to projectsScenarios in ${GALLERY_FILE}.`,
+    );
+  }
   if (!specCapturesPhases(spec)) {
     problems.push(
       `Not every task phase is captured: loop "for (const phase of TASK_PHASES)" in ${SPEC_FILE}, with no continue, break or return in it.`,
     );
   }
-  const keys = new Set(fixtureKeys(fixtures));
+  const samples = fixturePhases(fixtures);
+  const keys = new Set(samples.map((sample) => sample.key));
   for (const phase of all.filter((name) => !keys.has(name))) {
     problems.push(
       `Task phase "${phase}" has no sample task: add ${phase} to TASK_PHASE_FIXTURES in ${FIXTURES_FILE}.`,
+    );
+  }
+  for (const { key, phase } of samples.filter((sample) => sample.phase !== sample.key)) {
+    problems.push(
+      `Sample task "${key}" ${phase ? `carries phase "${phase}"` : "does not say its phase"}: write ${key}: fixture("${key}", ...) in ${FIXTURES_FILE}.`,
     );
   }
   return problems;

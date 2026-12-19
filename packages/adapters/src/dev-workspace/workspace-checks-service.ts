@@ -26,6 +26,7 @@ import {
   parseProjectCheckCommands,
   withTaskWriterLease,
 } from "./workspace-service-shared.js";
+import { latestNamedCheckReceipts } from "./workspace-task-phase.js";
 
 function recoveryKey(checkId: string) {
   return `workspace.check-recover:${checkId}`;
@@ -91,15 +92,18 @@ async function settleCheckOutcome(
         },
       });
     } else {
-      const results = await tx.devTaskCheck.findMany({
+      const checks = await tx.devTaskCheck.findMany({
         where: {
           taskId: input.taskId,
           candidateId: input.candidateId,
           createdAt: { gte: input.planCreatedAt },
         },
         orderBy: { createdAt: "desc" },
-        distinct: ["checkName"],
-        select: { checkName: true, status: true },
+        select: { checkName: true, status: true, createdAt: true },
+      });
+      const results = latestNamedCheckReceipts(checks, {
+        namedChecks: input.plannedChecks,
+        createdAt: input.planCreatedAt,
       });
       const verified = input.plannedChecks.every((name) =>
         results.some((check) => check.checkName === name && check.status === "passed"),
@@ -267,6 +271,7 @@ export async function runDevTaskCheck(
           },
         });
       });
+      await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
       throw new ClientError(
         "CONFLICT",
         "Workspace drift detected; cannot bind check receipt to a drifted working tree.",
@@ -303,6 +308,7 @@ export async function runDevTaskCheck(
       });
       return check;
     });
+    await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
 
     let result: CheckRunResult;
     try {
@@ -334,6 +340,7 @@ export async function runDevTaskCheck(
             });
           }),
         );
+        await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
       }
       throw error;
     }

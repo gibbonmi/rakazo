@@ -16,8 +16,13 @@ import {
   runDevTaskCheck,
   SpaceMemoryProviderResolver,
 } from "@rakazo/adapters";
-import type { Actor } from "@rakazo/contracts";
-import { BACKGROUND_HELPER_TRIGGER, HELPER_RESULT_TRIGGER, pollUntil } from "@rakazo/core";
+import type { Actor, DevTaskPhase, RunStatus } from "@rakazo/contracts";
+import {
+  BACKGROUND_HELPER_TRIGGER,
+  HELPER_RESULT_TRIGGER,
+  isTerminal,
+  pollUntil,
+} from "@rakazo/core";
 import {
   asSystem,
   createDb,
@@ -37,6 +42,7 @@ import { createRouter } from "../router.js";
 const databaseUrl = process.env.DATABASE_URL;
 const describePostgres = process.env.VERIFY_DATABASE && databaseUrl ? describe : describe.skip;
 const LOCAL_CHECK_IMAGE = "rakazo/computer:local";
+const NO_NODE_IMAGE = "alpine:3.24";
 
 function hasLocalDockerImage(image: string): boolean {
   try {
@@ -278,10 +284,10 @@ describePostgres(
 
     function makeClient(
       actor: Actor,
-      overrides: { workspaceRoots?: string[]; workspaceCheckImage?: string } = {},
+      overrides: { workspaceRoots?: string[]; workspaceCheckImage?: string; prisma?: unknown } = {},
     ) {
       const deps = {
-        prisma: db.prisma,
+        prisma: overrides.prisma ?? db.prisma,
         events,
         jobs,
         artifacts,
@@ -387,6 +393,430 @@ describePostgres(
       await client.threads.clear({ devTaskId: first.id });
       expect((await client.threads.get({ devTaskId: first.id })).messages).toHaveLength(0);
       expect((await client.threads.get({ devTaskId: another.id })).messages).toHaveLength(1);
+    });
+
+    async function seedTaskList(overrides: Parameters<typeof makeClient>[1] = {}) {
+      const seeded = await seedSpaceAndBot();
+      const { ownerActor } = seeded;
+      const client = makeClient(ownerActor, overrides);
+      const [repo] = (await client.devWorkspace.capabilities()).authorizedRepositories;
+      const project = await client.devWorkspace.projects.create({
+        name: "Task rows",
+        repositoryKey: repo!.repositoryKey,
+      });
+      const createTask = async (title: string) =>
+        (
+          await client.devWorkspace.tasks.create({
+            projectId: project.id,
+            botId: seeded.bot.id,
+            title,
+          })
+        ).id;
+      const listed = async (taskId: string) =>
+        (
+          await client.devWorkspace.tasks.list({ projectId: project.id, includeArchived: true })
+        ).find((task) => task.id === taskId)?.phase;
+      /** Opening the task reconciles its workspace, so its list row is read after. */
+      const phases = async (taskId: string) => {
+        const { phase: detail } = await client.devWorkspace.tasks.get({ taskId });
+        return { list: await listed(taskId), detail };
+      };
+      const expectPhase = async (taskId: string, phase: DevTaskPhase) =>
+        expect(await phases(taskId)).toEqual({ list: phase, detail: phase });
+      const savePlan = (taskId: string, namedChecks = ["patch-whitespace"]) =>
+        client.devWorkspace.plans.save({
+          taskId,
+          summary: "Change the formatter",
+          planSteps: [{ id: "s1", title: "Edit the formatter" }],
+          writeScope: ["src/"],
+          namedChecks,
+        });
+      const approve = (
+        taskId: string,
+        operation: "workspace.write" | "workspace.check",
+        planVersion = 1,
+      ) =>
+        client.devWorkspace.plans.approve({
+          taskId,
+          planVersion,
+          workspaceGeneration: 1,
+          operation,
+          operationKey: `${operation}:${planVersion}:${randomUUID()}`,
+        });
+      const edit = (taskId: string, planVersion: number, content: string, file = "formatter.mjs") =>
+        client.devWorkspace.workspace.applyEdit({
+          taskId,
+          planVersion,
+          workspaceGeneration: 1,
+          operationKey: `edit:${randomUUID()}`,
+          path: `src/${file}`,
+          content,
+        });
+      const check = (taskId: string, candidateId: string, checkName = "patch-whitespace") =>
+        client.devWorkspace.checks.run({
+          taskId,
+          candidateId,
+          checkName,
+          operationKey: `check:${randomUUID()}`,
+        });
+      const send = (taskId: string, text: string) =>
+        client.threads.send({ devTaskId: taskId, text });
+      const taskRow = (taskId: string) =>
+        runAsSystem("read the task row", () =>
+          system.devTask.findUniqueOrThrow({ where: { id: taskId } }),
+        );
+      const settleRun = async (taskId: string, status: RunStatus) => {
+        const { threadId } = await taskRow(taskId);
+        await runAsSystem("move the task's newest run", async () => {
+          const run = await system.run.findFirstOrThrow({
+            where: { threadId },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          });
+          await system.run.update({
+            where: { id: run.id },
+            data: { status, completedAt: isTerminal(status) ? new Date() : null },
+          });
+        });
+      };
+      const recordCheck = (
+        taskId: string,
+        candidateId: string,
+        checkName: string,
+        status: string,
+      ) =>
+        runAsSystem("record a check run in the isolated runner", () =>
+          system.devTaskCheck.create({
+            data: {
+              spaceId: ownerActor.spaceId,
+              taskId,
+              ownerUserId: ownerActor.userId,
+              candidateId,
+              workspaceGeneration: 1,
+              checkName,
+              commandSummary: "node --test src/formatter.test.mjs",
+              operationKey: `recorded:${randomUUID()}`,
+              status,
+              output: "",
+              startedAt: new Date(),
+              finishedAt: status === "running" ? null : new Date(),
+            },
+          }),
+        );
+      const editOnDisk = async (taskId: string) => {
+        const { workspacePath } = await taskRow(taskId);
+        writeFileSync(path.join(workspacePath!, "src/formatter.mjs"), "// changed by hand\n");
+      };
+      /** Each signal `work` sends, with the task's stored status when it is sent. */
+      const signalsDuring = async (taskId: string, work: () => Promise<unknown>) => {
+        const sent: [string, string][] = [];
+        const changes = vi
+          .spyOn(events, "publishSpaceChange")
+          .mockImplementation(async (_spaceId, kind) => {
+            sent.push([kind, (await taskRow(taskId)).status]);
+          });
+        try {
+          await work();
+        } finally {
+          changes.mockRestore();
+        }
+        return sent;
+      };
+      return {
+        ...seeded,
+        project,
+        client,
+        listed,
+        taskRow,
+        signalsDuring,
+        createTask,
+        phases,
+        expectPhase,
+        savePlan,
+        approve,
+        edit,
+        check,
+        send,
+        settleRun,
+        recordCheck,
+        editOnDisk,
+      };
+    }
+
+    const cleanEdit = "export const formatSize = (bytes) => `${bytes} B`;\n";
+
+    it("names a task's phase the same in its list row and on its page through a first change", async () => {
+      const { createTask, phases, expectPhase, savePlan, approve, edit, check, send, settleRun } =
+        await seedTaskList();
+      const task = await createTask("First change");
+      await expectPhase(task, "new");
+      await send(task, "Label petabyte sizes.");
+      await expectPhase(task, "planning");
+      await savePlan(task);
+      await settleRun(task, "completed");
+      await expectPhase(task, "plan_ready");
+      await approve(task, "workspace.write");
+      await expectPhase(task, "stopped");
+      await send(task, "Plan v1 is approved. Continue implementing the approved plan.");
+      await expectPhase(task, "working");
+      const candidate = await edit(task, 1, cleanEdit);
+      await settleRun(task, "completed");
+      await expectPhase(task, "changed");
+      await approve(task, "workspace.check");
+
+      const signalled: unknown[] = [];
+      const changes = vi
+        .spyOn(events, "publishSpaceChange")
+        .mockImplementation(async (_spaceId, kind) => {
+          signalled.push([kind, await phases(task)]);
+        });
+      await check(task, candidate.id);
+      changes.mockRestore();
+      expect(signalled).toEqual([
+        ["projects", { list: "checking", detail: "checking" }],
+        ["projects", { list: "verified", detail: "verified" }],
+      ]);
+
+      await send(task, "Also label exabytes.");
+      await settleRun(task, "failed");
+      await expectPhase(task, "failed");
+      await check(task, candidate.id);
+      await expectPhase(task, "verified");
+    });
+
+    it("names the phase of states a task's own fields used to misread", async () => {
+      const ctx = await seedTaskList();
+      const { client, createTask, expectPhase, savePlan, approve, edit, check, send, settleRun } =
+        ctx;
+
+      const reset = await createTask("Reset after approval");
+      await savePlan(reset);
+      await approve(reset, "workspace.write");
+      await client.devWorkspace.workspace.recover({
+        taskId: reset,
+        action: "reset_to_base",
+        operationKey: "reset-phase",
+      });
+      await expectPhase(reset, "new");
+
+      const checksOnly = await createTask("Checks approved alone");
+      await savePlan(checksOnly);
+      await approve(checksOnly, "workspace.check");
+      await expectPhase(checksOnly, "plan_ready");
+      await send(checksOnly, "Go on.");
+      await expectPhase(checksOnly, "planning");
+
+      const archived = await createTask("Archived while asking");
+      await savePlan(archived);
+      await approve(archived, "workspace.write");
+      await send(archived, "Go on.");
+      await settleRun(archived, "waiting_input");
+      await expectPhase(archived, "asking");
+      await client.devWorkspace.tasks.archive({ taskId: archived, archived: true });
+      await expectPhase(archived, "archived");
+      await settleRun(archived, "cancelled");
+      // Archiving withdrew the write approval: the person has to allow the change again.
+      await client.devWorkspace.tasks.archive({ taskId: archived, archived: false });
+      await expectPhase(archived, "plan_ready");
+
+      const unchecked = await createTask("Second plan over an unchecked change");
+      await savePlan(unchecked);
+      await approve(unchecked, "workspace.write");
+      const uncheckedCandidate = await edit(unchecked, 1, cleanEdit);
+      await expectPhase(unchecked, "changed");
+      await savePlan(unchecked);
+      await expectPhase(unchecked, "plan_ready");
+      await approve(unchecked, "workspace.check", 2);
+      await check(unchecked, uncheckedCandidate.id);
+      await expectPhase(unchecked, "verified");
+
+      const passedOnOldChange = await createTask(
+        "Plan v2 may write, a check passes on v1's change",
+      );
+      await savePlan(passedOnOldChange);
+      await approve(passedOnOldChange, "workspace.write");
+      const oldChange = await edit(passedOnOldChange, 1, cleanEdit);
+      await savePlan(passedOnOldChange);
+      await approve(passedOnOldChange, "workspace.write", 2);
+      await approve(passedOnOldChange, "workspace.check", 2);
+      expect((await check(passedOnOldChange, oldChange.id)).status).toBe("passed");
+      await expectPhase(passedOnOldChange, "stopped");
+
+      /** A change whose check failed, then plan v2 approved for one operation. */
+      const failedThenRevised = async (operation: "workspace.write" | "workspace.check") => {
+        const taskId = await createTask(`Failed check, then v2 for ${operation}`);
+        await savePlan(taskId);
+        await approve(taskId, "workspace.write");
+        await approve(taskId, "workspace.check");
+        const candidate = await edit(taskId, 1, cleanEdit.replace(";", ";   "));
+        expect((await check(taskId, candidate.id)).status).toBe("failed");
+        await expectPhase(taskId, "check_failed");
+        await savePlan(taskId);
+        await expectPhase(taskId, "plan_ready");
+        await approve(taskId, operation, 2);
+        return taskId;
+      };
+      await expectPhase(await failedThenRevised("workspace.check"), "changed");
+      const revisedToWrite = await failedThenRevised("workspace.write");
+      await expectPhase(revisedToWrite, "stopped");
+      // An edit that fails after using the write approval leaves plan v2 still not carried out.
+      await expect(edit(revisedToWrite, 2, "x\n", "ignored.log")).rejects.toThrow(
+        /ignored by Git/i,
+      );
+      const { grants } = await client.devWorkspace.tasks.get({ taskId: revisedToWrite });
+      expect(grants.find((grant) => grant.planVersion === 2)?.status).toBe("consumed");
+      await expectPhase(revisedToWrite, "stopped");
+
+      for (const [status, phase] of [
+        ["failed", "check_failed"],
+        ["running", "check_interrupted"],
+      ] as const) {
+        const twoChecks = await createTask(`test ${status}, then patch-whitespace passes`);
+        await savePlan(twoChecks, ["patch-whitespace", "test"]);
+        await approve(twoChecks, "workspace.write");
+        await approve(twoChecks, "workspace.check");
+        const candidate = await edit(twoChecks, 1, cleanEdit);
+        await ctx.recordCheck(twoChecks, candidate.id, "test", status);
+        // Reading the task finds a `running` check with no writer behind it and interrupts it.
+        await expectPhase(twoChecks, phase);
+        await check(twoChecks, candidate.id);
+        await expectPhase(twoChecks, phase);
+      }
+
+      const drifted = await createTask("Archived, then edited on disk");
+      await savePlan(drifted);
+      await approve(drifted, "workspace.write");
+      await edit(drifted, 1, cleanEdit);
+      await client.devWorkspace.tasks.archive({ taskId: drifted, archived: true });
+      await ctx.editOnDisk(drifted);
+      await expectPhase(drifted, "archived");
+      expect((await client.devWorkspace.tasks.get({ taskId: drifted })).status).toBe("drifted");
+
+      const approvedAfterFailure = await createTask("Approved after a failed run");
+      await send(approvedAfterFailure, "Plan it.");
+      await savePlan(approvedAfterFailure);
+      await settleRun(approvedAfterFailure, "failed");
+      await expectPhase(approvedAfterFailure, "failed");
+      await approve(approvedAfterFailure, "workspace.write");
+      await expectPhase(approvedAfterFailure, "stopped");
+    });
+
+    /** A task with a change under approved plan v1, both operations approved. */
+    async function seedChangedTask(overrides: Parameters<typeof makeClient>[1] = {}) {
+      const ctx = await seedTaskList(overrides);
+      const taskId = await ctx.createTask("A change");
+      await ctx.savePlan(taskId, ["patch-whitespace", "test"]);
+      await ctx.approve(taskId, "workspace.write");
+      await ctx.approve(taskId, "workspace.check");
+      const candidate = await ctx.edit(taskId, 1, cleanEdit);
+      return { ...ctx, taskId, candidate };
+    }
+
+    it("tells task lists once when an edit is refused for drift", async () => {
+      const { taskId, edit, editOnDisk, signalsDuring } = await seedChangedTask();
+      await editOnDisk(taskId);
+      const sent = await signalsDuring(taskId, () =>
+        expect(edit(taskId, 1, cleanEdit)).rejects.toThrow(/drift/i),
+      );
+      expect(sent).toEqual([["projects", "drifted"]]);
+    });
+
+    it("tells task lists once when a check is refused for drift", async () => {
+      const { taskId, candidate, check, editOnDisk, signalsDuring } = await seedChangedTask();
+      await editOnDisk(taskId);
+      const sent = await signalsDuring(taskId, () =>
+        expect(check(taskId, candidate.id)).rejects.toThrow(/drift/i),
+      );
+      expect(sent).toEqual([["projects", "drifted"]]);
+    });
+
+    it("tells task lists when reading a task first finds it drifted, and not again", async () => {
+      const { taskId, client, editOnDisk, signalsDuring } = await seedChangedTask();
+      await editOnDisk(taskId);
+      const read = () => client.devWorkspace.tasks.get({ taskId });
+      expect(await signalsDuring(taskId, read)).toEqual([["projects", "drifted"]]);
+      expect(await signalsDuring(taskId, read)).toEqual([]);
+    });
+
+    it("tells task lists when a failed edit leaves the task interrupted, and not when it is undone", async () => {
+      const { taskId, edit, signalsDuring, ownerActor, taskRow } = await seedChangedTask();
+      const undone = await signalsDuring(taskId, () =>
+        expect(edit(taskId, 1, "x\n", "ignored.log")).rejects.toThrow(/ignored by Git/i),
+      );
+      expect(undone).toEqual([]);
+
+      // Another write lands on disk while the edit holds the task, so undoing the edit cannot
+      // bring the files back to the change.
+      const { workspacePath } = await taskRow(taskId);
+      const concurrentWrite = db.prisma.$extends({
+        query: {
+          devTask: {
+            async update({ args, query }) {
+              const result = await query(args);
+              if (typeof args.data.activeOperationKey === "string") {
+                writeFileSync(path.join(workspacePath!, "src/formatter.mjs"), "// concurrent\n");
+              }
+              return result;
+            },
+          },
+        },
+      });
+      const racing = makeClient(ownerActor, { prisma: concurrentWrite });
+      const interrupted = await signalsDuring(taskId, () =>
+        expect(
+          racing.devWorkspace.workspace.applyEdit({
+            taskId,
+            planVersion: 1,
+            workspaceGeneration: 1,
+            operationKey: `edit:${randomUUID()}`,
+            path: "src/ignored.log",
+            content: "x\n",
+          }),
+        ).rejects.toThrow(/ignored by Git/i),
+      );
+      expect(interrupted).toEqual([["projects", "interrupted"]]);
+    });
+
+    it("tells task lists when the check runner fails after the check started", async (test) => {
+      if (!hasLocalDockerImage(LOCAL_CHECK_IMAGE)) test.skip();
+      const { taskId, candidate, check, editOnDisk } = await seedChangedTask({
+        workspaceCheckImage: LOCAL_CHECK_IMAGE,
+      });
+      const sent: string[] = [];
+      const changes = vi.spyOn(events, "publishSpaceChange").mockImplementation(async () => {
+        // The files change once the check is recorded as running, before the runner packs them.
+        if (sent.length === 0) await editOnDisk(taskId);
+        const checks = await runAsSystem("read the task's checks", () =>
+          system.devTaskCheck.findMany({ where: { taskId }, select: { status: true } }),
+        );
+        sent.push(checks.map((row) => row.status).join());
+      });
+      try {
+        await expect(check(taskId, candidate.id, "test")).rejects.toThrow();
+      } finally {
+        changes.mockRestore();
+      }
+      expect(sent).toEqual(["running", "interrupted"]);
+    });
+
+    it("names a verified task whose check fails on a second run check_failed", async (test) => {
+      if (!hasLocalDockerImage(LOCAL_CHECK_IMAGE) || !hasLocalDockerImage(NO_NODE_IMAGE))
+        test.skip();
+      const { taskId, candidate, check, ownerActor, expectPhase } = await seedChangedTask({
+        workspaceCheckImage: LOCAL_CHECK_IMAGE,
+      });
+      expect((await check(taskId, candidate.id)).status).toBe("passed");
+      expect((await check(taskId, candidate.id, "test")).status).toBe("passed");
+      await expectPhase(taskId, "verified");
+      // The same test, run where Node is missing, fails.
+      const withoutNode = makeClient(ownerActor, { workspaceCheckImage: NO_NODE_IMAGE });
+      const rerun = await withoutNode.devWorkspace.checks.run({
+        taskId,
+        candidateId: candidate.id,
+        checkName: "test",
+        operationKey: `check:${randomUUID()}`,
+      });
+      expect(rerun.status).toBe("failed");
+      await expectPhase(taskId, "check_failed");
     });
 
     it("retains a shared repository and the other member's task when a creator leaves", async () => {

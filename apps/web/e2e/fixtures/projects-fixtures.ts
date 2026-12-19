@@ -154,6 +154,7 @@ export const sampleTaskSummary: DevTaskSummary = {
   interruptionReason: null,
   hasPendingApproval: false,
   latestCheckStatus: "passed",
+  phase: "plan_ready",
   changedFileCount: 1,
   archivedAt: null,
   createdAt: now,
@@ -500,12 +501,13 @@ type TaskFixture = { task: DevTaskDetail; snapshot: ThreadSnapshot };
 
 /** The server's snapshot names a run only while it is active, or when the latest one failed. */
 function fixture(
+  phase: TaskPhase,
   task: DevTaskDetail,
   messages: ThreadMessage[],
   latestRun: Run | null = null,
 ): TaskFixture {
   return {
-    task,
+    task: { ...task, phase },
     snapshot: {
       threadId: "thread-1",
       botId: sampleBot.id,
@@ -522,22 +524,25 @@ const planned = [request, planReply];
 const implemented = [...planned, goAhead, doneReply];
 
 export const TASK_PHASE_FIXTURES: Record<TaskPhase, TaskFixture> = {
-  new: fixture(created, [
+  new: fixture("new", created, [
     request,
     say(2, "bot", "formatBytes stops at terabytes today. Tell me when you want a plan."),
   ]),
   planning: fixture(
+    "planning",
     created,
     [request, live(2, "Read file", "Reading the formatter before I draft a plan.")],
     run("running"),
   ),
-  plan_ready: fixture(planSaved, planned),
+  plan_ready: fixture("plan_ready", planSaved, planned),
   working: fixture(
+    "working",
     approved,
     [...planned, goAhead, live(4, "Read file", "Reading src/format.js before I change it.")],
     run("running"),
   ),
   asking: fixture(
+    "asking",
     { ...created, hasPendingApproval: true },
     [
       request,
@@ -556,19 +561,22 @@ export const TASK_PHASE_FIXTURES: Record<TaskPhase, TaskFixture> = {
     run("waiting_input"),
   ),
   // The person pressed Stop: a cancelled run leaves no run on the snapshot.
-  stopped: fixture(approved, [...planned, goAhead]),
-  changed: fixture(edited, implemented),
-  checking: fixture(withCheck("running", null, ""), implemented),
-  check_failed: fixture(withCheck("failed", 1, failedTestOutput), implemented),
+  stopped: fixture("stopped", approved, [...planned, goAhead]),
+  changed: fixture("changed", edited, implemented),
+  checking: fixture("checking", withCheck("running", null, ""), implemented),
+  check_failed: fixture("check_failed", withCheck("failed", 1, failedTestOutput), implemented),
   check_interrupted: fixture(
+    "check_interrupted",
     withCheck("interrupted", null, "Isolated check timed out or was aborted."),
     implemented,
   ),
   verified: fixture(
+    "verified",
     { ...withCheck("passed", 0, "ok 1 - formatBytes PB"), status: "verified" },
     implemented,
   ),
   failed: fixture(
+    "failed",
     approved,
     [...planned, goAhead],
     run("failed", {
@@ -577,6 +585,7 @@ export const TASK_PHASE_FIXTURES: Record<TaskPhase, TaskFixture> = {
     }),
   ),
   interrupted: fixture(
+    "interrupted",
     {
       ...edited,
       status: "interrupted",
@@ -592,6 +601,7 @@ export const TASK_PHASE_FIXTURES: Record<TaskPhase, TaskFixture> = {
     [...planned, goAhead],
   ),
   drifted: fixture(
+    "drifted",
     {
       ...edited,
       status: "drifted",
@@ -608,6 +618,7 @@ export const TASK_PHASE_FIXTURES: Record<TaskPhase, TaskFixture> = {
     implemented,
   ),
   archived: fixture(
+    "archived",
     {
       ...edited,
       status: "archived",

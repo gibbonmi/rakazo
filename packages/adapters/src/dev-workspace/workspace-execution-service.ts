@@ -113,8 +113,8 @@ async function settleFailedEditAndRestoreDisk(
     rollback: FileRollbackState | null;
     failure: unknown;
   },
-): Promise<void> {
-  if (lease.signal.aborted) return;
+): Promise<{ interrupted: boolean }> {
+  if (lease.signal.aborted) return { interrupted: false };
   if (input.rollback) {
     try {
       restoreFileRollbackState(input.rollback);
@@ -131,11 +131,11 @@ async function settleFailedEditAndRestoreDisk(
     }),
   );
   const restoredCleanly = postErrorSnapshot?.treeDigest === input.expectedDigest;
-  await bestEffort(
+  const settled = await bestEffort(
     "settle failed workspace edit state",
     prisma.$transaction(async (tx) => {
       await assertLeaseHeld(tx, lease);
-      await tx.devTask.updateMany({
+      return tx.devTask.updateMany({
         where: { id: input.taskId, activeOperationKey: input.operationKey },
         data: restoredCleanly
           ? { activeOperationKey: null }
@@ -149,6 +149,7 @@ async function settleFailedEditAndRestoreDisk(
       });
     }),
   );
+  return { interrupted: !restoredCleanly && Boolean(settled?.count) };
 }
 
 export async function saveDevPlanRevision(
@@ -474,6 +475,7 @@ export async function applyApprovedTaskEdit(
           },
         });
       });
+      await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
       throw new ClientError(
         "CONFLICT",
         "Workspace drift detected before edit. Reconcile or capture drift before modifying files.",
@@ -513,7 +515,7 @@ export async function applyApprovedTaskEdit(
         snapshot,
       });
     } catch (error) {
-      await settleFailedEditAndRestoreDisk(deps.prisma, lease, {
+      const { interrupted } = await settleFailedEditAndRestoreDisk(deps.prisma, lease, {
         taskId: task.id,
         operationKey: input.operationKey,
         worktreePath,
@@ -523,6 +525,7 @@ export async function applyApprovedTaskEdit(
         rollback,
         failure: error,
       });
+      if (interrupted) await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
       throw error;
     }
 

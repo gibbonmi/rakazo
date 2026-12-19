@@ -46,6 +46,12 @@ import {
   withTaskWriterLease,
   workspaceRequestId,
 } from "./workspace-service-shared.js";
+import {
+  readThreadRuns,
+  taskPhase,
+  taskPhaseGrantRead,
+  taskPhasePlanRead,
+} from "./workspace-task-phase.js";
 
 const RecoveryReceiptSchema = z.object({
   operationKey: z.string(),
@@ -148,15 +154,8 @@ export async function listDevTasks(
           archivedAt: true,
         },
       },
-      thread: {
-        select: {
-          runs: {
-            where: { status: "waiting_input" },
-            take: 1,
-            select: { id: true },
-          },
-        },
-      },
+      plans: taskPhasePlanRead,
+      grants: taskPhaseGrantRead,
     },
     orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
   });
@@ -164,27 +163,32 @@ export async function listDevTasks(
   const activeCandidateIds = rows
     .map((row) => row.activeCandidateId)
     .filter((id): id is string => Boolean(id));
-  const [activeCandidates, activeChecks] =
+  const [activeCandidates, activeChecks, threadRuns] = await Promise.all([
     activeCandidateIds.length > 0
-      ? await Promise.all([
-          deps.prisma.devTaskCandidate.findMany({
-            where: { id: { in: activeCandidateIds }, spaceId: actor.spaceId },
-            select: { id: true, changedFiles: true },
-          }),
-          deps.prisma.devTaskCheck.findMany({
-            where: { candidateId: { in: activeCandidateIds }, spaceId: actor.spaceId },
-            orderBy: { createdAt: "desc" },
-            select: { candidateId: true, status: true },
-          }),
-        ])
-      : [[], []];
+      ? deps.prisma.devTaskCandidate.findMany({
+          where: { id: { in: activeCandidateIds }, spaceId: actor.spaceId },
+          select: { id: true, changedFiles: true, planVersion: true, createdAt: true },
+        })
+      : [],
+    activeCandidateIds.length > 0
+      ? deps.prisma.devTaskCheck.findMany({
+          where: { candidateId: { in: activeCandidateIds }, spaceId: actor.spaceId },
+          orderBy: { createdAt: "desc" },
+          select: { candidateId: true, status: true, checkName: true, createdAt: true },
+        })
+      : [],
+    readThreadRuns(
+      deps.prisma,
+      rows.map((row) => row.threadId),
+    ),
+  ]);
 
   const candidateById = new Map(activeCandidates.map((candidate) => [candidate.id, candidate]));
-  const latestCheckByCandidateId = new Map<string, { candidateId: string; status: string }>();
+  const checksByCandidateId = new Map<string, (typeof activeChecks)[number][]>();
   for (const check of activeChecks) {
-    if (!latestCheckByCandidateId.has(check.candidateId)) {
-      latestCheckByCandidateId.set(check.candidateId, check);
-    }
+    const checks = checksByCandidateId.get(check.candidateId);
+    if (checks) checks.push(check);
+    else checksByCandidateId.set(check.candidateId, [check]);
   }
 
   const summaries: DevTaskSummary[] = [];
@@ -194,9 +198,9 @@ export async function listDevTasks(
     const activeCandidate = row.activeCandidateId
       ? (candidateById.get(row.activeCandidateId) ?? null)
       : null;
-    const latestCheck = activeCandidate
-      ? (latestCheckByCandidateId.get(activeCandidate.id) ?? null)
-      : null;
+    const checks = (activeCandidate && checksByCandidateId.get(activeCandidate.id)) || [];
+    const latestCheck = checks[0];
+    const runs = threadRuns.get(row.threadId) ?? { latest: null, waitingInput: false };
     summaries.push({
       id: row.id,
       spaceId: row.spaceId,
@@ -228,10 +232,18 @@ export async function listDevTasks(
       modelId: row.modelId,
       thinkingLevel: row.thinkingLevel,
       interruptionReason: row.interruptionReason,
-      hasPendingApproval: row.thread.runs.length > 0,
+      hasPendingApproval: runs.waitingInput,
       latestCheckStatus: latestCheck
         ? DevCheckStatusSchema.catch("failed").parse(latestCheck.status)
         : null,
+      phase: taskPhase({
+        task: row,
+        plans: row.plans,
+        grants: row.grants,
+        candidate: activeCandidate,
+        checks,
+        runs,
+      }),
       changedFileCount: activeCandidate
         ? parseCandidateFiles(activeCandidate.id, activeCandidate.changedFiles).length
         : 0,
@@ -305,7 +317,7 @@ export async function reconcileTaskWorkspace(
       interruptionReason !== task.interruptionReason ||
       !task.lastReconciledAt)
   ) {
-    await deps.prisma.devTask.updateMany({
+    const reconciled = await deps.prisma.devTask.updateMany({
       where: {
         id: task.id,
         version: task.version,
@@ -318,6 +330,10 @@ export async function reconcileTaskWorkspace(
         lastReconciledAt: reconciledAt,
       },
     });
+    // Reading one task can find it drifted or interrupted; its list row has to say so too.
+    if (reconciled.count > 0 && nextStatus !== task.status) {
+      await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
+    }
   }
   return {
     workspaceExists,
@@ -340,9 +356,12 @@ export async function getDevTaskDetail(
     authorizedRoots: deps.config.authorizedRoots,
   });
   const reconciliation = await reconcileTaskWorkspace(deps, actor, taskId);
-  const [freshTask, plans, grants, candidates, feedback, checks, waitingRuns, effectiveModel] =
+  const [freshTask, plans, grants, candidates, feedback, checks, threadRuns, effectiveModel] =
     await Promise.all([
-      deps.prisma.devTask.findUniqueOrThrow({ where: { id: task.id } }),
+      deps.prisma.devTask.findUniqueOrThrow({
+        where: { id: task.id },
+        include: { grants: taskPhaseGrantRead },
+      }),
       deps.prisma.devPlanRevision.findMany({
         where: { taskId: task.id },
         orderBy: { version: "desc" },
@@ -365,11 +384,28 @@ export async function getDevTaskDetail(
         orderBy: { createdAt: "desc" },
         take: 50,
       }),
-      deps.prisma.run.count({
-        where: { threadId: task.threadId, status: "waiting_input" },
-      }),
+      readThreadRuns(deps.prisma, [task.threadId]),
       resolveEffectiveModelForTask(deps, task),
     ]);
+  const runs = threadRuns.get(task.threadId) ?? { latest: null, waitingInput: false };
+  const phaseCandidate =
+    candidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null;
+  // The detail's own check list is capped; the phase reads every check on the active candidate.
+  const phaseChecks = phaseCandidate
+    ? await deps.prisma.devTaskCheck.findMany({
+        where: { taskId: task.id, candidateId: phaseCandidate.id },
+        orderBy: { createdAt: "desc" },
+        select: { checkName: true, status: true, createdAt: true },
+      })
+    : [];
+  const phase = taskPhase({
+    task: freshTask,
+    plans,
+    grants: freshTask.grants,
+    candidate: phaseCandidate,
+    checks: phaseChecks,
+    runs,
+  });
   const mappedCandidates = candidates.map(mapCandidate);
   const activeCandidate = freshTask.activeCandidateId
     ? (mappedCandidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null)
@@ -409,8 +445,9 @@ export async function getDevTaskDetail(
     modelId: freshTask.modelId,
     thinkingLevel: freshTask.thinkingLevel,
     interruptionReason: freshTask.interruptionReason,
-    hasPendingApproval: waitingRuns > 0,
+    hasPendingApproval: runs.waitingInput,
     latestCheckStatus: latestActiveCheck?.status ?? null,
+    phase,
     changedFileCount: activeCandidate?.changedFiles.length ?? 0,
     archivedAt: freshTask.archivedAt?.toISOString() ?? null,
     createdAt: freshTask.createdAt.toISOString(),

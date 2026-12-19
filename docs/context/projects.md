@@ -23,6 +23,10 @@ Look for `devWorkspace` in the [RPC contract](../../packages/contracts/src/dev-w
 - **Interrupted checks.** [Task reconciliation](../../packages/adapters/src/dev-workspace/workspace-tasks-service.ts)
   and the [backup job](../../packages/adapters/src/runs/wakeups/background-job-handlers.ts)
   share [`recoverOrphanedChecks`](../../packages/adapters/src/dev-workspace/workspace-check-recovery.ts).
+- **Task phase.** The task list and the task page carry one `phase` from
+  [`taskPhase`](../../packages/adapters/src/dev-workspace/workspace-task-phase.ts).
+  [Settling a check](../../packages/adapters/src/dev-workspace/workspace-checks-service.ts)
+  reads its verdict from the same `latestNamedCheckReceipts`.
 - **Stale web or desktop state.** Follow the `projects` signal from
   [ProjectsPage](../../apps/web/src/pages/projects/ProjectsPage.tsx) to
   [query invalidation](../../apps/web/src/lib/query/space-changes.ts).

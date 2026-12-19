@@ -1,26 +1,6 @@
-/**
- * Every form a task takes on screen, in the order a first change passes through them. The server
- * status alone cannot tell these apart: it never says the agent is working, and it has one value
- * for a result with no checks, a failed check and a passed one. These are names only: nothing here
- * works out which phase a task is in.
- */
-export const TASK_PHASES = [
-  "new",
-  "planning",
-  "plan_ready",
-  "working",
-  "asking",
-  "stopped",
-  "changed",
-  "checking",
-  "check_failed",
-  "check_interrupted",
-  "verified",
-  "failed",
-  "interrupted",
-  "drifted",
-  "archived",
-] as const;
+import { DevTaskPhaseSchema } from "@rakazo/contracts";
+
+export const TASK_PHASES = DevTaskPhaseSchema.options;
 export type TaskPhase = (typeof TASK_PHASES)[number];
 
 /** Who the task is waiting for. */
