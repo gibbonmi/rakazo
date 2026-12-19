@@ -52,7 +52,7 @@ function PlanCard({
   highlighted?: boolean;
 }) {
   return (
-    <Card className={highlighted ? "ring-2 ring-primary" : undefined}>
+    <Card className={highlighted ? "ring-2 ring-ring" : undefined}>
       <CardHeader className="flex min-h-9 flex-wrap items-center justify-between gap-3">
         <SectionHeading as="h2" variant="heading">
           {title}

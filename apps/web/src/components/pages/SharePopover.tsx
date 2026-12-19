@@ -135,7 +135,7 @@ export function SharePopover({
         </>
       ) : (
         <>
-          {shared ? <Globe className="size-4 text-primary" strokeWidth={1.75} /> : null}
+          {shared ? <Globe className="size-4 text-link" strokeWidth={1.75} /> : null}
           <Trans>Share</Trans>
         </>
       )}
