@@ -16,7 +16,11 @@ import {
 import { ClientError } from "@rakazo/core";
 import { assertLeaseHeld, canViewBot, IsolationError, isUniqueViolation } from "@rakazo/db";
 import * as z from "zod";
-import { readAcceptedRefState } from "./workspace-accept-git.js";
+import {
+  readCandidateAcceptance,
+  settlePendingAcceptances,
+  settlePendingAcceptancesIfIdle,
+} from "./workspace-accept-records.js";
 import { publishTaskCandidateSnapshot } from "./workspace-candidates.js";
 import { interruptRunningChecks, recoverOrphanedChecks } from "./workspace-check-recovery.js";
 import {
@@ -342,6 +346,7 @@ export async function getDevTaskDetail(
     authorizedRoots: deps.config.authorizedRoots,
   });
   const reconciliation = await reconcileTaskWorkspace(deps, actor, taskId);
+  await settlePendingAcceptancesIfIdle(deps, task);
   const [freshTask, plans, grants, candidates, feedback, checks, waitingRuns, effectiveModel] =
     await Promise.all([
       deps.prisma.devTask.findUniqueOrThrow({ where: { id: task.id } }),
@@ -375,15 +380,7 @@ export async function getDevTaskDetail(
   const mappedCandidates = await Promise.all(
     candidates.map(async (row) => ({
       ...mapCandidate(row),
-      acceptedRefState:
-        row.acceptedAt && row.acceptedRef && row.acceptedCommit
-          ? await readAcceptedRefState({
-              repoPath: task.project.repositoryPath,
-              ref: row.acceptedRef,
-              commit: row.acceptedCommit,
-              candidateId: row.id,
-            })
-          : null,
+      ...(await readCandidateAcceptance(task.project.repositoryPath, row)),
     })),
   );
   const activeCandidate = freshTask.activeCandidateId
@@ -622,6 +619,7 @@ export async function recoverTaskWorkspace(
     const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
+    await settlePendingAcceptances(deps, task, lease);
     const repo = await resolveAuthorizedRepository(
       deps.config.authorizedRoots,
       task.project.repositoryKey,

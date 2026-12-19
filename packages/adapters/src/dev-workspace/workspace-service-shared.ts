@@ -112,6 +112,25 @@ export async function withTaskWriterLease<T>(
   }
 }
 
+/** Runs `work` under the task's writer lease, or returns undefined while another writer has it. */
+export async function ifTaskWriterFree<T>(
+  deps: DevWorkspaceDeps,
+  taskId: string,
+  work: (lease: HeldLease) => Promise<T>,
+): Promise<T | undefined> {
+  try {
+    return await withLease(
+      deps.prisma,
+      taskWriterLeaseKey(taskId),
+      { ttlMs: deps.config.leaseTtlMs ?? TASK_WRITER_LEASE_TTL_MS },
+      work,
+    );
+  } catch (error) {
+    if (error instanceof LeaseHeldError) return undefined;
+    throw error;
+  }
+}
+
 export function parseProjectCheckCommands(
   id: string,
   value: Prisma.JsonValue,

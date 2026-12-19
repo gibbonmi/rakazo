@@ -163,6 +163,7 @@ export const DevTaskCandidateSchema = z.object({
   /** The branch this change was accepted into, with its commit and time. */
   acceptedRef: z.string().nullable().default(null),
   acceptedCommit: z.string().nullable().default(null),
+  /** Null with a ref and commit: accepting began and made this branch, but did not finish. */
   acceptedAt: z.string().nullable().default(null),
   /**
    * Read from the repository on the task detail. "present": the branch is at the commit and its

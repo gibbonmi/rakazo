@@ -22,6 +22,7 @@ import {
   isAcceptedCommitIntact,
   placeAcceptedBranch,
 } from "./workspace-accept-git.js";
+import { settlePendingAcceptances } from "./workspace-accept-records.js";
 import { taskStateDirectory } from "./workspace-git.js";
 import type {
   AuthorizedDevTask,
@@ -113,6 +114,7 @@ async function changeAcceptance(
     const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
+    await settlePendingAcceptances(deps, task, lease);
     const candidate = await deps.prisma.devTaskCandidate.findFirst({
       where: { id: input.candidateId, taskId: task.id, spaceId: actor.spaceId },
     });

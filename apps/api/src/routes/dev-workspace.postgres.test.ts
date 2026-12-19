@@ -1865,27 +1865,33 @@ describePostgres(
       await expect(fixture.accept("accept-1")).rejects.toThrow();
       await restore();
       const commit = git("rev-parse", branch);
-      // The branch exists, but nothing reports the change as accepted before accept finishes.
-      const pending = await client.devWorkspace.tasks.get({ taskId: task.id });
-      expect(pending.acceptedRef).toBeNull();
-      expect(pending.activeCandidate).toMatchObject({
-        acceptedRef: null,
-        acceptedCommit: null,
-        acceptedAt: null,
+      const read = await client.devWorkspace.tasks.get({ taskId: task.id });
+      expect(read.activeCandidate).toMatchObject({
+        acceptedRef: branch,
+        acceptedCommit: commit,
+        acceptedAt: expect.any(String),
+        acceptedRefState: "present",
       });
       expect(
         (await client.devWorkspace.tasks.list({ projectId: project.id }))[0]!.acceptedRef,
-      ).toBeNull();
+      ).toBe(branch);
 
-      // Renaming the task or the bot cannot make a second branch or another commit.
+      await runAsSystem("stop accept after recording and before the branch", () =>
+        system.devTaskCandidate.update({ where: { id: candidate.id }, data: { acceptedAt: null } }),
+      );
+      git("update-ref", "-d", branch, commit);
       await client.devWorkspace.tasks.update({ taskId: task.id, title: "Revised task name" });
       await runAsSystem("rename the bot", () =>
         system.bot.update({ where: { id: fixture.bot.id }, data: { name: "Renamed bot" } }),
       );
+      expect(
+        (await client.devWorkspace.tasks.get({ taskId: task.id })).activeCandidate,
+      ).toMatchObject({ acceptedRef: null, acceptedRefState: null });
       const accepted = await fixture.accept("accept-2");
       expect(accepted.activeCandidate).toMatchObject({
         acceptedRef: branch,
         acceptedCommit: commit,
+        acceptedRefState: "present",
       });
       expect(branches()).toBe(branch);
 
@@ -1903,6 +1909,80 @@ describePostgres(
         git("rev-parse", "refs/heads/rakazo/revised-task-name"),
       );
       expect(branches()).toBe("refs/heads/rakazo/revised-task-name");
+    });
+
+    it("keeps an interrupted accept's branch on the task after another edit supersedes it", async () => {
+      const fixture = await acceptFixture("accept-interrupted-then-edit");
+      const { client, task, candidate, branches } = fixture;
+      const branch = "refs/heads/rakazo/add-petabyte-formatting";
+      const call = (candidateId: string, operationKey: string) => ({
+        taskId: task.id,
+        candidateId,
+        operationKey,
+      });
+
+      const restore = await failCandidateWrites(candidate.id, '"acceptedAt" IS NULL');
+      await expect(fixture.accept("accept-1")).rejects.toThrow();
+      await restore();
+      const next = await client.devWorkspace.workspace.applyEdit({
+        taskId: task.id,
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operationKey: "edit-2",
+        path: "src/formatter.mjs",
+        content: "export const formatSize = (bytes) => String(bytes);\n",
+      });
+      const superseded = await runAsSystem("read the superseded change", () =>
+        system.devTaskCandidate.findUniqueOrThrow({ where: { id: candidate.id } }),
+      );
+      expect(superseded.acceptedAt).not.toBeNull();
+      expect((await fixture.accept("accept-2")).activeCandidateId).toBe(next.id);
+      const accepted = await client.devWorkspace.candidates.accept(call(next.id, "accept-next"));
+
+      expect(branches()).toBe(`${branch}\n${branch}-2`);
+      const byId = (detail: typeof accepted, id: string) =>
+        detail.candidates.find((item) => item.id === id);
+      expect(byId(accepted, candidate.id)).toMatchObject({
+        acceptedRef: branch,
+        acceptedAt: expect.any(String),
+        acceptedRefState: "present",
+      });
+      expect(byId(accepted, next.id)).toMatchObject({
+        acceptedRef: `${branch}-2`,
+        acceptedAt: expect.any(String),
+        acceptedRefState: "present",
+      });
+      const cleared = { acceptedRef: null, acceptedCommit: null, acceptedAt: null };
+      expect(byId(await fixture.undo("undo-1"), candidate.id)).toMatchObject(cleared);
+      expect(branches()).toBe(`${branch}-2`);
+      const undone = await client.devWorkspace.candidates.undoAccept(call(next.id, "undo-next"));
+      expect(byId(undone, next.id)).toMatchObject(cleared);
+      expect(branches()).toBe("");
+    });
+
+    it("clears an unfinished accept that made no branch once another edit supersedes it", async () => {
+      const fixture = await acceptFixture("accept-pending-superseded");
+      const { client, git, task, candidate, branches } = fixture;
+      const branch = "refs/heads/rakazo/add-petabyte-formatting";
+      const restore = await failCandidateWrites(candidate.id, '"acceptedAt" IS NULL');
+      await expect(fixture.accept("accept-1")).rejects.toThrow();
+      await restore();
+      git("update-ref", "-d", branch);
+
+      await client.devWorkspace.workspace.applyEdit({
+        taskId: task.id,
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operationKey: "edit-2",
+        path: "src/formatter.mjs",
+        content: "export const formatSize = (bytes) => String(bytes);\n",
+      });
+      await expect(fixture.accept("accept-2")).rejects.toThrow(/current change/);
+      const row = await runAsSystem("read the superseded change", () =>
+        system.devTaskCandidate.findUniqueOrThrow({ where: { id: candidate.id } }),
+      );
+      expect(row).toMatchObject({ acceptedRef: null, acceptedCommit: null, acceptedAt: null });
+      expect(branches()).toBe("");
     });
 
     it("leaves an accepted branch that a paused rebase in another checkout will update", async () => {
@@ -1995,8 +2075,15 @@ describePostgres(
       git("update-ref", "-d", branch, commit);
       git("branch", "rakazo/add-petabyte-formatting", commit);
       const replayed = await fixture.accept("accept-1");
-      expect(replayed.acceptedRef).toBeNull();
-      expect(replayed.activeCandidate).toMatchObject({ acceptedRef: null, acceptedRefState: null });
+      expect(replayed.activeCandidate).toMatchObject({
+        acceptedRef: branch,
+        acceptedCommit: commit,
+        acceptedAt: null,
+        acceptedRefState: "unproven",
+      });
+      await expect(fixture.undo("undo-0")).rejects.toThrow(
+        "git branch -D rakazo/add-petabyte-formatting",
+      );
       expect(git("rev-parse", branch)).toBe(commit);
       expect(theirs(branch)).toMatch(/^branch: Created from/);
 
