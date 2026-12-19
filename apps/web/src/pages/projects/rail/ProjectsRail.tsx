@@ -1,14 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import {
-  Button,
-  cn,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  Spinner,
-} from "@rakazo/ui-web";
-import { Check, Ellipsis, FolderGit2, Plus, Sparkles, X } from "lucide-react";
+import { cn, Spinner } from "@rakazo/ui-web";
+import { Check, FolderGit2, Plus, Sparkles, X } from "lucide-react";
 import { CopyButton } from "../../../components/CopyButton";
 import { IconTooltip } from "../../../components/IconTooltip";
 import { IconAction } from "../IconAction";
@@ -77,7 +69,7 @@ function RepositoryGroup({
   repository: RailRepository;
   opening: boolean;
   selectedTaskId: string | null;
-  onSelectTask: (projectId: string, taskId: string) => void;
+  onSelectTask: (repository: RailRepository, taskId: string) => void;
   onSelect: () => void;
   onNewTask: () => void;
   onShowPreferences: (projectId: string) => void;
@@ -105,21 +97,11 @@ function RepositoryGroup({
           </span>
         </button>
         {projectId ? (
-          <DropdownMenu>
-            <IconTooltip label={t`More actions`}>
-              <DropdownMenuTrigger
-                render={<Button variant="ghost" size="icon" aria-label={t`More actions`} />}
-              >
-                <Ellipsis aria-hidden />
-              </DropdownMenuTrigger>
-            </IconTooltip>
-            <DropdownMenuContent align="end" className="w-auto min-w-40">
-              <DropdownMenuItem onClick={() => onShowPreferences(projectId)}>
-                <Sparkles aria-hidden />
-                <Trans>Preferences</Trans>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <IconAction
+            icon={Sparkles}
+            name={t`Preferences`}
+            onClick={() => onShowPreferences(projectId)}
+          />
         ) : null}
         <IconAction icon={Plus} name={t`New task`} onClick={onNewTask} />
       </div>
@@ -130,7 +112,7 @@ function RepositoryGroup({
               key={task.id}
               task={task}
               selected={task.id === selectedTaskId}
-              onSelect={() => onSelectTask(projectId, task.id)}
+              onSelect={() => onSelectTask(repository, task.id)}
             />
           ))}
         </ul>
@@ -157,7 +139,7 @@ export function ProjectsRail({
   openingKey: string | null;
   setup: readonly SetupLine[];
   className?: string;
-  onSelectTask: (projectId: string, taskId: string) => void;
+  onSelectTask: (repository: RailRepository, taskId: string) => void;
   onSelectRepository: (repository: RailRepository) => void;
   onNewTask: (repository: RailRepository) => void;
   onShowPreferences: (projectId: string) => void;

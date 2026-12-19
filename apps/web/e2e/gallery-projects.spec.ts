@@ -65,8 +65,7 @@ for (const theme of ["dark", "light"] as const) {
     }
 
     await open(page, "projects-task-verified", theme);
-    await page.getByRole("button", { name: "More actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Preferences" }).click();
+    await page.getByRole("button", { name: "Preferences", exact: true }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await picture(page, testInfo, "projects-preferences", theme);
     expect(errors, "projects-preferences").toEqual([]);

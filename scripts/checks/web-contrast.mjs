@@ -144,6 +144,15 @@ const DRAWN = [
   ["a highlighted delete menu item", "destructive", ["popover", "destructive-fill/10"], "light"],
   ["a highlighted delete menu item", "destructive", ["popover", "destructive-fill/20"], "dark"],
 ];
+/** Text whose colour a component names in its source, so the check measures what it draws. */
+export const DRAWN_IN_SOURCE = [
+  {
+    where: "the line counts on a selected task row",
+    file: "apps/web/src/pages/projects/task/LineCounts.tsx",
+    colour: /const ON_SELECTED_ROW = "text-([a-z-]+)";/,
+    layers: ["sidebar", "sidebar-accent"],
+  },
+];
 const MARKS = [
   ["the purple fill on the page", "primary", ["background"]],
   ["the purple fill on a card", "primary", ["card"]],
@@ -172,7 +181,7 @@ function paint(palette, drawn) {
   return `${palette[name].slice(0, 7)}${byte((parseHex(palette[name]).alpha * Number(percent)) / 100)}`;
 }
 
-export function paletteFailures(palette, botViolet, theme) {
+export function paletteFailures(palette, botViolet, theme, drawnInSource = []) {
   const failures = [];
   const readable = (text, layers, floor, where) => {
     const surface = composite(...layers.map((layer) => paint(palette, layer)));
@@ -198,7 +207,7 @@ export function paletteFailures(palette, botViolet, theme) {
     readable("ring", [surface], MARK_CONTRAST);
   }
   readable("primary-foreground", ["primary"], TEXT_CONTRAST);
-  for (const [where, text, layers, only] of DRAWN) {
+  for (const [where, text, layers, only] of [...DRAWN, ...drawnInSource]) {
     if (!only || only === theme) readable(text, layers, TEXT_CONTRAST, where);
   }
   for (const [where, mark, layers] of MARKS) readable(mark, layers, MARK_CONTRAST, where);
