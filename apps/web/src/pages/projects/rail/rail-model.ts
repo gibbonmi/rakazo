@@ -23,7 +23,6 @@ export type RailTask = {
 
 export type RailRepository = {
   key: string;
-  /** Null until opened: the server authorizes it, but the Space has not opened it yet. */
   projectId: string | null;
   name: string;
   branch: string;
@@ -49,10 +48,6 @@ function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask
   };
 }
 
-/**
- * The opened projects, each holding its tasks in the server's order, then the repositories the
- * server authorizes that are not opened yet.
- */
 export function railRepositories(
   projects: readonly DevProject[],
   tasks: readonly DevTaskSummary[],

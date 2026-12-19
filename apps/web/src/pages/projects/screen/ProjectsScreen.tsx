@@ -127,7 +127,6 @@ export function ProjectsScreen() {
   };
   const pane = offered[activePane] ? activePane : "chat";
 
-  // One click opens a repository with its defaults.
   const openRepository = useSave({
     save: (input: { repository: RailRepository; thenNewTask: boolean }, client) =>
       client.devWorkspace.projects.create(projectToCreate(input.repository)),
@@ -135,7 +134,6 @@ export function ProjectsScreen() {
     onSaved: (created, { thenNewTask }) => {
       const key = queries.devWorkspace.projects.list.queryKey({ input: {} });
       queryClient.setQueryData<DevProject[]>(key, (current) => addFirst(current, created));
-      data.refresh();
       void navigate(`/app/projects/${created.id}`);
       if (thenNewTask) openNewTask(created.id);
     },

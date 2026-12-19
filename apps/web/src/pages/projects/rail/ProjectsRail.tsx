@@ -64,7 +64,6 @@ function SetupText({ line }: { line: SetupLine }) {
   );
 }
 
-/** One repository and its tasks. One not opened yet looks the same and opens on a click. */
 function RepositoryGroup({
   repository,
   opening,
@@ -140,13 +139,10 @@ function RepositoryGroup({
 }
 
 export function ProjectsRail({
-  /** Opened repositories first, then those not opened yet. */
   repositories,
   selectedTaskId,
   loading,
-  /** The repository being opened right now. */
   openingKey,
-  /** The lines to type while the server has nothing to open. */
   setup,
   className,
   onSelectTask,
