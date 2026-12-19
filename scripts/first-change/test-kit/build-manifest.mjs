@@ -63,26 +63,31 @@ export function redact(text) {
   return clean;
 }
 
-/** A line at a time, so a secret split across two chunks of a child's output is still caught. */
+/** How many characters at the end of text could begin a secret that the next chunk completes. */
+function openSecretLength(text) {
+  let open = 0;
+  for (const secret of secretsSeen)
+    for (let at = Math.max(0, text.length - secret.length + 1); at < text.length - open; at += 1)
+      if (text[at] === secret[0] && secret.startsWith(text.slice(at))) {
+        open = text.length - at;
+        break;
+      }
+  return open;
+}
+
+/** Holds back only what could begin a secret, so a secret split across chunks is still caught. */
 export function redactingWriter(write) {
-  const KEEP = 256;
-  let pending = "";
+  let held = "";
   return {
     push(chunk) {
-      pending += chunk;
-      const cut = Math.max(pending.lastIndexOf("\n"), pending.lastIndexOf("\r")) + 1;
-      if (cut > 0) {
-        write(redact(pending.slice(0, cut)));
-        pending = pending.slice(cut);
-      }
-      if (pending.length > 64 * 1024) {
-        write(redact(pending.slice(0, -KEEP)));
-        pending = pending.slice(-KEEP);
-      }
+      const clean = redact(held + chunk);
+      const ready = clean.length - openSecretLength(clean);
+      held = clean.slice(ready);
+      if (ready > 0) write(clean.slice(0, ready));
     },
     end() {
-      if (pending) write(redact(pending));
-      pending = "";
+      if (held) write(held);
+      held = "";
     },
   };
 }

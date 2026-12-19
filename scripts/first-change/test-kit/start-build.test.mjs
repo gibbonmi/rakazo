@@ -37,6 +37,7 @@ import {
   MANIFEST_FILE,
   MARKER_FILE,
   manifestMismatches,
+  newManifest,
   redactingWriter,
 } from "./build-manifest.mjs";
 import { buildEnvironment, stopBuild } from "./start-build.mjs";
@@ -264,21 +265,22 @@ test("--stop names a checkout whose folder is missing, with the look at what pru
   });
 });
 
-test("a secret split across two chunks of a child's output is still replaced", () => {
-  const secret = "a".repeat(64);
-  return withStudy(async ({ study, start }) => {
-    await start();
-    const { appPassword } = readJson(manifestPath(study)).secrets;
+test("a secret split anywhere across a child's output is replaced, at every chunk size", () => {
+  const secret = newManifest("/example", { name: "build-1" }).secrets.appPassword;
+  const stream = `sample=${secret} `.repeat(2000);
+  for (let size = 1; size <= secret.length + 1; size += 1) {
     const written = [];
     const writer = redactingWriter((text) => written.push(text));
-    writer.push(`postgres://rakazo_app:${appPassword.slice(0, 20)}`);
-    writer.push(`${appPassword.slice(20)}@127.0.0.1/rakazo\nnext`);
+    for (let at = 0; at < stream.length; at += size) writer.push(stream.slice(at, at + size));
     writer.end();
-    assert.equal(written.join(""), "postgres://rakazo_app:<secret>@127.0.0.1/rakazo\nnext");
-    assert.ok(!written.join("").includes(secret));
-  });
+    const whole = written.join("").split(secret).length - 1;
+    assert.equal(whole, 0, `chunks of ${size}: ${whole} whole secrets in the output`);
+    assert.equal(written.join(""), "sample=<secret> ".repeat(2000), `chunks of ${size}`);
+  }
+  const written = [];
+  redactingWriter((text) => written.push(text)).push("serving\n");
+  assert.deepEqual(written, ["serving\n"], "a line that cannot begin a secret is not held back");
 });
-
 test("a restart must ask for the build the manifest describes", async () => {
   await withStudy(async ({ commit, study, start, request }) => {
     await start();
