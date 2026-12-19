@@ -100,6 +100,7 @@ export async function acceptDevTaskCandidate(
       repoPath,
       slug: taskTitleSlug(task.title).replace(/-+$/, "") || "task",
       commit,
+      candidateId: candidate.id,
       botName: task.bot.name,
     });
     return { acceptedRef: ref, acceptedCommit: commit, acceptedAt: new Date() };
@@ -118,6 +119,7 @@ export async function undoDevTaskAccept(
       repoPath: task.project.repositoryPath,
       ref: candidate.acceptedRef,
       commit: candidate.acceptedCommit,
+      candidateId: candidate.id,
     });
     return { acceptedRef: null, acceptedCommit: null, acceptedAt: null };
   });

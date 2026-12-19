@@ -43,6 +43,7 @@ function git(cwd: string, args: string[], extra?: Record<string, string>): strin
 }
 
 const SLUG = "add-a-thing";
+const CANDIDATE_ID = "candidate-1";
 const BRANCH = `refs/heads/rakazo/${SLUG}`;
 
 /** A person's repository with a task worktree holding one edit, one new file and one deletion. */
@@ -93,6 +94,7 @@ async function accept(candidate: Parameters<typeof buildAcceptedCommit>[0]) {
     repoPath: candidate.repoPath,
     slug: SLUG,
     commit,
+    candidateId: CANDIDATE_ID,
     botName: candidate.botName,
   });
   return { commit, ref };
@@ -235,17 +237,38 @@ describe("accepting a task change into the person's repository", () => {
     const before = refs(repoPath);
     const { commit, ref } = await accept(candidate);
 
-    await deleteAcceptedBranch({ repoPath, ref, commit });
+    await deleteAcceptedBranch({ repoPath, ref, commit, candidateId: CANDIDATE_ID });
     expect(refs(repoPath)).toBe(before);
     // Already gone, so there is nothing left to do.
-    await deleteAcceptedBranch({ repoPath, ref, commit });
+    await deleteAcceptedBranch({ repoPath, ref, commit, candidateId: CANDIDATE_ID });
     expect(refs(repoPath)).toBe(before);
+  });
+
+  it("adopts and deletes only a branch it can prove it made", async () => {
+    const { repoPath, head, candidate } = await setup();
+    const first = await accept(candidate);
+    const undo = (target: { ref: string; commit: string }) =>
+      deleteAcceptedBranch({ repoPath, ...target, candidateId: CANDIDATE_ID });
+    await undo(first);
+
+    // The person makes a branch of the same name at the same commit.
+    git(repoPath, ["branch", `rakazo/${SLUG}`, first.commit]);
+    const second = await accept(candidate);
+    expect(second.ref).toBe(`${BRANCH}-2`);
+    await expect(undo(first)).rejects.toThrow(`git branch -D rakazo/${SLUG}`);
+    expect(git(repoPath, ["rev-parse", BRANCH])).toBe(first.commit);
+
+    // Moved away and back, the branch carries the person's history.
+    git(repoPath, ["update-ref", `${BRANCH}-2`, head]);
+    git(repoPath, ["update-ref", `${BRANCH}-2`, second.commit]);
+    await expect(undo(second)).rejects.toThrow("cannot prove");
+    expect(git(repoPath, ["rev-parse", `${BRANCH}-2`])).toBe(second.commit);
   });
 
   it("refuses to delete a branch the person moved or has checked out", async () => {
     const { root, repoPath, head, candidate } = await setup();
     const { commit, ref } = await accept(candidate);
-    const undo = () => deleteAcceptedBranch({ repoPath, ref, commit });
+    const undo = () => deleteAcceptedBranch({ repoPath, ref, commit, candidateId: CANDIDATE_ID });
 
     const checkout = path.join(root, "checkout");
     git(repoPath, ["worktree", "add", "-q", checkout, `rakazo/${SLUG}`]);
@@ -310,7 +333,7 @@ describe("accepting a task change into the person's repository", () => {
     rmSync(marker);
 
     const { commit, ref } = await accept(candidate);
-    await deleteAcceptedBranch({ repoPath, ref, commit });
+    await deleteAcceptedBranch({ repoPath, ref, commit, candidateId: CANDIDATE_ID });
     expect(existsSync(marker)).toBe(false);
 
     const off = await configHooksOffEnv(repoPath);

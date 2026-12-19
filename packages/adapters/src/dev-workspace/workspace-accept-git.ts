@@ -167,42 +167,91 @@ export async function buildAcceptedCommit(input: {
   }
 }
 
-async function readRakazoRefs(repoPath: string) {
+/** The reflog message an accepted branch is created with, naming the candidate it holds. */
+export function acceptReceipt(candidateId: string): string {
+  return `rakazo: accepted candidate ${candidateId}`;
+}
+
+/** Whether Git refused (it exited with a status) rather than failed to run. */
+function gitRefused(error: unknown): boolean {
+  return typeof (error as { code?: unknown }).code === "number";
+}
+
+/** Runs a Git query whose refusal means "no"; any other failure is reported. */
+async function gitSucceeds(repoPath: string, args: string[]): Promise<boolean> {
+  try {
+    await execGit(repoPath, args);
+    return true;
+  } catch (error) {
+    if (gitRefused(error)) return false;
+    throw error;
+  }
+}
+
+/** Every branch, packed ones included. Broken and dangling refs are not listed. */
+async function readBranches(repoPath: string) {
   const { stdout } = await execGit(repoPath, [
     "for-each-ref",
-    "--format=%(refname) %(objectname) %(symref)",
-    BRANCH_NAMESPACE,
+    "--format=%(refname)%00%(objectname)%00%(symref)",
+    "refs/heads",
   ]);
-  return new Map(
-    stdout
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => {
-        const [name, commit, symref] = line.split(" ");
-        return [name!, { commit: commit!, symbolic: Boolean(symref) }];
-      }),
+  return stdout
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [name, commit, symref] = line.split("\0");
+      return { name: name!, commit: commit!, symbolic: Boolean(symref) };
+    });
+}
+
+/** Whether anything, a dangling symbolic ref included, sits at exactly this name. */
+async function refExists(repoPath: string, ref: string): Promise<boolean> {
+  return (
+    (await gitSucceeds(repoPath, ["symbolic-ref", "-q", ref])) ||
+    (await gitSucceeds(repoPath, ["rev-parse", "--verify", "-q", ref]))
   );
 }
 
-/** Points a new rakazo/ branch at `commit`, or adopts one that already does. Never overwrites. */
-export async function createAcceptedBranch(input: {
-  repoPath: string;
-  slug: string;
-  commit: string;
-  botName: string;
-}): Promise<string> {
-  const first = `${BRANCH_NAMESPACE}/${input.slug}`;
-  const names = Array.from({ length: MAX_BRANCH_NAMES }, (_, index) =>
-    index === 0 ? first : `${first}-${index + 1}`,
-  );
-  const refs = await readRakazoRefs(input.repoPath);
-  // A retry after a crash finds the branch made but never recorded.
-  const adopted = names.find((name) => {
-    const ref = refs.get(name);
-    return ref?.commit === input.commit && !ref.symbolic;
-  });
-  if (adopted) return adopted;
+type AcceptedBranchState = "ours" | "gone" | "moved" | "unproven";
 
+/**
+ * Whether `ref` is the branch accepting this candidate made: a direct ref at `commit` whose
+ * reflog holds one entry, its creation at `commit` with the candidate's receipt. Deleting a
+ * branch deletes its reflog, so a branch recreated by anyone else never carries the receipt.
+ */
+export async function inspectAcceptedBranch(input: {
+  repoPath: string;
+  ref: string;
+  commit: string;
+  candidateId: string;
+}): Promise<AcceptedBranchState> {
+  const { repoPath, ref, commit } = input;
+  const found = (await readBranches(repoPath)).find((branch) => branch.name === ref);
+  if (!found) return (await refExists(repoPath, ref)) ? "moved" : "gone";
+  if (found.symbolic || found.commit !== commit) return "moved";
+
+  const { stdout } = await execGit(repoPath, ["reflog", "show", "--format=%H%x00%gs", ref, "--"]);
+  const entries = stdout.split("\n").filter(Boolean);
+  if (entries.length !== 1 || entries[0] !== `${commit}\0${acceptReceipt(input.candidateId)}`) {
+    return "unproven";
+  }
+  // Past the oldest entry Git answers with that entry's old value, unless it created the ref.
+  return (await gitSucceeds(repoPath, ["rev-parse", "--verify", "-q", `${ref}@{1}`]))
+    ? "unproven"
+    : "ours";
+}
+
+/**
+ * Creates `ref` at `commit` with the candidate's receipt; false if anything already sits there.
+ * Never overwrites.
+ */
+async function createBranch(input: {
+  repoPath: string;
+  ref: string;
+  commit: string;
+  candidateId: string;
+  botName: string;
+}): Promise<boolean> {
   // The reflog records a committer, which would otherwise be guessed from the machine.
   const identity = acceptedCommitIdentity(input.botName);
   const extraEnv = {
@@ -210,36 +259,67 @@ export async function createAcceptedBranch(input: {
     GIT_COMMITTER_NAME: identity.name,
     GIT_COMMITTER_EMAIL: identity.email,
   };
+  await execGit(input.repoPath, ["check-ref-format", input.ref]);
   const absent = "0".repeat(input.commit.length);
-  let cause: unknown;
+  try {
+    await execGit(
+      input.repoPath,
+      [
+        "update-ref",
+        "--no-deref",
+        "--create-reflog",
+        "-m",
+        acceptReceipt(input.candidateId),
+        input.ref,
+        input.commit,
+        absent,
+      ],
+      { extraEnv },
+    );
+    return true;
+  } catch (error) {
+    if (gitRefused(error)) return false;
+    throw error;
+  }
+}
+
+/** Points a new rakazo/ branch at `commit`, or adopts the one this candidate's accept made. */
+export async function createAcceptedBranch(input: {
+  repoPath: string;
+  slug: string;
+  commit: string;
+  candidateId: string;
+  botName: string;
+}): Promise<string> {
+  const first = `${BRANCH_NAMESPACE}/${input.slug}`;
+  const names = Array.from({ length: MAX_BRANCH_NAMES }, (_, index) =>
+    index === 0 ? first : `${first}-${index + 1}`,
+  );
+  const branches = new Set((await readBranches(input.repoPath)).map((branch) => branch.name));
   for (const name of names) {
-    if (refs.has(name)) continue;
-    await execGit(input.repoPath, ["check-ref-format", name]);
-    try {
-      await execGit(input.repoPath, ["update-ref", "--no-deref", name, input.commit, absent], {
-        extraEnv,
-      });
+    // A retry after a crash finds the branch made but never recorded.
+    if (branches.has(name) && (await inspectAcceptedBranch({ ...input, ref: name })) === "ours") {
       return name;
-    } catch (error) {
-      // Taken meanwhile, or another branch sits below this name: try the next one.
-      cause = error;
     }
+  }
+  for (const name of names) {
+    if (branches.has(name)) continue;
+    if (await createBranch({ ...input, ref: name })) return name;
   }
   throw new ClientError(
     "CONFLICT",
-    refs.has(BRANCH_NAMESPACE)
+    branches.has(BRANCH_NAMESPACE)
       ? 'A branch named "rakazo" stops new rakazo/ branches. Rename it, then accept again.'
       : "Could not create a rakazo/ branch for this change. Delete or rename old rakazo/ branches, then accept again.",
-    undefined,
-    { cause },
   );
 }
 
-/** Deletes `ref` only while it still points at `commit` and no checkout is on it. */
+/** Deletes `ref` only while it is provably the branch this candidate's accept made and unused. */
 export async function deleteAcceptedBranch(input: {
   repoPath: string;
   ref: string;
   commit: string;
+  candidateId: string;
 }): Promise<void> {
   const branch = input.ref.replace("refs/heads/", "");
   const moved = () =>
@@ -247,9 +327,15 @@ export async function deleteAcceptedBranch(input: {
       "CONFLICT",
       `Branch "${branch}" has moved since it was accepted, so it was left in place. Delete it yourself if you no longer want it, then undo again.`,
     );
-  const found = (await readRakazoRefs(input.repoPath)).get(input.ref);
-  if (!found) return;
-  if (found.symbolic || found.commit !== input.commit) throw moved();
+  const state = await inspectAcceptedBranch(input);
+  if (state === "gone") return;
+  if (state === "moved") throw moved();
+  if (state === "unproven") {
+    throw new ClientError(
+      "CONFLICT",
+      `Rakazo cannot prove it made branch "${branch}", so it will not delete it. If you no longer want it, run: git branch -D ${branch}`,
+    );
+  }
 
   const { stdout } = await execGit(input.repoPath, ["worktree", "list", "--porcelain"]);
   if (stdout.split("\n").includes(`branch ${input.ref}`)) {
@@ -263,9 +349,8 @@ export async function deleteAcceptedBranch(input: {
       extraEnv: await configHooksOffEnv(input.repoPath),
     });
   } catch (error) {
-    const current = (await readRakazoRefs(input.repoPath)).get(input.ref);
-    if (!current) return;
-    if (current.commit !== input.commit) throw moved();
+    if ((await inspectAcceptedBranch(input)) === "gone") return;
+    if (gitRefused(error)) throw moved();
     throw error;
   }
 }
