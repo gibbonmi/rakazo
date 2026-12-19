@@ -134,7 +134,7 @@ You need Git, Node 24, pnpm, Docker, a clone of the Rakazo repository, T3 Code, 
    node scripts/first-change/test-kit/start-build.mjs "$OLD" "$OLD_COMMIT" --dir "$SESSIONS/$OLD" --web-port 5301 --api-port 3301 --run
    ```
 
-   Without `--run`, the script lists its steps and changes nothing. With `--run`, it does the steps. It creates the build directory and its folders, makes a worktree of the commit, installs dependencies, starts a Postgres container that only this build uses, with its data in a Docker volume of its own, loads the `node:24-alpine` image for repository checks, creates the tables, and starts the app. Leave it running in its own terminal. Ctrl-C stops the app; the database keeps running until you stop it with `--stop`.
+   Without `--run`, the script lists its steps and changes nothing. With `--run`, it does the steps. It creates the build directory and its folders, makes a worktree of the commit, installs dependencies, makes and starts a Postgres container that only this build uses, with its data in the container's own volume, loads the `node:24-alpine` image for repository checks, creates the tables, and starts the app. Leave it running in its own terminal. Ctrl-C stops the app; the database keeps running until you stop it with `--stop`.
 
 4. Open a second terminal, run the block from step 2 in it, then start the new build with other ports:
 
@@ -150,7 +150,7 @@ A test runs every shell block in this guide, the starts without `--run`, from a 
 
 `start-build.mjs` owns one directory: the one it creates for `--dir`. That path must not exist yet, and its parent must. The script refuses a path that goes through a symbolic link, a path inside a Git work tree, a path inside another build, and a path with a control character such as a newline or a tab. It creates the directory readable by your account only. Everything else it uses has a fixed name inside that directory, worked out each time it runs:
 
-- `first-change-build.json`, the manifest. It records the build's name, commit, ports and images, its token, its container's name and id, the stage the build has reached, and the build's passwords. It holds no path. The script writes it readable by your account only, and refuses to read it otherwise, or when it is a link. When it refuses, it says how to fix it, for example with `chmod 600`.
+- `first-change-build.json`, the manifest. It records the build's name, commit, ports and images, its token, its container's id, the stage the build has reached, and the build's passwords. It holds no path. The script writes it readable by your account only, and refuses to read it otherwise, or when it is a link. When it refuses, it says how to fix it, for example with `chmod 600`.
 - `checkout`, a Git worktree of the commit. Git keeps it locked, so `git worktree prune` never forgets it.
 - `data`, `workspaces` and `repos`, where the app keeps its files, its task workspaces and the practice copy.
 - `first-change-build.lock`, which exists only while a run of the script works on the build.
@@ -159,7 +159,7 @@ The build has a random token. The script writes it into the manifest, into a mar
 
 One run of the script works on a build at a time. A second start or `--stop` exits with 2 and names the lock. `--enable-projects` runs while the app's own run holds it. If a run ended without clearing its lock, for example because the machine stopped, the script says so and gives the command to clear it after you have checked; it never clears a lock itself.
 
-The script records each stage before it acts. If a run is interrupted, the next run adopts what the interrupted run made, when it carries the build's token: the checkout, or a container and volume with the build's names and labels.
+The script records each stage before it acts. If a run is interrupted, the next run adopts what the interrupted run made, when it carries the build's token: the checkout, or the one container that carries the build's label and token when the run stopped before it recorded the container's id.
 
 A second `--run` with the same arguments restarts the build with its data.
 
@@ -169,7 +169,7 @@ Every command checks the build before it changes anything, with one gate: what a
 - Another run holds the lock, or a run that ended left it. Start and `--stop` check this.
 - A folder is missing, is a link, or does not carry the build's token. Start and `--enable-projects` check this, as they run the app with those folders.
 - The checkout is missing, is not the worktree the kit made, is not at the build's commit, or has a changed tracked file: the commit the script shows must be the code that runs. Or it holds a `.env` file outside `node_modules`; the only exception is a file the commit tracks whose name ends in `.example`, such as `.env.example`. Start and `--enable-projects` check this. A bad checkout never blocks `--stop`, which runs nothing in it.
-- Docker does not answer; the container's id is not the one the manifest records; the container or the volume lacks either of the build's two labels, its folder and its token; the container's name, image, port or volume differ from the build's; or Docker holds a container or volume with the build's label and another name. Every command checks this. A start adopts a container that carries both labels when the manifest records none yet, after an interrupted start; the other commands refuse it until then.
+- Docker does not answer; Docker answers for the recorded id with another container; the container lacks either of the build's two labels, its folder and its token; the container's image or port differ from the build's; or Docker holds another container with the build's label. Every command checks this. A start adopts the one container that carries both labels when the manifest records no container and its stage says the last run was making one; the other commands refuse it until then.
 
 A first start checks the files of the commit before it makes anything, and checks the checkout again once Git has made it, before it installs anything. A start also refuses when its arguments differ from the manifest, for example another port, when a part it made is gone, and when the build was stopped with `--stop`: a stopped build never starts again, so start a new one in a new folder.
 
@@ -183,11 +183,11 @@ The model key goes into a build only through the app's onboarding screen. The ki
 
 `start-build.mjs` exits with:
 
-| Exit | Meaning                                                                                                                                              |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | It listed the steps, you stopped the app with Ctrl-C, or `--stop` removed the database. For `--enable-projects`, Projects is on.                     |
-| 1    | The app stopped on its own with an error, or Docker failed to remove the container or the volume. Nothing was removed that the output does not name. |
-| 2    | It refused before it changed anything, or a step failed: wrong arguments, not a build of the kit, or a problem from the list above.                  |
+| Exit | Meaning                                                                                                                                |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | It listed the steps, you stopped the app with Ctrl-C, or `--stop` removed the database. For `--enable-projects`, Projects is on.       |
+| 1    | The app stopped on its own with an error, or Docker failed to remove the container. Nothing was removed that the output does not name. |
+| 2    | It refused before it changed anything, or a step failed: wrong arguments, not a build of the kit, or a problem from the list above.    |
 
 ### Prepare T3 Code
 
@@ -433,7 +433,7 @@ node scripts/first-change/test-kit/start-build.mjs --dir "$SESSIONS/$OLD" --stop
 node scripts/first-change/test-kit/start-build.mjs --dir "$SESSIONS/$NEW" --stop
 ```
 
-The kit removes its own database container and volume on `--stop`, and nothing else. It finds both in Docker each time, by the build's names and the kit's label, and passes them through the same gate as a start: it removes the container only when Docker's id for it is the id the manifest records, and either only when it carries both of the build's labels. If anything else is there, for example a container under the build's name with another id or token, or Docker does not answer, it refuses: it exits with 2, changes nothing, and says what it found.
+The kit removes its own database container on `--stop`, and nothing else. The database lives in the container's own volume, so it goes with the container: the kit runs `docker rm --force --volumes` on the container's id. It knows the container only by the id Docker gave it, which the manifest records, and it never removes anything by name. It passes the container through the same gate as a start: Docker must answer for that id with that container, and the container must carry both of the build's labels. If anything else is there, for example another container with the build's label, or Docker does not answer, it refuses: it exits with 2, changes nothing, and says what it found.
 
 It deletes no file and no folder. When it is done, it lists what is left: the checkout, `data`, `workspaces`, `repos` and the manifest, with commands to look at them, starting with `git -C <checkout> status --ignored --short`. `data` and `workspaces` hold the app's files, `repos` may hold a practice copy, and the manifest holds the build's passwords. Keep what the study needs in `$SESSIONS/done`, then delete the rest by hand. `git worktree remove` deletes ignored files in the checkout, such as `.env.local`, without asking, so look first. The script prints the two commands that delete the checkout: `git worktree unlock`, then `git worktree remove`.
 

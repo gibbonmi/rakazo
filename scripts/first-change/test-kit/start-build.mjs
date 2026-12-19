@@ -5,7 +5,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { dockerCommands, removeDatabase, volumeName } from "./build-docker.mjs";
+import { createCommand, said } from "./build-docker.mjs";
 import { checkoutState, guard } from "./build-guard.mjs";
 import {
   APP_SECRETS,
@@ -101,7 +101,6 @@ function resolveCommit(tools, ref) {
 
 function startProblems(build, wanted) {
   const { manifest, docker, checkout } = build;
-  const { container } = manifest;
   if (manifest.stage === "stopped")
     return [
       "this build was stopped with --stop, and its database is gone. Start a new build in a new folder",
@@ -115,10 +114,7 @@ function startProblems(build, wanted) {
       ? [gone(`the build's checkout ${buildPaths(build.base).checkout}`)]
       : []),
     ...(manifest.stage === "container" && !docker.container
-      ? [gone(`the build's container ${container.name} (${container.id.slice(0, 12)})`)]
-      : []),
-    ...(manifest.stage === "container" && !docker.volume
-      ? [gone(`the build's database volume ${volumeName(manifest)}`)]
+      ? [gone(`the build's container ${manifest.containerId.slice(0, 12)}, with its database,`)]
       : []),
   ];
 }
@@ -127,8 +123,7 @@ function buildSteps(build) {
   const { manifest, base, tools } = build;
   const paths = buildPaths(base);
   const env = buildEnvironment(manifest, base);
-  const { name } = manifest.container;
-  const docker = dockerCommands(manifest, base);
+  const create = createCommand(manifest, base);
   const reached = (stage) => STAGES.indexOf(manifest.stage) >= STAGES.indexOf(stage);
   const record = (stage) => {
     manifest.stage = stage;
@@ -191,30 +186,31 @@ function buildSteps(build) {
       run: () => show(["pnpm", "--filter", "@rakazo/db", "generate"], { cwd: paths.checkout, env }),
     },
     {
-      title: `Start a Postgres that only this build uses, on 127.0.0.1:${manifest.ports.db}, with its data in the volume ${volumeName(manifest)}`,
-      command: [...docker.volume, "\n", ...docker.run],
+      title: `Make a Postgres container that only this build uses, on 127.0.0.1:${manifest.ports.db}. Its database lives in the container's own volume`,
+      command: create,
       done: () => reached("container"),
       run: () => {
         const found = build.docker.container;
         if (found) {
-          manifest.container.id = found.Id;
+          manifest.containerId = found.Id;
           record("container");
-          tools.write(`Adopted container ${name}, which an interrupted run made.\n`);
+          tools.write(
+            `Adopted the container ${found.Id.slice(0, 12)}, which an interrupted run made.\n`,
+          );
           return;
         }
         record("creating-container");
-        if (!build.docker.volume) capture(docker.volume);
-        const output = capture(docker.run, {
+        const output = capture(create, {
           env: { ...process.env, POSTGRES_PASSWORD: manifest.secrets.postgresPassword },
         });
-        manifest.container.id = output.trim();
+        manifest.containerId = output.trim();
         record("container");
       },
     },
     {
-      title: "Wait until it accepts connections",
+      title: "Start it, and wait until it accepts connections",
       run: async () => {
-        const { id } = manifest.container;
+        const id = manifest.containerId;
         capture(["docker", "start", id]);
         for (let attempt = 0; attempt < 60; attempt += 1) {
           const ready = tools.exec("docker", [
@@ -230,7 +226,9 @@ function buildSteps(build) {
           if (ready.status === 0) return;
           await tools.wait(1000);
         }
-        throw new Error(`${name} did not accept connections within 60 seconds`);
+        throw new Error(
+          `the container ${id.slice(0, 12)} did not accept connections within 60 seconds`,
+        );
       },
     },
     ...(manifest.checkImage
@@ -266,11 +264,7 @@ function serveStep(manifest, base) {
   };
 }
 
-const shown = (command) =>
-  command
-    .map((word) => (word === "\n" ? "\n" : shellWord(word)))
-    .join(" ")
-    .replaceAll(" \n ", "\n");
+const shown = (command) => command.map(shellWord).join(" ");
 
 function operatorSteps(manifest, base, clone) {
   const copy = path.join(buildPaths(base).repos, "report-helpers");
@@ -293,7 +287,7 @@ After the condition, move the copy out of the build, for example:
   mv ${shellWord(copy)} "$SESSIONS/done/P<n>-${manifest.name}"
 
 When the study is over, stop the app with Ctrl-C, then stop the build's database. That removes its
-container and volume, and nothing on disk:
+container, and the database with it, and nothing on disk:
   node ${kit("start-build.mjs")} --dir ${shellWord(base)} --stop
 `;
 }
@@ -325,7 +319,7 @@ export async function startBuild(request, tools = defaultTools()) {
 `;
   const build = { base, tools, fresh: lstatOrNull(base) === null };
   if (build.fresh || !request.run)
-    build.manifest = newManifest(base, { name, ref, commit, ports, checkImage });
+    build.manifest = newManifest({ name, ref, commit, ports, checkImage });
 
   if (!request.run) {
     tools.write(header);
@@ -404,7 +398,7 @@ export async function enableProjects(dir, tools = defaultTools()) {
     throw new KitError(`The build in ${base} is not running. Start it with --run first.`);
   const query = tools.exec("docker", [
     "exec",
-    manifest.container.id,
+    manifest.containerId,
     "psql",
     "-U",
     "rakazo",
@@ -486,16 +480,17 @@ export function stopBuild(dir, tools = defaultTools()) {
   if (problems.length) throw refusal(build.base, problems);
   const { base, manifest, docker } = build;
   try {
-    const { removed, failed } = removeDatabase(manifest, docker, tools);
-    for (const line of removed) tools.write(`${line}\n`);
-    if (failed.length) {
-      tools.write(
-        `${failed.map((line) => `${line}\n`).join("")}Run --stop again once Docker can remove it.\n`,
-      );
-      return 1;
-    }
-    if (!docker.container && !docker.volume)
-      tools.write("The build's container and volume were already gone.\n");
+    if (docker.container) {
+      const id = docker.container.Id;
+      const result = tools.exec("docker", ["rm", "--force", "--volumes", id]);
+      if (result.status !== 0) {
+        tools.write(
+          `Docker did not remove the container ${id.slice(0, 12)}: ${said(result)}\nRun --stop again once Docker can remove it.\n`,
+        );
+        return 1;
+      }
+      tools.write(`Removed the container ${id.slice(0, 12)}, and the build's database with it.\n`);
+    } else tools.write("The build's container was already gone, and its database with it.\n");
     manifest.stage = "stopped";
     writeManifest(base, manifest);
     tools.write(leftovers(manifest, base, tools));

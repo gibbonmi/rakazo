@@ -43,7 +43,7 @@ import {
 import { VARIANTS } from "./make-practice-repo.mjs";
 import { buildEnvironment, stopBuild } from "./start-build.mjs";
 
-test("a build makes one new directory and restarts in it; --stop removes its container and volume, and nothing on disk", async () => {
+test("a build makes one new directory and restarts in it; --stop removes its container with the database, and nothing on disk", async () => {
   await withStudy(async ({ clone, study, state, output, start, tools }) => {
     await start();
     const dir = base(study);
@@ -65,17 +65,10 @@ test("a build makes one new directory and restarts in it; --stop removes its con
         `${manifest.token}\n`,
       );
     const [container] = state.containers;
+    assert.equal(manifest.containerId, container.Id);
     assert.equal(container.Config.Labels[LABEL], dir);
     assert.equal(container.Config.Labels[TOKEN_LABEL], manifest.token);
-    const volume = `${manifest.container.name}-data`;
-    assert.deepEqual(state.volumes, [
-      { Name: volume, Labels: { [LABEL]: dir, [TOKEN_LABEL]: manifest.token }, Driver: "local" },
-    ]);
-    assert.deepEqual(
-      container.Mounts,
-      [{ Type: "volume", Name: volume, Destination: "/var/lib/postgresql" }],
-      "the database is in the named volume, and no anonymous volume is made",
-    );
+    assert.equal(state.volumes.length, 1, "the database is in the container's own volume");
     assert.match(
       gitOk(clone, "worktree", "list", "--porcelain"),
       new RegExp(`locked rakazo-first-change-test-kit ${manifest.token}`),
@@ -90,14 +83,23 @@ test("a build makes one new directory and restarts in it; --stop removes its con
     const before = tree(dir);
     assert.equal(stopBuild(dir, tools), 0);
     assert.deepEqual(state.containers, []);
-    assert.deepEqual(state.volumes, []);
+    assert.deepEqual(state.volumes, [], "the container's volume goes with it");
+    assert.deepEqual(
+      state.calls.filter(([command]) => command === "rm"),
+      [["rm", "--force", "--volumes", manifest.containerId]],
+      "only the recorded id is removed",
+    );
     assert.deepEqual(tree(dir), before, "every file and folder is still there");
     assert.ok(registered(clone, path.join(dir, "checkout")));
     assert.equal(readJson(manifestPath(study)).stage, "stopped");
     assert.deepEqual(deletingCommands(state), []);
     const said = printed(output);
-    assert.match(said, /Removed the container first-change-build-1-\w+ \(\w{12}\)\./);
-    assert.match(said, new RegExp(`Removed the database volume ${volume}\\.`));
+    assert.match(
+      said,
+      new RegExp(
+        `Removed the container ${manifest.containerId.slice(0, 12)}, and the build's database with it\\.`,
+      ),
+    );
     assert.match(said, /The kit deleted nothing on disk\./);
     assert.match(said, new RegExp(`git -C ${dir}/checkout status --ignored --short`));
     assert.match(
@@ -146,21 +148,27 @@ test("--stop leaves a worktree swapped in at the checkout's path alone, and says
     assert.ok(existsSync(path.join(moved, "apps/web/main.js")));
   });
 });
-test("a container a failed start left behind is adopted by the next start, and --stop refuses it until then", async () => {
+test("a container whose id an interrupted start never recorded is adopted by the next start, and --stop refuses it until then", async () => {
+  const interruptAfterCreate = (tools) => ({
+    ...tools,
+    exec(file, args, options) {
+      const result = tools.exec(file, args, options);
+      if (args[0] === "create") throw new Error("interrupted");
+      return result;
+    },
+  });
   await withStudy(async ({ study, state, output, start, tools }) => {
-    state.failRun = "after-create";
-    await assert.rejects(start(), /Step 4 failed/);
+    await assert.rejects(start({}, interruptAfterCreate(tools)), /interrupted/);
     assert.equal(readJson(manifestPath(study)).stage, "creating-container");
     assert.throws(
       () => stopBuild(base(study), tools),
       /Run the build's start command again to adopt it, then --stop/,
     );
     assert.equal(state.containers.length, 1);
-    state.failRun = null;
     await start();
-    assert.match(printed(output), /Adopted container first-change-build-1-/);
-    assert.equal(readJson(manifestPath(study)).container.id, state.containers[0].Id);
-    assert.equal(state.volumes.length, 1, "the volume made before the failed run is used again");
+    assert.match(printed(output), /Adopted the container \w{12}, which an interrupted run made/);
+    assert.equal(readJson(manifestPath(study)).containerId, state.containers[0].Id);
+    assert.equal(state.calls.filter(([command]) => command === "create").length, 1);
     assert.equal(stopBuild(base(study), tools), 0);
     assert.deepEqual([state.containers, state.volumes], [[], []]);
   });
@@ -168,18 +176,18 @@ test("a container a failed start left behind is adopted by the next start, and -
 
 test("the Postgres password never reaches Docker's arguments or the kit's error text", async () => {
   await withStudy(async ({ study, state, start }) => {
-    state.failRun = "after-create";
+    state.failStart = true;
     let message = "";
     await start().catch((error) => {
       message = error.message;
     });
     const { postgresPassword } = readJson(manifestPath(study)).secrets;
-    assert.match(message, /Step 4 failed: .*driver failed programming/);
+    assert.match(message, /Step 5 failed: .*driver failed programming/);
     assert.ok(!message.includes(postgresPassword), "the error text holds the password");
     assert.match(message, /POSTGRES_PASSWORD=<secret>/);
-    const run = state.calls.find((args) => args[0] === "run");
-    assert.ok(run.includes("POSTGRES_PASSWORD"), "the password goes by name");
-    assert.ok(!run.some((arg) => arg.includes(postgresPassword)));
+    const create = state.calls.find((args) => args[0] === "create");
+    assert.ok(create.includes("POSTGRES_PASSWORD"), "the password goes by name");
+    assert.ok(!create.some((arg) => arg.includes(postgresPassword)));
   });
 });
 
@@ -590,7 +598,10 @@ test("the guide's shell blocks run as written from a clean clone, and each build
     );
 
     const stopped = ok(stop);
-    assert.equal(stopped.match(/Removed the container first-change-build-\d/g)?.length, 2);
+    assert.equal(
+      stopped.match(/Removed the container \w{12}, and the build's database with it/g)?.length,
+      2,
+    );
     for (const key of ["OLD", "NEW"])
       assert.equal(readJson(path.join(sessions, NAME[key], MANIFEST_FILE)).stage, "stopped");
     const { containers, volumes } = readJson(stateFile);

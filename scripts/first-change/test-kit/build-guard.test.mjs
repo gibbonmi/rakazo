@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { LABEL, POSTGRES_IMAGE, TOKEN_LABEL, volumeName } from "./build-docker.mjs";
+import { LABEL, POSTGRES_IMAGE, TOKEN_LABEL } from "./build-docker.mjs";
 import {
   base,
   editManifest,
@@ -23,7 +23,7 @@ import {
   withStudy,
 } from "./build-fixture.test-support.mjs";
 import { CHECKS, COMMANDS } from "./build-guard.mjs";
-import { acquireLock, containerName, LOCK_FILE, MANIFEST_FILE } from "./build-manifest.mjs";
+import { acquireLock, LOCK_FILE, MANIFEST_FILE } from "./build-manifest.mjs";
 import { docker } from "./docker-stand-in.mjs";
 import { enableProjects, startBuild, stopBuild } from "./start-build.mjs";
 
@@ -36,7 +36,7 @@ const REFUSES = "refuses, nothing changed";
 const ALL_REFUSE = { start: REFUSES, stop: REFUSES, enable: REFUSES };
 const NO_LOCK = "enable runs while the app's own run holds the lock";
 const STOP_TOUCHES_DOCKER_ONLY =
-  "stop removes only the build's container and volume, and nothing in the folders or the checkout";
+  "stop removes only the build's container, with its database, and nothing in the folders or the checkout";
 const ALL_BUT_STOP = { start: REFUSES, stop: STOP_TOUCHES_DOCKER_ONLY, enable: REFUSES };
 
 const moveAway = (study, folder) =>
@@ -45,6 +45,8 @@ const relabel = (labels, label, value) => {
   if (value === undefined) delete labels[label];
   else labels[label] = value;
 };
+const labelledContainer = ({ state, study }, ...flags) =>
+  docker(state, ["create", "--label", `${LABEL}=${base(study)}`, ...flags, POSTGRES_IMAGE]);
 
 const ROWS = [
   {
@@ -81,8 +83,7 @@ const ROWS = [
   {
     check: "schemaValid",
     violation: "the manifest records a container id at stage worktree",
-    make: ({ study }) =>
-      editManifest(study, (manifest) => Object.assign(manifest, { stage: "worktree" })),
+    make: ({ study }) => editManifest(study, (manifest) => (manifest.stage = "worktree")),
     said: /its stage is worktree, but it records a container id/,
     ...ALL_REFUSE,
   },
@@ -205,17 +206,40 @@ const ROWS = [
   },
   {
     check: "noStrangers",
-    violation: "the build's container is renamed",
-    make: ({ state }) => Object.assign(state.containers[0], { Name: "/renamed" }),
-    said: /container \w{12}, named renamed, carries this build's label but not its name/,
+    violation: "another container carries the build's label",
+    make: (ctx) => labelledContainer(ctx),
+    said: /container \w{12} carries this build's label, and the manifest does not record it/,
+    ...ALL_REFUSE,
+  },
+  {
+    check: "noStrangers",
+    violation:
+      "the manifest is reset to stage worktree, with no container id, while the container stays",
+    make: ({ study }) =>
+      editManifest(study, (manifest) => {
+        manifest.stage = "worktree";
+        manifest.containerId = null;
+      }),
+    said: /container \w{12} carries this build's label, and the manifest does not record it/,
     ...ALL_REFUSE,
   },
   {
     check: "containerIdMatches",
-    violation: "the manifest records another container id",
-    make: ({ study }) =>
-      editManifest(study, (manifest) => Object.assign(manifest.container, { id: "2".repeat(64) })),
-    said: /Docker's container first-change-build-1-\w+ is \w{12}, but the manifest records 222222222222/,
+    violation: "a container named with the recorded id stands in for the removed one",
+    make: (ctx) => {
+      const { Id, Config } = ctx.state.containers[0];
+      docker(ctx.state, ["rm", "--force", "--volumes", Id]);
+      labelledContainer(
+        ctx,
+        "--name",
+        Id,
+        "--label",
+        `${TOKEN_LABEL}=${Config.Labels[TOKEN_LABEL]}`,
+        "-p",
+        "127.0.0.1:3252:5432",
+      );
+    },
+    said: /Docker answers for the recorded container \w{12} with another one/,
     ...ALL_REFUSE,
   },
   {
@@ -224,10 +248,10 @@ const ROWS = [
     make: ({ study }) =>
       editManifest(study, (manifest) => {
         manifest.stage = "creating-container";
-        manifest.container.id = null;
+        manifest.containerId = null;
       }),
-    said: /the manifest records none: an interrupted start may have made it\. Run the build's start command again to adopt it/,
-    start: "start adopts a container that carries both of the build's labels",
+    said: /the manifest records none: an interrupted start made it\. Run the build's start command again to adopt it/,
+    start: "start adopts the one container that carries the build's label and token",
     stop: REFUSES,
     enable: REFUSES,
   },
@@ -235,14 +259,14 @@ const ROWS = [
     check: "containerHasBothLabels",
     violation: "the container lacks the token label",
     make: ({ state }) => relabel(state.containers[0].Config.Labels, TOKEN_LABEL, undefined),
-    said: /container first-change-build-1-\w+ does not carry this build's token/,
+    said: /container \w{12} does not carry this build's token/,
     ...ALL_REFUSE,
   },
   {
     check: "containerHasBothLabels",
     violation: "the container carries another build's token",
     make: ({ state }) => relabel(state.containers[0].Config.Labels, TOKEN_LABEL, "0".repeat(64)),
-    said: /container first-change-build-1-\w+ does not carry this build's token/,
+    said: /container \w{12} does not carry this build's token/,
     ...ALL_REFUSE,
   },
   {
@@ -260,17 +284,13 @@ const ROWS = [
     ...ALL_REFUSE,
   },
   {
-    check: "volumeHasBothLabels",
-    violation: "the volume carries another build's token",
-    make: ({ state }) => relabel(state.volumes[0].Labels, TOKEN_LABEL, "0".repeat(64)),
-    said: /volume first-change-build-1-\w+-data does not carry this build's labels/,
-    ...ALL_REFUSE,
-  },
-  {
-    check: "volumeHasBothLabels",
-    violation: "the volume lacks the build label",
-    make: ({ state }) => relabel(state.volumes[0].Labels, LABEL, undefined),
-    said: /volume first-change-build-1-\w+-data does not carry this build's labels/,
+    check: "containerShape",
+    violation: "the container publishes the database on every address",
+    make: ({ state }) =>
+      (state.containers[0].HostConfig.PortBindings["5432/tcp"] = [
+        { HostIp: "0.0.0.0", HostPort: "3252" },
+      ]),
+    said: /publishes \[\{"HostIp":"0\.0\.0\.0","HostPort":"3252"\}\], not 127\.0\.0\.1:3252/,
     ...ALL_REFUSE,
   },
 ];
@@ -308,14 +328,6 @@ for (const row of ROWS)
       });
     });
 
-const foreignContainer = ({ state, study }, labels) =>
-  docker(state, [
-    "run",
-    "--name",
-    containerName(base(study), "build-1"),
-    ...Object.entries(labels).flatMap(([key, value]) => ["--label", `${key}=${value}`]),
-    POSTGRES_IMAGE,
-  ]);
 const hook =
   (script) =>
   ({ clone }) =>
@@ -369,33 +381,9 @@ const FIRST_START = [
   },
   {
     check: "noStrangers",
-    violation: "a container carries the build's label under another name",
-    make: ({ state, study }) =>
-      docker(state, [
-        "run",
-        "--name",
-        "other",
-        "--label",
-        `${LABEL}=${base(study)}`,
-        POSTGRES_IMAGE,
-      ]),
-    said: /named other, carries this build's label but not its name/,
-  },
-  {
-    check: "containerHasBothLabels",
-    violation: "a container with the build's name holds another build's token",
-    make: (ctx) =>
-      foreignContainer(ctx, { [LABEL]: base(ctx.study), [TOKEN_LABEL]: "0".repeat(64) }),
-    said: /does not carry this build's token, so the kit did not make it/,
-  },
-  {
-    check: "volumeHasBothLabels",
-    violation: "a volume with the build's name carries no label",
-    make: ({ state, study }) => {
-      const name = volumeName({ container: { name: containerName(base(study), "build-1") } });
-      docker(state, ["volume", "create", name]);
-    },
-    said: /-data does not carry this build's labels, so the kit did not make it/,
+    violation: "a container carries the build's label",
+    make: (ctx) => labelledContainer(ctx),
+    said: /carries this build's label, and the manifest does not record it/,
   },
 ];
 

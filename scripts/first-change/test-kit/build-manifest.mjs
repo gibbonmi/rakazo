@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   lstatSync,
@@ -30,7 +30,7 @@ export const STAGES = [
 const MANIFEST_KEYS = [
   "checkImage",
   "commit",
-  "container",
+  "containerId",
   "kit",
   "name",
   "ports",
@@ -123,11 +123,6 @@ export function buildPaths(base) {
   };
 }
 
-export function containerName(base, name) {
-  const digest = createHash("sha256").update(base).digest("hex").slice(0, 12);
-  return `first-change-${name}-${digest}`;
-}
-
 export function lockReason(manifest) {
   return `${KIT} ${manifest.token}`;
 }
@@ -188,7 +183,7 @@ export function portsProblems(ports) {
   return problems;
 }
 
-export function manifestProblems(manifest, base) {
+export function manifestProblems(manifest) {
   if (!manifest || typeof manifest !== "object" || Array.isArray(manifest))
     return ["it is not a JSON object"];
   const keys = Object.keys(manifest);
@@ -198,7 +193,8 @@ export function manifestProblems(manifest, base) {
   if (extra.length) problems.push(`it holds fields this kit never writes: ${extra.join(", ")}`);
   if (missing.length) problems.push(`it lacks ${missing.join(", ")}`);
   if (missing.length) return problems;
-  const { kit, name, ref, commit, ports, checkImage, container, stage, secrets, token } = manifest;
+  const { kit, name, ref, commit, ports, checkImage, containerId, stage, secrets, token } =
+    manifest;
   if (kit !== KIT) problems.push(`it was not written by ${KIT}`);
   if (!NAMES.includes(name)) problems.push(`its name is not one of ${NAMES.join(", ")}`);
   if (typeof ref !== "string" || ref === "") problems.push("its ref is empty");
@@ -206,18 +202,12 @@ export function manifestProblems(manifest, base) {
   if (portsProblems(ports).length) problems.push("its ports are not four distinct port numbers");
   if (typeof checkImage !== "string") problems.push("its check image is not text");
   if (!HEX_64.test(token)) problems.push("its token is not one the kit makes");
-  const expectedName = NAMES.includes(name) ? containerName(base, name) : null;
-  if (
-    !container ||
-    Object.keys(container).sort().join() !== "id,name" ||
-    container.name !== expectedName ||
-    !(container.id === null || HEX_64.test(container.id))
-  )
-    problems.push(`its container is not ${expectedName} with an id or none`);
+  if (!(containerId === null || HEX_64.test(containerId)))
+    problems.push("its container id is not a Docker container id");
   if (!STAGES.includes(stage)) problems.push(`its stage is not one of ${STAGES.join(", ")}`);
-  else if (container && stage === "container" && container.id === null)
+  else if (stage === "container" && containerId === null)
     problems.push("its stage is container, but it records no container id");
-  else if (container && STAGES.indexOf(stage) < STAGES.indexOf("container") && container.id)
+  else if (STAGES.indexOf(stage) < STAGES.indexOf("container") && containerId)
     problems.push(`its stage is ${stage}, but it records a container id`);
   if (
     !secrets ||
@@ -248,7 +238,7 @@ export function writeManifest(base, manifest) {
   renameSync(temporary, file);
 }
 
-export function newManifest(base, { name, ref, commit, ports, checkImage }) {
+export function newManifest({ name, ref, commit, ports, checkImage }) {
   const secrets = Object.fromEntries(
     SECRET_KEYS.map((key) => [key, randomBytes(32).toString("hex")]),
   );
@@ -261,7 +251,7 @@ export function newManifest(base, { name, ref, commit, ports, checkImage }) {
     ports,
     checkImage,
     token: randomBytes(32).toString("hex"),
-    container: { name: containerName(base, name), id: null },
+    containerId: null,
     stage: "new",
     secrets,
   };

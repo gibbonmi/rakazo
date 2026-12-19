@@ -1,13 +1,6 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import {
-  DATA_PATH,
-  dockerState,
-  LABEL,
-  POSTGRES_IMAGE,
-  TOKEN_LABEL,
-  volumeName,
-} from "./build-docker.mjs";
+import { dockerState, LABEL, POSTGRES_IMAGE, TOKEN_LABEL } from "./build-docker.mjs";
 import {
   acquireLock,
   buildPaths,
@@ -61,7 +54,7 @@ function schemaValid(build) {
     return [`${file} is not valid JSON. ${PUT_BACK}`];
   }
   rememberSecrets(manifest);
-  const problems = manifestProblems(manifest, build.base);
+  const problems = manifestProblems(manifest);
   if (problems.length)
     return [
       `${file} is not as this kit wrote it: ${problems.join("; ")}. Put back the file the kit wrote, or edit it back; until then the kit changes nothing here.`,
@@ -281,93 +274,61 @@ function dockerAnswers(build) {
 }
 
 function noStrangers(build) {
-  const { answered, labelledContainers = [], labelledVolumes = [] } = dockerOf(build);
+  const { answered, container, labelled = [] } = dockerOf(build);
   if (!answered) return [];
-  const { name } = build.manifest.container;
-  return [
-    ...labelledContainers
-      .map((line) => line.split(" "))
-      .filter(([, found]) => found !== name)
-      .map(
-        ([id, found]) =>
-          `container ${short(id)}, named ${found}, carries this build's label but not its name. See it: docker container inspect ${short(id)}`,
-      ),
-    ...labelledVolumes
-      .filter((found) => found !== volumeName(build.manifest))
-      .map(
-        (found) =>
-          `volume ${found} carries this build's label but not its name. See it: docker volume inspect ${found}`,
-      ),
-  ];
+  return labelled
+    .filter((id) => id !== container?.Id)
+    .map(
+      (id) =>
+        `container ${short(id)} carries this build's label, and the manifest does not record it. See it: docker container inspect ${short(id)}`,
+    );
 }
 
 function containerIdMatches(build) {
   const { container } = dockerOf(build);
   if (!container) return [];
-  const { name, id } = build.manifest.container;
+  const id = build.manifest.containerId;
   const see = `See it: docker container inspect ${short(container.Id)}`;
   if (id)
     return container.Id === id
       ? []
       : [
-          `Docker's container ${name} is ${short(container.Id)}, but the manifest records ${short(id)}. ${see}`,
+          `Docker answers for the recorded container ${short(id)} with another one, ${short(container.Id)}. ${see}`,
         ];
   if (build.command === "start") return [];
   return [
-    `Docker has a container ${name}, ${short(container.Id)}, and the manifest records none: an interrupted start may have made it. Run the build's start command again to adopt it, then --stop. ${see}`,
+    `container ${short(container.Id)} carries this build's label, and the manifest records none: an interrupted start made it. Run the build's start command again to adopt it, then --stop. ${see}`,
   ];
 }
 
 function containerHasBothLabels(build) {
   const { container } = dockerOf(build);
   if (!container) return [];
-  const { name } = build.manifest.container;
   const labels = container.Config?.Labels ?? {};
+  const name = `container ${short(container.Id)}`;
   const see = `See it: docker container inspect ${short(container.Id)}`;
   return [
     ...(labels[LABEL] === build.base
       ? []
-      : [`container ${name} does not carry the label ${LABEL}=${build.base}. ${see}`]),
+      : [`${name} does not carry the label ${LABEL}=${build.base}. ${see}`]),
     ...(labels[TOKEN_LABEL] === build.manifest.token
       ? []
-      : [
-          `container ${name} does not carry this build's token, so the kit did not make it. ${see}`,
-        ]),
+      : [`${name} does not carry this build's token, so the kit did not make it. ${see}`]),
   ];
 }
 
 function containerShape(build) {
   const { container } = dockerOf(build);
   if (!container) return [];
-  const { manifest } = build;
-  const { name } = manifest.container;
+  const { db } = build.manifest.ports;
+  const name = `container ${short(container.Id)}`;
   const problems = [];
-  if (container.Name !== `/${name}`)
-    problems.push(`container ${short(container.Id)} is named ${container.Name}, not ${name}`);
   if (container.Config?.Image !== POSTGRES_IMAGE)
-    problems.push(`container ${name} runs ${container.Config?.Image}, not ${POSTGRES_IMAGE}`);
+    problems.push(`${name} runs ${container.Config?.Image}, not ${POSTGRES_IMAGE}`);
   const binding = JSON.stringify(container.HostConfig?.PortBindings?.["5432/tcp"] ?? null);
-  const expected = JSON.stringify([{ HostIp: "127.0.0.1", HostPort: String(manifest.ports.db) }]);
-  if (binding !== expected)
-    problems.push(`container ${name} publishes ${binding}, not 127.0.0.1:${manifest.ports.db}`);
-  const mounts = (container.Mounts ?? []).map(
-    (mount) => `${mount.Type} ${mount.Name ?? mount.Source} at ${mount.Destination}`,
-  );
-  const want = `volume ${volumeName(manifest)} at ${DATA_PATH}`;
-  if (mounts.join() !== want)
-    problems.push(`container ${name} mounts ${mounts.join(", ") || "nothing"}, not only ${want}`);
+  if (binding !== JSON.stringify([{ HostIp: "127.0.0.1", HostPort: String(db) }]))
+    problems.push(`${name} publishes ${binding}, not 127.0.0.1:${db}`);
   return problems.map((line) => `${line}. See it: docker container inspect ${short(container.Id)}`);
-}
-
-function volumeHasBothLabels(build) {
-  const { volume } = dockerOf(build);
-  if (!volume) return [];
-  const labels = volume.Labels ?? {};
-  return labels[LABEL] === build.base && labels[TOKEN_LABEL] === build.manifest.token
-    ? []
-    : [
-        `volume ${volume.Name} does not carry this build's labels, so the kit did not make it. See it: docker volume inspect ${volume.Name}`,
-      ];
 }
 
 export const CHECKS = {
@@ -375,14 +336,7 @@ export const CHECKS = {
   lock: [takesTheLock],
   folders: [notALink, markerHasToken],
   checkout: [lockedWithToken, noTrackedEdit, noForbiddenEnvFile],
-  docker: [
-    dockerAnswers,
-    noStrangers,
-    containerIdMatches,
-    containerHasBothLabels,
-    containerShape,
-    volumeHasBothLabels,
-  ],
+  docker: [dockerAnswers, noStrangers, containerIdMatches, containerHasBothLabels, containerShape],
 };
 
 export const COMMANDS = {
