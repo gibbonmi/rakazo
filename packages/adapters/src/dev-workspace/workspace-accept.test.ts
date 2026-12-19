@@ -18,6 +18,7 @@ import {
   configHooksOffEnv,
   deleteAcceptedBranch,
   placeAcceptedBranch,
+  readAcceptedRefState,
 } from "./workspace-accept-git.js";
 import { captureWorkspaceSnapshot, ensureTaskWorktree } from "./workspace-git.js";
 import { commitFixture } from "./workspace-git.test-support.js";
@@ -294,6 +295,19 @@ describe("accepting a task change into the person's repository", () => {
     // Already gone, so there is nothing left to do.
     await deleteAcceptedBranch({ repoPath, ref, commit, candidateId: CANDIDATE_ID });
     expect(refs(repoPath)).toBe(before);
+  });
+
+  it("reads an accepted branch as present, unproven, moved or gone", async () => {
+    const { repoPath, head, candidate } = await setup();
+    const { commit, ref } = await accept(candidate);
+    const state = () => readAcceptedRefState({ repoPath, ref, commit, candidateId: CANDIDATE_ID });
+    expect(await state()).toBe("present");
+    git(repoPath, ["reflog", "expire", "--expire=all", ref]);
+    expect(await state()).toBe("unproven");
+    git(repoPath, ["update-ref", ref, head]);
+    expect(await state()).toBe("moved");
+    git(repoPath, ["update-ref", "-d", ref]);
+    expect(await state()).toBe("gone");
   });
 
   it("adopts and deletes only a branch it can prove it made", async () => {

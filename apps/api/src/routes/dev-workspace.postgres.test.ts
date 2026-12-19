@@ -2031,7 +2031,7 @@ describePostgres(
       const detail = await client.devWorkspace.tasks.get({ taskId: task.id });
       expect(detail.activeCandidate).toMatchObject({
         acceptedRef: `${branch}-2`,
-        acceptedRefState: "moved",
+        acceptedRefState: "unproven",
       });
     });
   },

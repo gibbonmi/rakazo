@@ -7,6 +7,7 @@ import { lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { DevTaskCandidate } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import { execGit } from "./workspace-git.js";
 import { safeGitArgs, safeGitEnv } from "./workspace-security.js";
@@ -330,19 +331,17 @@ async function firstFreeBranchName(repoPath: string, names: string[]): Promise<s
   return null;
 }
 
-type AcceptedBranchState = "ours" | "gone" | "moved" | "unproven";
-
 /**
  * Whether `ref` is the branch accepting this candidate made: a direct ref at `commit` whose
  * reflog holds one entry, its creation at `commit` with the candidate's receipt. Deleting a
  * branch deletes its reflog, so a branch recreated by anyone else never carries the receipt.
  */
-async function inspectAcceptedBranch(input: {
+export async function readAcceptedRefState(input: {
   repoPath: string;
   ref: string;
   commit: string;
   candidateId: string;
-}): Promise<AcceptedBranchState> {
+}): Promise<NonNullable<DevTaskCandidate["acceptedRefState"]>> {
   const { repoPath, ref, commit } = input;
   const found = (await readBranches(repoPath)).find((branch) => branch.name === ref);
   if (!found) return (await refExists(repoPath, ref)) ? "moved" : "gone";
@@ -356,18 +355,7 @@ async function inspectAcceptedBranch(input: {
   // Past the oldest entry Git answers with that entry's old value, unless it created the ref.
   return (await gitSucceeds(repoPath, ["rev-parse", "--verify", "-q", `${ref}@{1}`]))
     ? "unproven"
-    : "ours";
-}
-
-/** What the repository holds now for an accepted branch, as the task detail reports it. */
-export async function readAcceptedRefState(input: {
-  repoPath: string;
-  ref: string;
-  commit: string;
-  candidateId: string;
-}): Promise<"present" | "moved" | "gone"> {
-  const state = await inspectAcceptedBranch(input);
-  return state === "ours" ? "present" : state === "gone" ? "gone" : "moved";
+    : "present";
 }
 
 /**
@@ -454,8 +442,8 @@ export async function placeAcceptedBranch(input: {
   let ref = input.ref;
   for (;;) {
     if (ref) {
-      const state = await inspectAcceptedBranch({ ...input, ref });
-      if (state === "ours") return ref;
+      const state = await readAcceptedRefState({ ...input, ref });
+      if (state === "present") return ref;
       if (state === "gone" && (await firstFreeBranchName(input.repoPath, [ref])) === ref) {
         input.signal?.throwIfAborted();
         if (await createBranch({ ...input, ref })) return ref;
@@ -487,7 +475,7 @@ export async function deleteAcceptedBranch(input: {
       "CONFLICT",
       `Branch "${branch}" has moved since it was accepted, so it was left in place. Delete it yourself if you no longer want it, then undo again.`,
     );
-  const state = await inspectAcceptedBranch(input);
+  const state = await readAcceptedRefState(input);
   if (state === "gone") return;
   if (state === "moved") throw moved();
   if (state === "unproven") {
@@ -513,7 +501,7 @@ export async function deleteAcceptedBranch(input: {
       extraEnv: await configHooksOffEnv(input.repoPath),
     });
   } catch (error) {
-    if ((await inspectAcceptedBranch(input)) === "gone") return;
+    if ((await readAcceptedRefState(input)) === "gone") return;
     if (gitRefused(error)) throw moved();
     throw error;
   }
