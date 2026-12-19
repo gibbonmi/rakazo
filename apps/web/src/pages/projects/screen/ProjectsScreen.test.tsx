@@ -354,7 +354,7 @@ describe("The Projects frame", () => {
     expect(taskRow(sampleTaskDetail.title).querySelector('[aria-label="Your turn"]')).toBeNull();
   });
 
-  it("moves a task's mark when the server signals that a run changed", async () => {
+  it("moves the mark of a task you are not looking at with one list read when a run changes", async () => {
     serveTasks({ ...sampleTaskDetail, phase: "working" }, formatTask);
     await open();
     await openTask(formatTask.title);
@@ -362,8 +362,10 @@ describe("The Projects frame", () => {
       taskRow(sampleTaskDetail.title).querySelector('[aria-label="Agent working"]'),
     ).toBeTruthy();
 
+    const reads = sentTo("devWorkspace/tasks/list").length;
     serveTasks({ ...sampleTaskDetail, phase: "changed" }, formatTask);
     await signal("runs");
+    expect(sentTo("devWorkspace/tasks/list")).toHaveLength(reads + 1);
     expect(
       taskRow(sampleTaskDetail.title).querySelector('[aria-label="Agent working"]'),
     ).toBeNull();
