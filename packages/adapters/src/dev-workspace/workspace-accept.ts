@@ -123,7 +123,8 @@ async function changeAcceptance(
       }
       return false;
     }
-    // Bound before anything is decided, so a refused call is not acted on when replayed either.
+    // Bound before accept or undo decides, so a call they refuse stays refused when replayed. A
+    // refusal above this line binds nothing.
     writeAcceptReceipt(receiptsPath, input.operationKey, { candidateId: candidate.id, action });
     const save: AcceptanceChange["save"] = async (data, expected) => {
       lease.signal.throwIfAborted();

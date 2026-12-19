@@ -160,14 +160,19 @@ export const DevTaskCandidateSchema = z.object({
   summary: z.string().nullable(),
   operationKey: z.string().nullable(),
   artifactId: Id.nullable(),
+  /** The one branch name this change owns, recorded at its first accept and kept for good. */
   acceptedRef: z.string().nullable().default(null),
   acceptedCommit: z.string().nullable().default(null),
-  /** Null with a ref and commit: accepting began and made this branch, but did not finish. */
+  /**
+   * When a branch not made for another change was found at the name; cleared by undo. Null beside
+   * a ref while such a branch is there but not yet recorded, which says nothing about who made it.
+   */
   acceptedAt: z.string().nullable().default(null),
   /**
    * Read from the repository on the task detail. "present": the branch is at the commit and its
-   * history proves accept made it. "unproven": it is at the commit, but its history no longer
-   * proves that. "moved": it holds another commit. "gone": no such branch.
+   * history proves accept made it. "unproven": it is at the commit, but its history does not
+   * show that. "moved": it holds another commit, is a symbolic ref, or changed after accept made
+   * it. "gone": no such branch.
    */
   acceptedRefState: z.enum(["present", "unproven", "moved", "gone"]).nullable().default(null),
   createdAt: z.string(),

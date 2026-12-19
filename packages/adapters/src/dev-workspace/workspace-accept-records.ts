@@ -50,7 +50,7 @@ export async function settlePendingAcceptances(
   if (changed) await deps.events?.publishSpaceChange?.(task.spaceId, "projects");
 }
 
-/** For a task read: a writer busy with the task settles pending acceptances itself. */
+/** For a task read: settles only while no writer holds the task, else leaves it to a later read. */
 export async function settlePendingAcceptancesIfIdle(
   deps: DevWorkspaceDeps,
   task: AuthorizedDevTask,

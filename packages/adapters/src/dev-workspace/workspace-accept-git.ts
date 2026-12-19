@@ -17,9 +17,9 @@ const execFileAsync = promisify(execFile);
 const BRANCH_NAMESPACE = "refs/heads/rakazo";
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
 
-/** The reserved domain keeps personal data out of history. */
+/** The reserved domain keeps an email address out of history; the bot's name still goes in. */
 function acceptedCommitIdentity(botName: string): { name: string; email: string } {
-  // Git refuses a name made of punctuation only.
+  // Stricter than Git, which refuses a name that is empty or only spaces, angle brackets and such.
   const name = /[\p{L}\p{N}]/u.test(botName) ? botName : "Rakazo agent";
   return { name, email: "bot@rakazo.invalid" };
 }
@@ -290,10 +290,10 @@ async function rebaseOrBisectInProgress(repoPath: string): Promise<boolean> {
 }
 
 /**
- * What the candidate's one name holds, judged by the oldest log entry, where accept's receipt goes.
- * "present": a direct ref at `commit` logged only by this candidate's receipt, made from nothing.
- * "moved": that receipt, then anything else differs. "unproven": no receipt, at `commit`; else
- * "moved". "foreign": another candidate's receipt. "gone": not listed. Trusts the local log.
+ * What the candidate's name holds, judged first by its oldest log entry, where accept writes its
+ * receipt. "present": a direct ref at `commit` whose only entry is this candidate's receipt,
+ * creating it. "foreign": another candidate's receipt. "unproven": no receipt, at `commit`.
+ * "moved": anything else listed. "gone": not listed. The log is taken as the repository keeps it.
  */
 export async function readAcceptedBranch(input: {
   repoPath: string;

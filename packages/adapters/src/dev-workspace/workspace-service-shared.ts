@@ -348,7 +348,7 @@ export function mapCandidate(row: {
     summary: row.summary,
     operationKey: row.operationKey,
     artifactId: row.artifactId,
-    // An acceptance without a time is still pending: its branch may not exist yet.
+    // Without a time the change is not accepted: its branch may not exist yet, or was undone.
     acceptedRef: row.acceptedAt ? row.acceptedRef : null,
     acceptedCommit: row.acceptedAt ? row.acceptedCommit : null,
     acceptedAt: row.acceptedAt?.toISOString() ?? null,
