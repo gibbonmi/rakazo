@@ -66,7 +66,6 @@ test("a first change goes from an empty app to the engineer's repository", async
   await expect(page).not.toHaveURL(/\/app\/projects/);
   await page.getByRole("link", { name: "Projects", exact: true }).click();
 
-  // One click opens the repository with its defaults: the same as a click on its row in the rail.
   await clickAndWaitForRpc(page, openRepository, "devWorkspace/projects/create");
   await expect(page.getByText(`Create your first task in ${repository.name}`)).toBeVisible();
   await capture(page, testInfo, "05-project-without-tasks");

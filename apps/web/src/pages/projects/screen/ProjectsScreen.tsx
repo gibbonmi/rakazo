@@ -99,7 +99,6 @@ export function ProjectsScreen() {
     !loadError &&
     (data.projects.isPending || (data.tasks.isPending && !data.tasks.error));
   const capabilities = data.capabilities.data;
-  // Only the command that lets a Space use workspaces needs to name it.
   const spaces = useQuery({
     ...queries.spaces.list.queryOptions(),
     enabled: capabilities?.spaceAllowed === false,
