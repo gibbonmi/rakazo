@@ -108,6 +108,9 @@ const SAFE_GIT_CONFIG_ARGS: readonly string[] = [
   "submodule.recurse=false",
   "-c",
   "protocol.ext.allow=never",
+  // Temporary indexes would otherwise leave sharedindex.* files in the person's .git.
+  "-c",
+  "core.splitIndex=false",
 ];
 
 const SHELL_METACHAR_PATTERN = /[;&|$`()><\r\n"'\\*?[\]{}~]/;
@@ -125,6 +128,8 @@ export function safeGitEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
     GIT_PAGER: "cat",
     GIT_ASKPASS: "true",
     GIT_LFS_SKIP_SMUDGE: "1",
+    // Read the history that is really there: a replacement object could hide files from review.
+    GIT_NO_REPLACE_OBJECTS: "1",
     ...(extra ?? {}),
   };
 }

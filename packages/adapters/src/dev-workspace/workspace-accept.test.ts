@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -216,6 +217,38 @@ describe("accepting a task change into the person's repository", () => {
     await expect(undo()).rejects.toThrow(`Branch "rakazo/${SLUG}" has moved`);
     expect(git(repoPath, ["rev-parse", ref])).toBe(theirs);
     expect(git(repoPath, ["rev-parse", "HEAD"])).toBe(head);
+  });
+
+  it("reviews and commits the history that is there, whatever replacement objects say", async () => {
+    const { repoPath, worktree, head, candidate } = await setup((tree) =>
+      writeFileSync(path.join(tree, "hello.txt"), "hello\n"),
+    );
+    writeFileSync(path.join(repoPath, "run.sh"), "echo a local change\n");
+    git(repoPath, ["commit", "-qam", "edited history"]);
+    git(repoPath, ["replace", head, "HEAD"]);
+    writeFileSync(path.join(worktree, "run.sh"), "echo a local change\n");
+    const snapshot = await captureWorkspaceSnapshot({ worktreePath: worktree, baseCommit: head });
+
+    const { commit } = await accept({ ...candidate, ...snapshot });
+    const real = (...args: string[]) => git(repoPath, ["--no-replace-objects", ...args]);
+    expect(real("rev-parse", `${commit}^`)).toBe(head);
+    expect(real("diff", "--name-only", head, commit).split("\n")).toEqual(
+      snapshot.changedFiles.map((file) => file.path).sort(),
+    );
+  });
+
+  it("leaves no shared index file in the person's .git", async () => {
+    const { repoPath, worktree, head, candidate } = await setup();
+    git(repoPath, ["config", "core.splitIndex", "true"]);
+    const sharedIndexes = () =>
+      readdirSync(path.join(repoPath, ".git"), { recursive: true, encoding: "utf8" }).filter(
+        (name) => path.basename(name).startsWith("sharedindex."),
+      );
+    const before = sharedIndexes();
+
+    await captureWorkspaceSnapshot({ worktreePath: worktree, baseCommit: head });
+    await accept(candidate);
+    expect(sharedIndexes()).toEqual(before);
   });
 
   it("runs no hook from the person's repository", async () => {
