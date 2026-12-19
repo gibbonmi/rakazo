@@ -3,7 +3,7 @@
 import { i18n } from "@lingui/core";
 import { I18nProvider } from "@lingui/react";
 import type { DevProject, DevTaskDetail, ThreadSnapshot } from "@rakazo/contracts";
-import { flush } from "@rakazo/core/test-async";
+import { deferred, flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -450,6 +450,24 @@ describe("The Projects frame", () => {
     expect(repository("sample-repo")).toBeTruthy();
     expect(address).toBe("/app/projects/proj-1");
     expect(host.textContent).toContain("Create your first task in sample-repo");
+  });
+
+  it("stays in the repository you moved to when an earlier open finishes, and lists the opened one", async () => {
+    answer("devWorkspace/projects/list", [secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    const opened = deferred<DevProject>();
+    answer("devWorkspace/projects/create", () => opened.promise);
+    await open("/app/projects");
+
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    await act(async () => opened.resolve(sampleProject));
+    await settle();
+
+    expect(address).toBe("/app/projects/proj-2");
+    expect(host.textContent).toContain("Create your first task in second-repo");
+    expect(control("Preferences", repository("sample-repo"))).toBeTruthy();
   });
 
   it("opens a repository whose folder name is longer than a project name may be", async () => {
