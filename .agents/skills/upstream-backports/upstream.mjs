@@ -13,7 +13,7 @@ function assertSha(value) {
   if (!/^[0-9a-f]{40}$/.test(value)) throw new Error("Expected a full commit SHA.");
 }
 
-function mainTip(remote) {
+function mainTip(remote, source) {
   const [sha] = git("ls-remote", "--exit-code", remote, "refs/heads/main").split("\t");
   assertSha(sha);
   git(
@@ -23,7 +23,7 @@ function mainTip(remote) {
     "--no-recurse-submodules",
     "--no-write-fetch-head",
     remote,
-    sha,
+    `+${sha}:refs/upstream-backports/${source}`,
   );
   return sha;
 }
@@ -54,7 +54,9 @@ function changes(base, tip) {
   );
   const landed = new Set(
     Array.from(
-      history.matchAll(/^Backport elie222\/rakazo#\d+ \(([0-9a-f]{40})\)\.$/gm),
+      history.matchAll(
+        /^[ \t]*(?:[-*] )?Backport elie222\/rakazo#\d+ \(([0-9a-f]{40})\)\.?[ \t]*$/gm,
+      ),
       (match) => match[1],
     ),
   );
@@ -104,8 +106,8 @@ function check(base, tip, picks) {
 function main([command, base, tip, ...picks]) {
   if (command === "scan" && base && !tip) {
     verifyOrigin(base);
-    const forkTip = mainTip("origin");
-    const upstreamTip = mainTip(`https://github.com/${upstream}.git`);
+    const forkTip = mainTip("origin", "fork");
+    const upstreamTip = mainTip(`https://github.com/${upstream}.git`, "upstream");
     const commits = changes(forkTip, upstreamTip);
     console.log(`Fork ${base} ${forkTip}\nUpstream ${upstream} ${upstreamTip}`);
     const [forkOnly, upstreamOnly] = git(
