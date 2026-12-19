@@ -27,7 +27,8 @@ import {
 import { writeComposerDraft } from "../../../lib/composer/composer-draft";
 import { ProjectsScreen } from "./ProjectsScreen";
 
-// The real frame, rail, thread and inspector over a fake server: only the network is replaced.
+// The real frame, rail, thread and inspector over a fake server. jsdom lacks matchMedia and
+// scrollIntoView, so those two are stubbed as well.
 
 type Input = Record<string, unknown>;
 type Read = (input: Input) => unknown;
@@ -38,14 +39,12 @@ let failures: Record<string, number>;
 let events: unknown[];
 let signals: ReadableStreamDefaultController<Uint8Array> | null;
 
-/** The inputs the screen sent to one procedure, oldest first. */
 const sentTo = (path: string) => sent[path] ?? [];
 
 function answer(path: string, read: Read | unknown) {
   reads[path] = typeof read === "function" ? (read as Read) : () => read;
 }
 
-/** The next call to this procedure fails as a dropped connection does. */
 function dropNext(path: string) {
   failures[path] = (failures[path] ?? 0) + 1;
 }
@@ -70,7 +69,6 @@ function openStream(
   );
 }
 
-/** The server's content-free signal that reads of this kind may have changed. */
 async function signal(type: string) {
   signals?.enqueue(streamed({ type }));
   await settle();
@@ -232,7 +230,6 @@ const all = <T extends Element = HTMLElement>(
   within: ParentNode = document.body,
 ) => [...within.querySelectorAll<T>(selector)];
 
-/** A button or menu item by its words, or by the name an icon-only control carries. */
 function control(name: string, within: ParentNode = document.body) {
   return all('button, [role="menuitem"]', within).find(
     (item) => item.getAttribute("aria-label") === name || item.textContent?.includes(name),
@@ -248,7 +245,6 @@ const clickTab = (label: string) =>
     `tab ${label}`,
   );
 
-/** Runs the named check from its row on the Checks tab. */
 const runCheck = (name: string) =>
   press(
     all("button").find(
@@ -292,7 +288,6 @@ const secondProject: DevProject = {
   preferences: [],
 };
 
-/** A second task in the sample repository. */
 const formatTask: DevTaskDetail = {
   ...sampleTaskDetail,
   id: "task-2",

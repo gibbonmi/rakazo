@@ -15,15 +15,12 @@ import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useSave, useSpaceQueries } from "../../../lib/query/query";
 
-/** The rules one repository's tasks share, opened from its rail row. */
 export function ProjectPreferences({
   project,
   onClose,
-  onUpdated,
 }: {
   project: DevProject;
   onClose: () => void;
-  onUpdated: () => void;
 }) {
   const { t } = useLingui();
   const queries = useSpaceQueries();
@@ -35,7 +32,6 @@ export function ProjectPreferences({
       await client.devWorkspace.projects.promotePreference(input);
       setPreferenceName("");
       setPreferenceRule("");
-      onUpdated();
     },
     stale: [queries.devWorkspace.projects.list.key(), queries.devWorkspace.tasks.get.key()],
     onSaved: () => toast.success(t`Preference saved to project`),
@@ -45,7 +41,6 @@ export function ProjectPreferences({
   const removePreference = useSave({
     save: async (input: { projectId: string; preferenceId: string }, client) => {
       await client.devWorkspace.projects.removePreference(input);
-      onUpdated();
     },
     stale: [queries.devWorkspace.projects.list.key(), queries.devWorkspace.tasks.get.key()],
     onSaved: () => toast.success(t`Preference removed`),

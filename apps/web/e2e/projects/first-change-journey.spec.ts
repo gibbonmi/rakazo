@@ -62,7 +62,6 @@ test("a first change goes from an empty app to the engineer's repository", async
   await expect(page.getByText("Chief").first()).toBeVisible();
   await capture(page, testInfo, "02-home-with-projects-enabled");
 
-  // With the lab on, opening the app starts on Projects, and the chats stay one click away.
   await page.goto("/");
   await expect(page).toHaveURL(/\/app\/projects$/);
   await expect(page.getByText("Open an authorized project", { exact: true })).toBeVisible();

@@ -6,10 +6,8 @@ import { formatTaskModelLabel, useProjectLabels } from "../project-labels";
 import { TaskThreadPane } from "../TaskThreadPane";
 import { TaskWorkspaceInspector } from "../TaskWorkspaceInspector";
 
-/** Which column a narrow screen shows: the rail, the conversation or the review. */
 export type NarrowPane = "tasks" | "chat" | "review";
 
-/** The open task inside the Projects frame: its conversation beside its workspace. */
 export function TaskPanes({
   task,
   activePane,

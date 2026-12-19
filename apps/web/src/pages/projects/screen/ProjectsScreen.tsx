@@ -50,13 +50,11 @@ function taskDetailToSummary(detail: DevTaskDetail): DevTaskSummary {
   return summary;
 }
 
-/** Puts a just-created record first in a cached list, ahead of the server's next answer. */
 function addFirst<T extends { id: string }>(list: T[] | undefined, item: T): T[] {
   if (!list) return [item];
   return list.some((existing) => existing.id === item.id) ? list : [item, ...list];
 }
 
-/** The Projects frame: the rail of repositories and tasks, and the open task beside it. */
 export function ProjectsScreen() {
   const { t } = useLingui();
   const navigate = useNavigate();
@@ -80,7 +78,7 @@ export function ProjectsScreen() {
   const project = projectId ? projects.find((item) => item.id === projectId) : projects[0];
   const summary = tasks.find((item) => item.id === taskId && item.projectId === projectId);
 
-  // The address names the open task, so a bare address moves on to the newest one.
+  // The address names the open task, so a bare address moves on to the first one the server lists.
   const newest = taskId
     ? undefined
     : tasks.find((item) => !projectId || item.projectId === projectId);
@@ -252,9 +250,7 @@ export function ProjectsScreen() {
           onShowPreferences={setPreferencesProjectId}
           onOpenProject={blocked ? undefined : () => setOpenProjectOpen(true)}
         />
-        <main
-          className={`${pane === "tasks" ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 lg:flex`}
-        >
+        <main className={`${pane === "tasks" ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 lg:flex`}>
           {centre()}
         </main>
       </div>
@@ -267,7 +263,6 @@ export function ProjectsScreen() {
           const key = queries.devWorkspace.projects.list.queryKey({ input: {} });
           queryClient.setQueryData<DevProject[]>(key, (current) => addFirst(current, created));
           setActivePane("tasks");
-          data.refresh();
           void navigate(`/app/projects/${created.id}`);
         }}
       />
@@ -292,7 +287,6 @@ export function ProjectsScreen() {
             });
             queryClient.setQueryData<DevTaskDetail>(detailKey, created);
             setActivePane("chat");
-            data.refresh();
             void navigate(taskPath(created.projectId, created.id));
           }}
         />
@@ -303,7 +297,6 @@ export function ProjectsScreen() {
           key={preferencesProject.id}
           project={preferencesProject}
           onClose={() => setPreferencesProjectId(null)}
-          onUpdated={data.refresh}
         />
       ) : null}
     </div>
@@ -326,7 +319,6 @@ function Problem({ tone, children }: { tone: "error" | "warning"; children: Reac
   );
 }
 
-/** The one thing to do before there is a task to show. */
 function Start({ title, children }: { title: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-1 items-center justify-center p-6">

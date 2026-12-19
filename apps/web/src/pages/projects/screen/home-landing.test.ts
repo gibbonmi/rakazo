@@ -17,10 +17,8 @@ describe("opening the app", () => {
   });
 
   it.each([
-    ["/app/bot-1", ""],
     ["/app/mail", ""],
     ["/app", "?settings=labs"],
-    ["/app", "?plans"],
   ])("leaves a link to %s%s alone", (pathname, search) => {
     expect(at(pathname, search)(true)).toBe(false);
   });

@@ -49,7 +49,6 @@ function TaskRow({
   );
 }
 
-/** Repositories and their tasks as one tree, like an editor's source-control view. */
 export function ProjectsRail({
   repositories,
   selectedTaskId,
