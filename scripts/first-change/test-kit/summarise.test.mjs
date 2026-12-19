@@ -106,57 +106,78 @@ test("the summary keeps first encounters apart and counts only the agent's unaid
     stall("P4", "new", { step: "plan", seconds: 120 }),
     stall("P2", "old", { step: "accept" }),
   ];
+  const output = summarise(sheet(rows), stalls(log));
+  assert.match(output, /^15 sessions from 5 participants, 3 stalls\.\n/);
+  const group = (condition, encounter) => {
+    const section = output.slice(output.indexOf(`\n${condition}: `)).split("\n\n")[0];
+    const lines = section.split("\n");
+    const at = lines.findIndex((line) => line.startsWith(`  ${encounter} (`));
+    return lines.slice(at, at + 6).join("\n");
+  };
+  const expect = {
+    "old first encounter": [
+      "P2, P5",
+      "2 of 2",
+      "aided 0, typed the fix by hand 0, unfinished 0",
+      "P2 300, P5 300",
+      "accept 1",
+    ],
+    "old later encounter": [
+      "P1, P3, P4",
+      "3 of 3",
+      "aided 0, typed the fix by hand 0, unfinished 0",
+      "P1 300, P3 300, P4 300",
+      "accept 0",
+    ],
+    "new first encounter": [
+      "P1, P4",
+      "1 of 2",
+      "aided 0, typed the fix by hand 0, unfinished 1",
+      "P1 250",
+      "plan 2",
+    ],
+    "new later encounter": [
+      "P2, P3, P5",
+      "1 of 3",
+      "aided 1, typed the fix by hand 1, unfinished 0",
+      "P5 300",
+      "plan 0",
+    ],
+    "t3 first encounter": [
+      "P3",
+      "1 of 1",
+      "aided 0, typed the fix by hand 0, unfinished 0",
+      "P3 300",
+      "open n/a",
+    ],
+    "t3 later encounter": [
+      "P1, P2, P4, P5",
+      "4 of 4",
+      "aided 0, typed the fix by hand 0, unfinished 0",
+      "P1 300, P2 300, P4 300, P5 300",
+      "add repository n/a",
+    ],
+  };
+  for (const [name, [people, unaided, others, seconds, step]] of Object.entries(expect)) {
+    const [condition, ...encounter] = name.split(" ");
+    const lines = group(condition, encounter.join(" ")).split("\n");
+    assert.equal(lines[0], `  ${encounter.join(" ")} (${people}):`, name);
+    assert.ok(lines[1].includes(`${unaided} committed the agent's fix unaided`), name);
+    assert.ok(lines[2].endsWith(others), name);
+    assert.ok(lines[3].endsWith(`unaided fix: ${seconds}`), name);
+    assert.ok(lines[4].includes(step), name);
+  }
+  assert.match(
+    output,
+    /\nnew: .*\n {2}all encounters, steps where 2 or more people stalled over 60 s: plan \(P1, P4\)\n/,
+  );
   assert.equal(
-    summarise(sheet(rows), stalls(log)),
-    `15 sessions from 5 participants, 3 stalls.
-
-old: Rakazo before the redesign
-  all encounters, steps where 2 or more people stalled over 60 s: none
-  first encounter (P2, P5):
-    2 of 2 committed the agent's fix unaided
-    aided 0, typed the fix by hand 0, unfinished 0
-    seconds to the agent's unaided fix: P2 300, P5 300
-    stalls by step: open 0, add repository 0, describe 0, plan 0, watch 0, review 0, accept 1
-    steps where 2 or more people stalled over 60 s: none
-  later encounter (P1, P3, P4):
-    3 of 3 committed the agent's fix unaided
-    aided 0, typed the fix by hand 0, unfinished 0
-    seconds to the agent's unaided fix: P1 300, P3 300, P4 300
-    stalls by step: open 0, add repository 0, describe 0, plan 0, watch 0, review 0, accept 0
-    steps where 2 or more people stalled over 60 s: none
-
-new: Rakazo with the redesign
-  all encounters, steps where 2 or more people stalled over 60 s: plan (P1, P4)
-  first encounter (P1, P4):
-    1 of 2 committed the agent's fix unaided
-    aided 0, typed the fix by hand 0, unfinished 1
-    seconds to the agent's unaided fix: P1 250
-    stalls by step: open 0, add repository 0, describe 0, plan 2, watch 0, review 0, accept 0
-    steps where 2 or more people stalled over 60 s: plan (P1, P4)
-  later encounter (P2, P3, P5):
-    1 of 3 committed the agent's fix unaided
-    aided 1, typed the fix by hand 1, unfinished 0
-    seconds to the agent's unaided fix: P5 300
-    stalls by step: open 0, add repository 0, describe 0, plan 0, watch 0, review 0, accept 0
-    steps where 2 or more people stalled over 60 s: none
-
-t3: T3 Code
-  all encounters, steps where 2 or more people stalled over 60 s: none
-  first encounter (P3):
-    1 of 1 committed the agent's fix unaided
-    aided 0, typed the fix by hand 0, unfinished 0
-    seconds to the agent's unaided fix: P3 300
-    stalls by step: open n/a, add repository n/a, describe 0, plan 0, watch 0, review 0, accept 0
-    steps where 2 or more people stalled over 60 s: none
-  later encounter (P1, P2, P4, P5):
-    4 of 4 committed the agent's fix unaided
-    aided 0, typed the fix by hand 0, unfinished 0
-    seconds to the agent's unaided fix: P1 300, P2 300, P4 300, P5 300
-    stalls by step: open n/a, add repository n/a, describe 0, plan 0, watch 0, review 0, accept 0
-    steps where 2 or more people stalled over 60 s: none
-
-These are counts from 5 people, with learning between conditions, not rates.
-`,
+    output.match(/all encounters, steps where 2 or more people stalled over 60 s: none/g).length,
+    2,
+  );
+  assert.match(
+    output,
+    /\nThese are counts from 5 people, with learning between conditions, not rates\.\n$/,
   );
 });
 

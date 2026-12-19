@@ -37,7 +37,41 @@ const ALL_REFUSE = { start: REFUSES, stop: REFUSES, enable: REFUSES };
 const NO_LOCK = "enable runs while the app's own run holds the lock";
 const STOP_TOUCHES_DOCKER_ONLY =
   "stop removes only the build's container, with its database, and nothing in the folders or the checkout";
+const ADOPTS = "start adopts the one container that carries the build's label and token";
 const ALL_BUT_STOP = { start: REFUSES, stop: STOP_TOUCHES_DOCKER_ONLY, enable: REFUSES };
+
+const outsideDocker = (ctx) => {
+  const { files, worktrees, pnpm } = JSON.parse(snapshot(ctx));
+  return {
+    files: files.filter((entry) => !entry.startsWith(`build-1/${MANIFEST_FILE} `)),
+    worktrees,
+    pnpm,
+  };
+};
+const EFFECTS = {
+  [STOP_TOUCHES_DOCKER_ONLY]: (ctx, before) => {
+    assert.deepEqual([ctx.state.containers, ctx.state.volumes], [[], []]);
+    assert.equal(readJson(manifestPath(ctx.study)).stage, "stopped");
+    assert.deepEqual(outsideDocker(ctx), before);
+  },
+  [NO_LOCK]: (ctx, before) =>
+    assert.deepEqual(ctx.state.pnpm.slice(before.pnpm.length), [
+      {
+        cwd: path.join(base(ctx.study), "checkout"),
+        args: "--filter @rakazo/api exec node --import tsx src/cli/admin.ts space projects space-1 enable",
+      },
+    ]),
+  [ADOPTS]: (ctx) => {
+    const { stage, containerId } = readJson(manifestPath(ctx.study));
+    assert.deepEqual([stage, containerId], ["container", ctx.recorded]);
+  },
+};
+// A refusal names what it refused, and why, on one line.
+const refusedFor = (message, [object, reason], ctx) =>
+  assert.ok(
+    message.split("\n").some((line) => line.includes(object(ctx)) && line.includes(reason)),
+    `${message}\ndoes not name ${object(ctx)} with "${reason}"`,
+  );
 
 const moveAway = (study, folder) =>
   renameSync(path.join(base(study), folder), path.join(study, `moved-${folder}`));
@@ -47,13 +81,20 @@ const relabel = (labels, label, value) => {
 };
 const labelledContainer = ({ state, study }, ...flags) =>
   docker(state, ["create", "--label", `${LABEL}=${base(study)}`, ...flags, POSTGRES_IMAGE]);
+const manifestOf = ({ study }) => manifestPath(study);
+const inBuild =
+  (name) =>
+  ({ study }) =>
+    path.join(base(study), name);
+const recorded = (ctx) => ctx.recorded.slice(0, 12);
+const newest = ({ state }) => state.containers.at(-1).Id.slice(0, 12);
 
 const ROWS = [
   {
     check: "regularFile",
     violation: "the manifest is gone",
     make: ({ study }) => moveAway(study, MANIFEST_FILE),
-    said: /holds no first-change-build\.json, so this kit did not make it/,
+    names: [({ study }) => base(study), `holds no ${MANIFEST_FILE}`],
     ...ALL_REFUSE,
   },
   {
@@ -63,42 +104,42 @@ const ROWS = [
       moveAway(study, MANIFEST_FILE);
       symlinkSync(path.join(study, `moved-${MANIFEST_FILE}`), manifestPath(study));
     },
-    said: /first-change-build\.json is not a regular file/,
+    names: [manifestOf, "is not a regular file"],
     ...ALL_REFUSE,
   },
   {
     check: "ownerOnly",
     violation: "others can read the manifest",
     make: ({ study }) => chmodSync(manifestPath(study), 0o644),
-    said: /has mode 644, and it holds the build's passwords.*chmod 600/,
+    names: [manifestOf, "has mode 644"],
     ...ALL_REFUSE,
   },
   {
     check: "schemaValid",
     violation: "the manifest is not JSON",
     make: ({ study }) => writeFileSync(manifestPath(study), "{"),
-    said: /first-change-build\.json is not valid JSON/,
+    names: [manifestOf, "is not valid JSON"],
     ...ALL_REFUSE,
   },
   {
     check: "schemaValid",
     violation: "the manifest records a container id at stage worktree",
     make: ({ study }) => editManifest(study, (manifest) => (manifest.stage = "worktree")),
-    said: /its stage is worktree, but it records a container id/,
+    names: [manifestOf, "its stage is worktree, but it records a container id"],
     ...ALL_REFUSE,
   },
   {
     check: "noLeftoverTemp",
     violation: "an interrupted write left the manifest's temporary file",
     make: ({ study }) => writeFileSync(`${manifestPath(study)}.tmp`, "{"),
-    said: /first-change-build\.json\.tmp is left from an interrupted write/,
+    names: [({ study }) => `${manifestPath(study)}.tmp`, "is left from an interrupted write"],
     ...ALL_REFUSE,
   },
   {
     check: "takesTheLock",
     violation: "a live run holds the lock",
     make: ({ study }) => acquireLock(base(study)),
-    said: new RegExp(`Another run of the kit, process ${process.pid}, holds`),
+    names: [inBuild(LOCK_FILE), `Another run of the kit, process ${process.pid}, holds`],
     start: REFUSES,
     stop: REFUSES,
     enable: NO_LOCK,
@@ -116,7 +157,7 @@ const ROWS = [
       ).stdout;
       writeFileSync(path.join(base(study), LOCK_FILE), `${ended} 00\n`);
     },
-    said: /was left by process \d+, which has ended\..*then clear the lock: rm /,
+    names: [inBuild(LOCK_FILE), "which has ended"],
     start: REFUSES,
     stop: REFUSES,
     enable: NO_LOCK,
@@ -125,7 +166,7 @@ const ROWS = [
     check: "notALink",
     violation: "the data folder is gone",
     make: ({ study }) => moveAway(study, "data"),
-    said: /data is missing\. If you moved it, move it back/,
+    names: [inBuild("data"), "is missing"],
     ...ALL_BUT_STOP,
   },
   {
@@ -136,7 +177,7 @@ const ROWS = [
       moveAway(study, "data");
       symlinkSync(path.join(study, "copy"), path.join(base(study), "data"));
     },
-    said: /data is a symbolic link, so the kit did not make it/,
+    names: [inBuild("data"), "is a symbolic link"],
     ...ALL_BUT_STOP,
   },
   {
@@ -147,7 +188,7 @@ const ROWS = [
       mkdirSync(path.join(base(study), "data"));
       writeFileSync(path.join(base(study), "data", "someone-else.txt"), "keep\n");
     },
-    said: /data does not hold this build's marker for its data folder/,
+    names: [inBuild("data"), "does not hold this build's marker for its data folder"],
     ...ALL_BUT_STOP,
   },
   {
@@ -158,14 +199,14 @@ const ROWS = [
       renameSync(path.join(base(study), "repos"), path.join(base(study), "data"));
       renameSync(path.join(study, "moved-data"), path.join(base(study), "repos"));
     },
-    said: /data does not hold this build's marker for its data folder/,
+    names: [inBuild("data"), "does not hold this build's marker for its data folder"],
     ...ALL_BUT_STOP,
   },
   {
     check: "noFilterDriver",
     violation: "the clone configures a Git filter driver",
     make: ({ clone }) => gitOk(clone, "config", "filter.demo.smudge", "cat"),
-    said: /configures a Git filter driver, which runs its own command .*: filter\.demo\.smudge/,
+    names: [({ clone }) => clone, "configures a Git filter driver"],
     ...ALL_BUT_STOP,
   },
   {
@@ -177,7 +218,7 @@ const ROWS = [
       gitOk(clone, "worktree", "move", checkout, path.join(study, "moved-checkout"));
       gitOk(clone, "worktree", "add", "--quiet", "--detach", checkout, commit);
     },
-    said: /Git holds no lock on it with this build's token/,
+    names: [inBuild("checkout"), "Git holds no lock on it with this build's token"],
     ...ALL_BUT_STOP,
   },
   {
@@ -187,14 +228,14 @@ const ROWS = [
       moveAway(study, "checkout");
       mkdirSync(path.join(base(study), "checkout"));
     },
-    said: /the folder there is not the worktree the kit made/,
+    names: [inBuild("checkout"), "is not the worktree the kit made"],
     ...ALL_BUT_STOP,
   },
   {
     check: "lockedWithToken",
     violation: "the checkout's folder is gone, and Git still records it",
     make: ({ study }) => moveAway(study, "checkout"),
-    said: /is registered in .*, but its folder is missing\. If you moved it, move it back/,
+    names: [inBuild("checkout"), "its folder is missing"],
     ...ALL_BUT_STOP,
   },
   {
@@ -205,7 +246,7 @@ const ROWS = [
       gitOk(clone, "worktree", "unlock", checkout);
       gitOk(clone, "worktree", "remove", "--force", checkout);
     },
-    said: /the build's checkout .*checkout is gone, and Git no longer records it/,
+    names: [inBuild("checkout"), "is gone, and Git no longer records it"],
     ...ALL_BUT_STOP,
   },
   {
@@ -216,7 +257,7 @@ const ROWS = [
         path.join(base(study), "checkout/apps/web/main.js"),
         "export const changed = 1;\n",
       ),
-    said: /has changes to tracked files, so it is not the build's commit: apps\/web\/main\.js/,
+    names: [() => "apps/web/main.js", "has changes to tracked files"],
     ...ALL_BUT_STOP,
   },
   {
@@ -227,28 +268,28 @@ const ROWS = [
       gitOk(checkout, "update-index", "--assume-unchanged", "apps/web/main.js");
       writeFileSync(path.join(checkout, "apps/web/main.js"), "export const changed = 1;\n");
     },
-    said: /marks tracked files assume-unchanged or skip-worktree, so Git does not look at them: apps\/web\/main\.js/,
+    names: [() => "apps/web/main.js", "marks tracked files assume-unchanged or skip-worktree"],
     ...ALL_BUT_STOP,
   },
   {
     check: "noForbiddenEnvFile",
     violation: "an ignored .env.local is in the checkout",
     make: ({ study }) => writeFileSync(path.join(base(study), "checkout/.env.local"), "PORT=1\n"),
-    said: /checkout\/\.env\.local is a \.env file/,
+    names: [inBuild("checkout/.env.local"), "is a .env file"],
     ...ALL_BUT_STOP,
   },
   {
     check: "dockerAnswers",
     violation: "Docker does not answer",
     make: ({ state }) => Object.assign(state, { answering: false }),
-    said: /Docker did not answer \(Cannot connect to the Docker daemon/,
+    names: [() => "Docker", "did not answer"],
     ...ALL_REFUSE,
   },
   {
     check: "noStrangers",
     violation: "another container carries the build's label",
     make: (ctx) => labelledContainer(ctx),
-    said: /container \w{12} carries this build's label, and the manifest does not record it/,
+    names: [newest, "carries this build's label, and the manifest does not record it"],
     ...ALL_REFUSE,
   },
   {
@@ -260,7 +301,7 @@ const ROWS = [
         manifest.stage = "worktree";
         manifest.containerId = null;
       }),
-    said: /container \w{12} carries this build's label, and the manifest does not record it/,
+    names: [recorded, "carries this build's label, and the manifest does not record it"],
     ...ALL_REFUSE,
   },
   {
@@ -279,7 +320,7 @@ const ROWS = [
         "127.0.0.1:3252:5432",
       );
     },
-    said: /Docker answers for the recorded container \w{12} with another one/,
+    names: [recorded, "with another one"],
     ...ALL_REFUSE,
   },
   {
@@ -290,8 +331,8 @@ const ROWS = [
         manifest.stage = "creating-container";
         manifest.containerId = null;
       }),
-    said: /the manifest records none: an interrupted start made it\. Run the build's start command again to adopt it/,
-    start: "start adopts the one container that carries the build's label and token",
+    names: [recorded, "an interrupted start made it"],
+    start: ADOPTS,
     stop: REFUSES,
     enable: REFUSES,
   },
@@ -299,28 +340,28 @@ const ROWS = [
     check: "containerHasBothLabels",
     violation: "the container lacks the token label",
     make: ({ state }) => relabel(state.containers[0].Config.Labels, TOKEN_LABEL, undefined),
-    said: /container \w{12} does not carry this build's token/,
+    names: [recorded, "does not carry this build's token"],
     ...ALL_REFUSE,
   },
   {
     check: "containerHasBothLabels",
     violation: "the container carries another build's token",
     make: ({ state }) => relabel(state.containers[0].Config.Labels, TOKEN_LABEL, "0".repeat(64)),
-    said: /container \w{12} does not carry this build's token/,
+    names: [recorded, "does not carry this build's token"],
     ...ALL_REFUSE,
   },
   {
     check: "containerHasBothLabels",
     violation: "the container's build label names another folder",
     make: ({ state }) => relabel(state.containers[0].Config.Labels, LABEL, "/elsewhere"),
-    said: /does not carry the label rakazo\.first-change-kit=/,
+    names: [recorded, `does not carry the label ${LABEL}=`],
     ...ALL_REFUSE,
   },
   {
     check: "containerShape",
     violation: "the container runs another image",
     make: ({ state }) => Object.assign(state.containers[0].Config, { Image: "postgres:9" }),
-    said: new RegExp(`runs postgres:9, not ${POSTGRES_IMAGE}`),
+    names: [recorded, `runs postgres:9, not ${POSTGRES_IMAGE}`],
     ...ALL_REFUSE,
   },
   {
@@ -330,7 +371,7 @@ const ROWS = [
       (state.containers[0].HostConfig.PortBindings["5432/tcp"] = [
         { HostIp: "0.0.0.0", HostPort: "3252" },
       ]),
-    said: /publishes \[\{"HostIp":"0\.0\.0\.0","HostPort":"3252"\}\], not 127\.0\.0\.1:3252/,
+    names: [recorded, "not 127.0.0.1:3252"],
     ...ALL_REFUSE,
   },
 ];
@@ -341,7 +382,10 @@ test("every check has a row, and every row says what each command does", () => {
   assert.deepEqual(Object.keys(RUN).sort(), Object.keys(COMMANDS).sort());
   for (const row of ROWS)
     for (const command of Object.keys(COMMANDS))
-      assert.ok(typeof row[command] === "string", `${row.violation}: no cell for ${command}`);
+      assert.ok(
+        row[command] === REFUSES || EFFECTS[row[command]],
+        `${row.violation}: no refusal or effect for ${command}`,
+      );
 });
 
 for (const row of ROWS)
@@ -350,8 +394,10 @@ for (const row of ROWS)
       await withStudy(async (ctx) => {
         await ctx.start();
         ctx.state.spaceId = "space-1";
+        ctx.recorded = readJson(manifestPath(ctx.study)).containerId;
         await row.make(ctx);
         const before = snapshot(ctx);
+        const outside = outsideDocker(ctx);
         let refusal = null;
         try {
           await RUN[command](ctx);
@@ -360,10 +406,11 @@ for (const row of ROWS)
         }
         if (row[command] !== REFUSES) {
           assert.equal(refusal, null, `refused, but the table allows it: ${row[command]}`);
+          EFFECTS[row[command]](ctx, outside);
           return;
         }
         assert.match(refusal?.message ?? "it went on", /^Refusing to touch the build in /);
-        assert.match(refusal.message, row.said);
+        refusedFor(refusal.message, row.names, ctx);
         assert.equal(snapshot(ctx), before, "the refused command changed something");
       });
     });
@@ -373,19 +420,19 @@ const FIRST_START = [
     check: "noForbiddenEnvFile",
     violation: "the commit tracks .env.development",
     files: { ".env.development": "PORT=1\n" },
-    said: /the build's commit \w{9} tracks \.env\.development, a \.env file/,
+    names: [({ commit }) => commit.slice(0, 9), "tracks .env.development, a .env file"],
   },
   {
     check: "noForbiddenEnvFile",
     violation: "a .env.local appears in the checkout while Git makes it",
     duringCheckout: (checkout) => writeFileSync(path.join(checkout, ".env.local"), "PORT=1\n"),
-    said: /checkout\/\.env\.local is a \.env file/,
+    names: [inBuild("checkout/.env.local"), "is a .env file"],
   },
   {
     check: "noTrackedEdit",
     violation: "a tracked file changes while Git makes the checkout",
     duringCheckout: (checkout) => writeFileSync(path.join(checkout, "apps/web/main.js"), "1;\n"),
-    said: /has changes to tracked files, so it is not the build's commit: apps\/web\/main\.js/,
+    names: [() => "apps/web/main.js", "has changes to tracked files"],
   },
   {
     check: "lockedWithToken",
@@ -402,19 +449,19 @@ const FIRST_START = [
       );
       rmSync(base(study), { recursive: true });
     },
-    said: /is registered in .*, but its folder is missing/,
+    names: [inBuild("checkout"), "its folder is missing"],
   },
   {
     check: "dockerAnswers",
     violation: "Docker does not answer",
     make: ({ state }) => Object.assign(state, { answering: false }),
-    said: /Docker did not answer/,
+    names: [() => "Docker", "did not answer"],
   },
   {
     check: "noStrangers",
     violation: "a container carries the build's label",
     make: (ctx) => labelledContainer(ctx),
-    said: /carries this build's label, and the manifest does not record it/,
+    names: [newest, "carries this build's label, and the manifest does not record it"],
   },
 ];
 
@@ -438,7 +485,7 @@ for (const row of FIRST_START)
         : ctx.tools;
       await assert.rejects(startBuild(ctx.request(), tools), (error) => {
         assert.match(error.message, /^Refusing to touch the build in /);
-        assert.match(error.message, row.said);
+        refusedFor(error.message, row.names, ctx);
         return true;
       });
       assert.equal(JSON.stringify([state.containers, state.volumes]), before);

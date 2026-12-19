@@ -144,7 +144,7 @@ You need Git, Node 24, pnpm, Docker, a clone of the Rakazo repository, T3 Code, 
 
 5. Open each build in its own browser profile, named by the build's name. Both builds run on `127.0.0.1`, and a browser shares sign-in cookies across ports on one host.
 
-A test runs every shell block in this guide, the starts without `--run`, from a fresh clone, so they stay correct.
+A test runs every shell block in this guide, the starts without `--run`, from a fresh clone, and the `--enable-projects` commands of the next section, so they stay correct.
 
 ### What the launcher owns
 

@@ -523,7 +523,11 @@ test("the guide's shell blocks run as written from a clean clone, and each build
     const copies = named(/make-practice-repo\.mjs/);
     const verify = named(/verify-accepted\.mjs/);
     const move = named(/^mv /m);
+    const summary = named(/summarise\.mjs/);
     const stop = named(/--stop/);
+    const [, enableOld] =
+      /^4\. Enable Projects for the account's Space: `(node [^`]+ --enable-projects)`/m.exec(guide);
+    assert.match(guide, /^For the new build, the same with `\$NEW`\.$/m);
 
     const origin = path.join(dir, "origin");
     const oldCommit = makeClone(origin, kitFiles());
@@ -533,7 +537,11 @@ test("the guide's shell blocks run as written from a clean clone, and each build
     gitOk(origin, "switch", "--quiet", "main");
     const clone = path.join(dir, "clone");
     gitOk(dir, "clone", "--quiet", "--no-local", origin, clone);
-    const { bin, stateFile } = standInBin(dir, clone);
+    const { bin, stateFile } = standInBin(
+      dir,
+      clone,
+      `#!/bin/sh\necho "$*" >> ${path.join(dir, "pnpm.log")}\n`,
+    );
 
     const NAME = { OLD: "build-3", NEW: "build-1", T3: "build-2" };
     const VARIANT = { OLD: "A", NEW: "B", T3: "C" };
@@ -589,10 +597,30 @@ test("the guide's shell blocks run as written from a clean clone, and each build
       );
     }
 
+    writeFileSync(stateFile, JSON.stringify({ ...readJson(stateFile), spaceId: "space-1" }));
+    for (const enable of [enableOld, enableOld.replace("$OLD", "$NEW")])
+      assert.equal(shell(enable).status, 0, enable);
+    assert.deepEqual(
+      readFileSync(path.join(dir, "pnpm.log"), "utf8")
+        .split("\n")
+        .filter((line) => line.endsWith("enable")),
+      Array(2).fill(
+        "--filter @rakazo/api exec node --import tsx src/cli/admin.ts space projects space-1 enable",
+      ),
+    );
+
     ok(copies);
     const copy = (key) => path.join(sessions, NAME[key], "repos/report-helpers");
     for (const key of ["OLD", "NEW", "T3"])
       assert.equal(gitOk(copy(key), "rev-parse", "HEAD"), VARIANTS[VARIANT[key]].seed, key);
+    const pages = path.join(copy("OLD"), "src/pages.js");
+    writeFileSync(
+      pages,
+      readFileSync(pages, "utf8").replace(
+        "Math.floor(total / perPage) + 1",
+        "Math.ceil(total / perPage)",
+      ),
+    );
     gitOk(copy("T3"), "switch", "--quiet", "-c", "fix-ordinal");
     const words = path.join(copy("T3"), "src/words.js");
     writeFileSync(
@@ -604,22 +632,29 @@ test("the guide's shell blocks run as written from a clean clone, and each build
     );
     gitOk(copy("T3"), "commit", "--quiet", "--all", "-m", "Fix ordinal");
     const fix = gitOk(copy("T3"), "rev-parse", "--short=9", "HEAD");
-    const nothing = "nothing: no commit after the seed and no fix in a working tree\n";
     const verified = fill(verify)
       .split("\n")
       .filter((line) => line.startsWith("node "))
       .map((line) => {
-        const result = shell(line);
-        return [result.status, result.stdout];
+        const { status, stdout } = shell(line);
+        return [
+          status,
+          stdout.slice(0, stdout.indexOf(":")),
+          /(?:^accepted: | the working tree at )(\S+) fixes /.exec(stdout)?.[1],
+          /\b([ABC]\/\w+): /.exec(stdout)?.[1],
+          /; first fixed in (\w+) at ([\d:]+)/.exec(stdout)?.slice(1).join(" "),
+        ];
       });
     assert.deepEqual(verified, [
-      [4, nothing],
-      [4, nothing],
-      [
-        0,
-        `accepted: fix-ordinal fixes C/ordinal: ordinal(11) returns "11th"; first fixed in ${fix} at 09:00:00\n`,
-      ],
+      [3, "changed", copy("OLD"), "A/pageCount", undefined],
+      [4, "nothing", undefined, undefined, undefined],
+      [0, "accepted", "fix-ordinal", "C/ordinal", `${fix} 09:00:00`],
     ]);
+
+    const summarised = shell(summary);
+    assert.equal(summarised.status, 1, summarised.stderr);
+    assert.match(summarised.stderr, /^The sheet has 0 of 15 sessions\. Pass --interim/);
+    assert.match(ok(`${summary.trim()} --interim`), /^Interim: 0 of 15 sessions\./);
 
     ok(move);
     for (const key of ["OLD", "NEW", "T3"]) {

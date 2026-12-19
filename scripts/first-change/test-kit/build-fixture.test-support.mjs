@@ -66,7 +66,7 @@ export function standInTools(clone, state, output) {
     state.executed.push([file, ...args]);
     if (file === "docker") return docker(state, args, options.env ?? {});
     if (file === "pnpm") {
-      state.pnpm.push(args.join(" "));
+      state.pnpm.push({ cwd: options.cwd, args: args.join(" ") });
       return { status: 0, stdout: "", stderr: "" };
     }
     return spawnSync(file, args, {

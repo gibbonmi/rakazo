@@ -15,11 +15,11 @@ function product(...lists) {
 function sequences(alphabet, min, max, join = (items, item) => [...items, item], empty = []) {
   const all = [];
   let level = [empty];
-  for (let length = 0; length <= max; length += 1) {
+  for (let length = 0; ; length += 1) {
     if (length >= min) all.push(level);
+    if (length === max) return all.flat();
     level = level.flatMap((items) => alphabet.map((item) => join(items, item)));
   }
-  return all.flat();
 }
 
 const texts = (characters, max) =>
