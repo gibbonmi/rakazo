@@ -99,7 +99,7 @@ function writeRegularFileBytesNoFollow(
   }
 }
 
-async function execGit(
+export async function execGit(
   repoOrWorktreePath: string,
   args: readonly string[],
   options: {

@@ -290,6 +290,14 @@ export function mapPlanGrant(row: {
   };
 }
 
+export function taskTitleSlug(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+}
+
 export function mapCandidate(row: {
   id: string;
   taskId: string;
@@ -303,6 +311,9 @@ export function mapCandidate(row: {
   summary: string | null;
   operationKey: string | null;
   artifactId: string | null;
+  acceptedRef: string | null;
+  acceptedCommit: string | null;
+  acceptedAt: Date | null;
   createdAt: Date;
 }): DevTaskCandidate {
   return {
@@ -318,6 +329,9 @@ export function mapCandidate(row: {
     summary: row.summary,
     operationKey: row.operationKey,
     artifactId: row.artifactId,
+    acceptedRef: row.acceptedRef,
+    acceptedCommit: row.acceptedCommit,
+    acceptedAt: row.acceptedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   };
 }

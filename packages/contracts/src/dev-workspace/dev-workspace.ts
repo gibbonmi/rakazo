@@ -160,6 +160,10 @@ export const DevTaskCandidateSchema = z.object({
   summary: z.string().nullable(),
   operationKey: z.string().nullable(),
   artifactId: Id.nullable(),
+  /** The branch this change was accepted into, with its commit and time. */
+  acceptedRef: z.string().nullable().default(null),
+  acceptedCommit: z.string().nullable().default(null),
+  acceptedAt: z.string().nullable().default(null),
   createdAt: z.string(),
 });
 export type DevTaskCandidate = z.infer<typeof DevTaskCandidateSchema>;
@@ -234,6 +238,8 @@ export const DevTaskSummarySchema = z.object({
   hasPendingApproval: z.boolean(),
   latestCheckStatus: DevCheckStatusSchema.nullable(),
   changedFileCount: z.number().int().nonnegative(),
+  /** The branch the active candidate was accepted into. */
+  acceptedRef: z.string().nullable().default(null),
   archivedAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),

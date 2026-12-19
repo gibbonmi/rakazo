@@ -1642,5 +1642,137 @@ describePostgres(
         }),
       ).rejects.toThrow(/authorized workspace roots/i);
     });
+
+    it("accepts the reviewed change into a new branch and undoes only that branch", async () => {
+      const { ownerActor, teammateActor, bot } = await seedSpaceAndBot();
+      const { repoPath, head } = createTempRepo(rootTmp, "accept-journey");
+      const client = makeClient(ownerActor, { workspaceRoots: [repoPath] });
+      const teammate = makeClient(teammateActor, { workspaceRoots: [repoPath] });
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: repoPath, env: gitEnv, encoding: "utf8" }).trim();
+      const branches = () => git("for-each-ref", "--format=%(refname)", "refs/heads/rakazo");
+      const [repository] = (await client.devWorkspace.capabilities()).authorizedRepositories;
+      const project = await client.devWorkspace.projects.create({
+        name: "Accept",
+        repositoryKey: repository!.repositoryKey,
+      });
+      const task = await client.devWorkspace.tasks.create({
+        projectId: project.id,
+        botId: bot.id,
+        title: "Add petabyte formatting!",
+      });
+      await client.devWorkspace.plans.save({
+        taskId: task.id,
+        summary: "Format petabytes",
+        planSteps: [{ id: "s1", title: "Update the formatter" }],
+        writeScope: ["src/"],
+        namedChecks: [],
+      });
+      await client.devWorkspace.plans.approve({
+        taskId: task.id,
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operation: "workspace.write",
+        operationKey: "approve",
+      });
+      const edit = (unit: string) =>
+        client.devWorkspace.workspace.applyEdit({
+          taskId: task.id,
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operationKey: `edit-${unit}`,
+          path: "src/formatter.mjs",
+          content: `export const formatSize = (bytes) => \`\${bytes} ${unit}\`;\n`,
+        });
+      const call = (candidateId: string) => ({
+        taskId: task.id,
+        candidateId,
+        operationKey: `call-${candidateId}`,
+      });
+      const first = await edit("PB");
+      const branch = "refs/heads/rakazo/add-petabyte-formatting";
+
+      await expect(teammate.devWorkspace.candidates.accept(call(first.id))).rejects.toThrow();
+      expect(branches()).toBe("");
+
+      const accepted = await client.devWorkspace.candidates.accept(call(first.id));
+      expect(accepted.acceptedRef).toBe(branch);
+      expect(accepted.activeCandidate).toMatchObject({
+        acceptedRef: branch,
+        acceptedCommit: git("rev-parse", branch),
+        acceptedAt: expect.any(String),
+      });
+      expect(
+        (await client.devWorkspace.tasks.list({ projectId: project.id }))[0]!.acceptedRef,
+      ).toBe(branch);
+      expect(git("rev-parse", "HEAD")).toBe(head);
+      expect(git("status", "--porcelain")).toBe("");
+      const again = await client.devWorkspace.candidates.accept(call(first.id));
+      expect(again.activeCandidate).toEqual(accepted.activeCandidate);
+
+      const second = await edit("EB");
+      const third = await edit("ZB");
+      expect((await client.devWorkspace.tasks.get({ taskId: task.id })).acceptedRef).toBeNull();
+      await expect(client.devWorkspace.candidates.accept(call(second.id))).rejects.toThrow(
+        /current change/,
+      );
+
+      const row = await runAsSystem("find the task worktree", () =>
+        system.devTask.findUniqueOrThrow({ where: { id: task.id } }),
+      );
+      // Nothing has read the task since this edit, so accept has to notice the drift itself.
+      writeFileSync(path.join(row.workspacePath!, "src/extra.mjs"), "export {};\n");
+      await expect(client.devWorkspace.candidates.accept(call(third.id))).rejects.toThrow(
+        /changed outside Rakazo/,
+      );
+      const captured = (
+        await client.devWorkspace.workspace.recover({
+          taskId: task.id,
+          action: "capture_drift",
+          operationKey: "capture",
+        })
+      ).activeCandidate!;
+
+      await runAsSystem("leave an operation unfinished", () =>
+        system.devTask.update({ where: { id: task.id }, data: { activeOperationKey: "crashed" } }),
+      );
+      await expect(client.devWorkspace.candidates.accept(call(captured.id))).rejects.toThrow(
+        /did not finish/,
+      );
+      await client.devWorkspace.workspace.recover({
+        taskId: task.id,
+        action: "clear_interruption",
+        operationKey: "clear",
+      });
+      expect((await client.devWorkspace.candidates.accept(call(captured.id))).acceptedRef).toBe(
+        `${branch}-2`,
+      );
+
+      await client.devWorkspace.workspace.recover({
+        taskId: task.id,
+        action: "reset_to_base",
+        operationKey: "reset",
+      });
+      expect(branches()).toBe(`${branch}\n${branch}-2`);
+
+      git("update-ref", `${branch}-2`, head);
+      await expect(client.devWorkspace.candidates.undoAccept(call(captured.id))).rejects.toThrow(
+        /has moved/,
+      );
+      await expect(teammate.devWorkspace.candidates.undoAccept(call(first.id))).rejects.toThrow();
+      expect(branches()).toBe(`${branch}\n${branch}-2`);
+
+      const undone = await client.devWorkspace.candidates.undoAccept(call(first.id));
+      const cleared = { acceptedRef: null, acceptedCommit: null, acceptedAt: null };
+      expect(undone.candidates.find((item) => item.id === first.id)).toMatchObject(cleared);
+      expect(undone.candidates.find((item) => item.id === captured.id)?.acceptedRef).toBe(
+        `${branch}-2`,
+      );
+      expect(branches()).toBe(`${branch}-2`);
+      await client.devWorkspace.candidates.undoAccept(call(first.id));
+      expect(branches()).toBe(`${branch}-2`);
+      expect(git("rev-parse", "HEAD")).toBe(head);
+      expect(git("status", "--porcelain")).toBe("");
+    });
   },
 );

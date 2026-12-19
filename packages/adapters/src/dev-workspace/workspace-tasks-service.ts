@@ -169,7 +169,7 @@ export async function listDevTasks(
       ? await Promise.all([
           deps.prisma.devTaskCandidate.findMany({
             where: { id: { in: activeCandidateIds }, spaceId: actor.spaceId },
-            select: { id: true, changedFiles: true },
+            select: { id: true, changedFiles: true, acceptedRef: true },
           }),
           deps.prisma.devTaskCheck.findMany({
             where: { candidateId: { in: activeCandidateIds }, spaceId: actor.spaceId },
@@ -235,6 +235,7 @@ export async function listDevTasks(
       changedFileCount: activeCandidate
         ? parseCandidateFiles(activeCandidate.id, activeCandidate.changedFiles).length
         : 0,
+      acceptedRef: activeCandidate?.acceptedRef ?? null,
       archivedAt: row.archivedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
@@ -412,6 +413,7 @@ export async function getDevTaskDetail(
     hasPendingApproval: waitingRuns > 0,
     latestCheckStatus: latestActiveCheck?.status ?? null,
     changedFileCount: activeCandidate?.changedFiles.length ?? 0,
+    acceptedRef: activeCandidate?.acceptedRef ?? null,
     archivedAt: freshTask.archivedAt?.toISOString() ?? null,
     createdAt: freshTask.createdAt.toISOString(),
     updatedAt: freshTask.updatedAt.toISOString(),

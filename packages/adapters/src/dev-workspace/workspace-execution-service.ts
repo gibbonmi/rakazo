@@ -35,6 +35,7 @@ import {
   parseCandidateFiles,
   parsePlanStringList,
   parseProjectCheckCommands,
+  taskTitleSlug,
   withTaskWriterLease,
   workspaceRequestId,
 } from "./workspace-service-shared.js";
@@ -554,11 +555,7 @@ export async function exportCandidatePatch(
     where: { id: targetCandidateId, taskId: task.id, spaceId: actor.spaceId },
   });
   if (!candidate) throw new IsolationError();
-  const safeSlug = task.title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
+  const safeSlug = taskTitleSlug(task.title);
   return {
     filename: `${safeSlug || "task"}-c${candidate.sequence}.patch`,
     candidateId: candidate.id,

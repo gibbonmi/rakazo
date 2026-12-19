@@ -1,3 +1,4 @@
+export { acceptDevTaskCandidate, undoDevTaskAccept } from "./workspace-accept.js";
 export { normalizeCheckRunnerImage } from "./workspace-checks.js";
 export { listDevTaskChecks, runDevTaskCheck } from "./workspace-checks-service.js";
 export {

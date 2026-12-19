@@ -1,0 +1,245 @@
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  buildAcceptedCommit,
+  configHooksOffEnv,
+  createAcceptedBranch,
+  deleteAcceptedBranch,
+} from "./workspace-accept-git.js";
+import { captureWorkspaceSnapshot, ensureTaskWorktree } from "./workspace-git.js";
+import { commitFixture } from "./workspace-git.test-support.js";
+import { safeGitEnv } from "./workspace-security.js";
+
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+function git(cwd: string, args: string[], extra?: Record<string, string>): string {
+  return execFileSync("git", args, {
+    cwd,
+    env: safeGitEnv({
+      GIT_AUTHOR_NAME: "Test Dev",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test Dev",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+      ...extra,
+    }),
+    encoding: "utf8",
+  }).trim();
+}
+
+const SLUG = "add-a-thing";
+const BRANCH = `refs/heads/rakazo/${SLUG}`;
+
+/** A person's repository with a task worktree holding one edit, one new file and one deletion. */
+async function setup(edit?: (worktree: string) => void) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "rakazo-accept-"));
+  tempDirs.push(root);
+  const repoPath = path.join(root, "repo");
+  mkdirSync(path.join(repoPath, "src"), { recursive: true });
+  writeFileSync(path.join(repoPath, "src/a.txt"), "one\ntwo\nthree\n");
+  writeFileSync(path.join(repoPath, "src/old.txt"), "remove me\n");
+  writeFileSync(path.join(repoPath, "run.sh"), "echo run\n");
+  const { head } = commitFixture(repoPath, ["src", "run.sh"]);
+
+  const worktree = await ensureTaskWorktree({
+    stateDir: path.join(root, "state"),
+    spaceId: "space",
+    taskId: "task",
+    generation: 1,
+    repoPath,
+    baseCommit: head,
+  });
+  if (edit) {
+    edit(worktree);
+  } else {
+    writeFileSync(path.join(worktree, "src/a.txt"), "one\n2\nthree\n");
+    writeFileSync(path.join(worktree, "src/new file.txt"), "new, no final newline");
+    writeFileSync(path.join(worktree, "src/empty.txt"), "");
+    rmSync(path.join(worktree, "src/old.txt"));
+    chmodSync(path.join(worktree, "run.sh"), 0o755);
+  }
+  const snapshot = await captureWorkspaceSnapshot({ worktreePath: worktree, baseCommit: head });
+  const candidate = {
+    repoPath,
+    baseCommit: head,
+    patchText: snapshot.patchText,
+    treeDigest: snapshot.treeDigest,
+    title: "Add a thing",
+    botName: "Engineer",
+    createdAt: new Date("2026-01-02T03:04:05.678Z"),
+  };
+  return { root, repoPath, worktree, head, candidate };
+}
+
+async function accept(candidate: Parameters<typeof buildAcceptedCommit>[0]) {
+  const commit = await buildAcceptedCommit(candidate);
+  const ref = await createAcceptedBranch({
+    repoPath: candidate.repoPath,
+    slug: SLUG,
+    commit,
+    botName: candidate.botName,
+  });
+  return { commit, ref };
+}
+
+const refs = (repoPath: string) =>
+  git(repoPath, ["for-each-ref", "--format=%(refname) %(objectname)"]);
+
+describe("accepting a task change into the person's repository", () => {
+  it("creates one commit on the base with exactly the candidate's tree and touches nothing else", async () => {
+    const { root, repoPath, worktree, head, candidate } = await setup();
+    // The person's own half-finished work, staged and unstaged.
+    writeFileSync(path.join(repoPath, "staged.txt"), "staged\n");
+    git(repoPath, ["add", "staged.txt"]);
+    writeFileSync(path.join(repoPath, "src/a.txt"), "their edit\n");
+    const index = readFileSync(path.join(repoPath, ".git/index"));
+    const refsBefore = refs(repoPath);
+
+    const { commit, ref } = await accept(candidate);
+
+    expect(ref).toBe(BRANCH);
+    expect(refs(repoPath).split("\n")).toEqual(
+      [...refsBefore.split("\n"), `${BRANCH} ${commit}`].sort(),
+    );
+    expect(git(repoPath, ["symbolic-ref", "HEAD"])).toBe("refs/heads/main");
+    expect(git(repoPath, ["rev-parse", "HEAD"])).toBe(head);
+    expect(readFileSync(path.join(repoPath, ".git/index"))).toEqual(index);
+    expect(readFileSync(path.join(repoPath, "src/a.txt"), "utf8")).toBe("their edit\n");
+    expect(existsSync(path.join(repoPath, "src/new file.txt"))).toBe(false);
+
+    const scratchIndex = { GIT_INDEX_FILE: path.join(root, "expected-index") };
+    git(worktree, ["add", "-A"], scratchIndex);
+    expect(git(repoPath, ["rev-parse", `${commit}^{tree}`])).toBe(
+      git(worktree, ["write-tree"], scratchIndex),
+    );
+    expect(git(repoPath, ["rev-list", "--parents", `${head}..${commit}`])).toBe(
+      `${commit} ${head}`,
+    );
+    expect(git(repoPath, ["log", "-1", "--format=%an <%ae> %at|%cn <%ce> %ct|%B", commit])).toBe(
+      "Engineer <bot@rakazo.invalid> 1767323045|Engineer <bot@rakazo.invalid> 1767323045|Add a thing",
+    );
+    expect(git(repoPath, ["reflog", "show", "--format=%gn <%ge>", BRANCH])).toBe(
+      "Engineer <bot@rakazo.invalid>",
+    );
+  });
+
+  it("gives the same commit and branch when repeated", async () => {
+    const { repoPath, candidate } = await setup();
+    const first = await accept(candidate);
+    const after = refs(repoPath);
+    expect(await accept(candidate)).toEqual(first);
+    expect(refs(repoPath)).toBe(after);
+  });
+
+  it("leaves an occupied branch name alone, takes the next suffix and adopts it on retry", async () => {
+    const { repoPath, head, candidate } = await setup();
+    git(repoPath, ["update-ref", BRANCH, head]);
+    git(repoPath, ["symbolic-ref", `${BRANCH}-2`, "refs/heads/main"]);
+
+    const first = await accept(candidate);
+    expect(first.ref).toBe(`${BRANCH}-3`);
+    expect(git(repoPath, ["rev-parse", BRANCH])).toBe(head);
+    expect(git(repoPath, ["rev-parse", "main"])).toBe(head);
+
+    git(repoPath, ["update-ref", "-d", BRANCH]);
+    expect((await accept(candidate)).ref).toBe(`${BRANCH}-3`);
+  });
+
+  it("says what to rename when a branch named rakazo blocks the namespace", async () => {
+    const { repoPath, head, candidate } = await setup();
+    git(repoPath, ["update-ref", "refs/heads/rakazo", head]);
+    await expect(accept(candidate)).rejects.toThrow(/branch named "rakazo"/);
+    expect(git(repoPath, ["rev-parse", "rakazo"])).toBe(head);
+  });
+
+  it("refuses a diff that does not rebuild the reviewed files", async () => {
+    const { repoPath, candidate } = await setup();
+    const before = refs(repoPath);
+    for (const tampered of [
+      { ...candidate, treeDigest: "0".repeat(64) },
+      { ...candidate, patchText: candidate.patchText.replace("\n+2\n", "\n+two\n") },
+      { ...candidate, patchText: candidate.patchText.replace("\n one\n", "\n uno\n") },
+    ]) {
+      await expect(accept(tampered)).rejects.toThrow(/cannot be rebuilt exactly/);
+    }
+    await expect(accept({ ...candidate, patchText: "" })).rejects.toThrow(/no file differences/);
+    expect(refs(repoPath)).toBe(before);
+  });
+
+  it("refuses a binary file, which the saved diff does not carry", async () => {
+    const { candidate } = await setup((worktree) => {
+      writeFileSync(path.join(worktree, "image.bin"), Buffer.from([0, 1, 2, 0]));
+    });
+    await expect(accept(candidate)).rejects.toThrow(/cannot be rebuilt exactly/);
+  });
+
+  it("undoes only the branch it made, while it has not moved", async () => {
+    const { repoPath, head, candidate } = await setup();
+    git(repoPath, ["update-ref", "refs/heads/rakazo/theirs", head]);
+    const before = refs(repoPath);
+    const { commit, ref } = await accept(candidate);
+
+    await deleteAcceptedBranch({ repoPath, ref, commit });
+    expect(refs(repoPath)).toBe(before);
+    // Already gone, so there is nothing left to do.
+    await deleteAcceptedBranch({ repoPath, ref, commit });
+    expect(refs(repoPath)).toBe(before);
+  });
+
+  it("refuses to delete a branch the person moved or has checked out", async () => {
+    const { root, repoPath, head, candidate } = await setup();
+    const { commit, ref } = await accept(candidate);
+    const undo = () => deleteAcceptedBranch({ repoPath, ref, commit });
+
+    const checkout = path.join(root, "checkout");
+    git(repoPath, ["worktree", "add", "-q", checkout, `rakazo/${SLUG}`]);
+    await expect(undo()).rejects.toThrow(`Branch "rakazo/${SLUG}" is checked out.`);
+    expect(git(repoPath, ["rev-parse", ref])).toBe(commit);
+
+    git(checkout, ["commit", "-qm", "their follow-up", "--allow-empty"]);
+    const theirs = git(checkout, ["rev-parse", "HEAD"]);
+    git(repoPath, ["worktree", "remove", checkout]);
+    await expect(undo()).rejects.toThrow(`Branch "rakazo/${SLUG}" has moved`);
+    expect(git(repoPath, ["rev-parse", ref])).toBe(theirs);
+    expect(git(repoPath, ["rev-parse", "HEAD"])).toBe(head);
+  });
+
+  it("runs no hook from the person's repository", async () => {
+    const { root, repoPath, candidate } = await setup();
+    const marker = path.join(root, "hook-ran");
+    for (const name of ["reference-transaction", "post-index-change"]) {
+      const hook = path.join(repoPath, ".git/hooks", name);
+      writeFileSync(hook, `#!/bin/sh\necho ${name} >> '${marker}'\n`);
+      chmodSync(hook, 0o755);
+    }
+    // Git 2.54 and later also run hooks declared in config; older Git ignores these keys.
+    git(repoPath, ["config", "hook.Planted guard.v2.command", `echo config >> '${marker}' #`]);
+    git(repoPath, ["config", "hook.Planted guard.v2.event", "reference-transaction"]);
+    git(repoPath, ["config", "--add", "hook.Planted guard.v2.event", "post-index-change"]);
+    // The hooks do fire for an ordinary Git command, so an absent marker below means something.
+    git(repoPath, ["update-ref", "refs/heads/probe", "HEAD"]);
+    expect(existsSync(marker)).toBe(true);
+    rmSync(marker);
+
+    const { commit, ref } = await accept(candidate);
+    await deleteAcceptedBranch({ repoPath, ref, commit });
+    expect(existsSync(marker)).toBe(false);
+
+    const off = await configHooksOffEnv(repoPath);
+    expect(git(repoPath, ["config", "--bool", "hook.Planted guard.v2.enabled"], off)).toBe("false");
+  });
+});

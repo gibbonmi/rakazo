@@ -4390,6 +4390,10 @@ model DevTaskCandidate {
   summary             String?
   operationKey        String?
   artifactId          String?
+  /// The branch, commit and time of the person's accept; all null until then and after undo.
+  acceptedRef         String?
+  acceptedCommit      String?
+  acceptedAt          DateTime?
   createdAt           DateTime          @default(now())
   feedback            DevTaskFeedback[]
   checks              DevTaskCheck[]

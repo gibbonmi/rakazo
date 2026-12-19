@@ -182,6 +182,12 @@ export const devWorkspaceRpc = {
           patchText: z.string(),
         }),
       ),
+      accept: oc
+        .input(z.object({ taskId: Id, candidateId: Id, operationKey: OperationKeySchema }))
+        .output(DevTaskDetailSchema),
+      undoAccept: oc
+        .input(z.object({ taskId: Id, candidateId: Id, operationKey: OperationKeySchema }))
+        .output(DevTaskDetailSchema),
     },
     feedback: {
       submit: oc
