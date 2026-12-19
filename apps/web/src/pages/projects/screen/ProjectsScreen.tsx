@@ -205,7 +205,7 @@ export function ProjectsScreen() {
             ) : (
               <Plus className="size-4" data-icon="inline-start" />
             )}
-            <Trans>Open {here.name}</Trans>
+            <Trans>Open {here.label}</Trans>
           </Button>
         </Start>
       );

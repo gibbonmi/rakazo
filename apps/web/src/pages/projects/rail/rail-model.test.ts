@@ -51,6 +51,28 @@ describe("repositories not opened yet", () => {
     ]);
   });
 
+  it("tells rows that would read the same apart by the shortest end of their path", () => {
+    const app = (repositoryKey: string, defaultBaseRef = "main") => ({
+      ...repository!,
+      repositoryKey,
+      displayName: "app",
+      defaultBaseRef,
+    });
+    const rows = railRepositories([], [], null, [
+      app("work/app"),
+      app("personal/app"),
+      app("app"),
+      app("tools/app", "develop"),
+      docs,
+    ]);
+    expect(rows.map((row) => row.label)).toEqual([
+      "work/app",
+      "personal/app",
+      "app",
+      "app",
+      "docs-site",
+    ]);
+  });
 });
 
 describe("setup lines", () => {

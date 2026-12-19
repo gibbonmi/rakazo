@@ -23,6 +23,8 @@ export type RailRepository = {
   key: string;
   projectId: string | null;
   name: string;
+  /** The name, or the shortest end of the key that tells it from a row with the same name and branch. */
+  label: string;
   branch: string;
   tasks: RailTask[];
 };
@@ -45,6 +47,17 @@ function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask
   };
 }
 
+const keyEnd = (key: string, segments: number) => key.split("/").slice(-segments).join("/");
+
+function apart(key: string, others: readonly string[]) {
+  const segments = key.split("/").length;
+  for (let length = 1; length < segments; length += 1) {
+    const end = keyEnd(key, length);
+    if (others.every((other) => keyEnd(other, length) !== end)) return end;
+  }
+  return key;
+}
+
 export function railRepositories(
   projects: readonly DevProject[],
   tasks: readonly DevTaskSummary[],
@@ -52,7 +65,7 @@ export function railRepositories(
   authorized: readonly AuthorizedRepository[],
 ): RailRepository[] {
   const opened = new Set(projects.map((project) => project.repositoryKey));
-  return [
+  const rows = [
     ...projects.map((project) => ({
       key: project.repositoryKey,
       projectId: project.id,
@@ -72,6 +85,12 @@ export function railRepositories(
         tasks: [],
       })),
   ];
+  return rows.map((row) => {
+    const alike = rows
+      .filter((other) => other !== row && other.name === row.name && other.branch === row.branch)
+      .map((other) => other.key);
+    return { ...row, label: alike.length > 0 ? apart(row.key, alike) : row.name };
+  });
 }
 
 const NAME_LIMIT =

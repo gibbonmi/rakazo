@@ -101,7 +101,7 @@ function RepositoryGroup({
   const { t } = useLingui();
   const { projectId, tasks } = repository;
   return (
-    <section aria-label={repository.name}>
+    <section aria-label={repository.label}>
       <div className="flex items-center">
         <button
           type="button"
@@ -113,8 +113,8 @@ function RepositoryGroup({
           ) : (
             <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           )}
-          <span className="truncate font-medium" title={repository.name}>
-            {repository.name}
+          <span className="truncate font-medium" title={repository.label}>
+            {repository.label}
           </span>
           <span className="max-w-24 shrink-0 truncate font-mono text-caption text-faint-foreground">
             {repository.branch}
