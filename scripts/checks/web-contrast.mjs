@@ -134,6 +134,9 @@ const DRAWN = [
   ["a hovered destructive button", "destructive", ["card", "destructive-fill/30"], "dark"],
   ["a failed step's badge", "destructive", ["card", "destructive-fill/15"]],
   ["a delete waiting to be confirmed", "destructive", ["card", "destructive-fill/10"], "dark"],
+  ["a label on a hovered main button", "primary-foreground", ["primary-hover"]],
+  ["a hovered badge", "primary-foreground", ["card", "primary/80"]],
+  ["the current find match", "background", ["ring"]],
   ["text in an error box", "foreground", ["card", "destructive/10"]],
   ["text in a warning box", "foreground", ["card", "warning/10"]],
   ["a warning button", "foreground", ["card", "warning/15"]],
@@ -143,6 +146,7 @@ const DRAWN = [
 const MARKS = [
   ["the edge of the current organization", "ring", ["sidebar", "sidebar-accent"]],
   ["a progress bar on its track", "ring", ["muted"]],
+  ["the current find match beside the other matches", "ring", ["card", "foreground/18"]],
 ];
 const PURPLES = ["primary", "link", "ring"];
 // Unread is the one other hue that marks state in the chrome, so it is kept apart like a status.

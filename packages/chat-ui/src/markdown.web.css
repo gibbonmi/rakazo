@@ -324,7 +324,7 @@
 
 .rk-chat-markdown input[type="checkbox"] {
   margin-inline-end: 0.4em;
-  accent-color: var(--primary);
+  accent-color: var(--ring);
 }
 
 .rk-chat-markdown-streaming {

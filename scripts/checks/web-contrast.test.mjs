@@ -105,6 +105,7 @@ test("a shape that marks a state by its edge or fill is held to 3:1 on what it s
       "ring on sidebar is 1.76:1, needs 3:1",
       "ring on sidebar-accent over sidebar, the edge of the current organization, is 1.51:1, needs 3:1",
       "ring on muted, a progress bar on its track, is 1.71:1, needs 3:1",
+      "ring on foreground/18 over card, the current find match beside the other matches, is 1.18:1, needs 3:1",
     ],
   );
 });
