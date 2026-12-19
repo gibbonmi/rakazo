@@ -91,5 +91,20 @@ test("a label on a tint is held at the opacity its own theme draws", () => {
     "destructive on destructive-fill/20 over card, a destructive button, is 4.30:1, needs 4.5:1",
     "destructive on destructive-fill/30 over card, a hovered destructive button, is 4.09:1, needs 4.5:1",
     "destructive on destructive-fill/15 over card, a failed step's badge, is 4.42:1, needs 4.5:1",
+    "destructive on destructive-fill/10 over card, a delete waiting to be confirmed, is 4.48:1, needs 4.5:1",
   ]);
+});
+
+test("a shape that marks a state by its edge or fill is held to 3:1 on what it sits on", () => {
+  const failing = { ...themes.light, ring: themes.light.primary };
+  assert.deepEqual(
+    paletteFailures(failing, botViolet, "light").filter((line) => line.endsWith("needs 3:1")),
+    [
+      "ring on background is 1.91:1, needs 3:1",
+      "ring on card is 1.71:1, needs 3:1",
+      "ring on sidebar is 1.76:1, needs 3:1",
+      "ring on sidebar-accent over sidebar, the edge of the current organization, is 1.51:1, needs 3:1",
+      "ring on muted, a progress bar on its track, is 1.71:1, needs 3:1",
+    ],
+  );
 });

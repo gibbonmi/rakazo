@@ -185,9 +185,8 @@ export type WebColorTokens = ColorTokens & {
 };
 
 /**
- * The web palette before the app's chrome turned purple on gray. Content that is not the app's
- * chrome keeps it: bot-built pages (Page Kit), an installed page's app manifest, the mobile page
- * viewer and lifecycle emails.
+ * The palette for content that is not the app's chrome: bot-built pages (Page Kit), an installed
+ * page's app manifest, the mobile page viewer and lifecycle emails.
  */
 const pageDarkOverrides = {
   background: "#0A0A0A",
@@ -296,11 +295,11 @@ export const purpleRamp = {
  * `darkTokens` / `lightTokens`, which follow the iOS system design for mobile. Web reads
  * `tokens.css`, rendered from these merged palettes. Dark is light purple on medium-dark gray;
  * light keeps white surfaces and uses a deeper purple where it carries text or an edge.
- * Surfaces are opaque; text, borders, hover and selection are the ink at an opacity, so they read
- * the same on every surface.
+ * Surfaces are opaque; text, borders, hover and selection are the ink at an opacity, so one value
+ * serves every surface. `scripts/checks/web-contrast.mjs` holds each to its floor per surface.
  */
 export const webDarkOverrides = {
-  // How much purple does. These move together, apart from the palette below.
+  // The main action's purple fill and the ink on it.
   primary: purpleRamp[400],
   primaryHover: purpleRamp[300],
   primaryDisabled: `${purpleRamp[400]}33`,
@@ -345,7 +344,7 @@ export const webDarkOverrides = {
 } as const satisfies Partial<WebColorTokens>;
 
 export const webLightOverrides = {
-  // How much purple does. These move together, apart from the palette below.
+  // The main action's purple fill and the ink on it.
   primary: purpleRamp[400],
   primaryHover: purpleRamp[300],
   primaryDisabled: `${purpleRamp[500]}66`,
@@ -387,9 +386,9 @@ export const webLightOverrides = {
 } as const satisfies Partial<WebColorTokens>;
 
 /**
- * The logo as it was drawn before the chrome turned purple on gray: `logo` is its ink,
- * `logoForeground` the bars cut into a disc of that ink, `logoPlate` the disc behind ink bars.
- * Held apart from the palette so a palette change leaves the logo as it is.
+ * The logo's own colours: `logo` is its ink, `logoForeground` the bars cut into a disc of that
+ * ink, `logoPlate` the disc behind ink bars. Held apart from the palette so a palette change
+ * leaves the logo as it is.
  */
 type ChromeColorTokens = WebColorTokens & {
   logo: string;
@@ -645,8 +644,8 @@ export function chromeTokensForAppearance(appearance: ResolvedAppearance): WebCo
 }
 
 /**
- * The page palette. The name is older than the chrome palette: the mobile page viewer
- * (`apps/mobile/app/page.tsx`) still calls it to match a page's background, and stays as it is.
+ * The page palette, not the chrome's. The mobile page viewer (`apps/mobile/app/page.tsx`) calls it
+ * to match a page's background.
  */
 export function webTokensForAppearance(appearance: ResolvedAppearance): WebColorTokens {
   return appearance === "light" ? pageLightTokens : pageDarkTokens;

@@ -94,7 +94,7 @@ export function CollectionCalendarView({
                   <span
                     className={`inline-flex size-6 items-center justify-center rounded-full text-caption tabular-nums ${
                       isToday
-                        ? "bg-primary font-medium text-primary-foreground"
+                        ? "bg-primary font-medium text-primary-foreground ring-1 ring-ring"
                         : "text-muted-foreground"
                     }`}
                   >
