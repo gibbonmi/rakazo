@@ -18,7 +18,8 @@ const OTHER_TABS = [
 const SETUP_TEXT: Record<SetupState, string> = {
   "space-not-enabled": "Development workspaces are disabled by this Space policy.",
   "no-workspace-roots": "No repository to open",
-  "no-repository": "No repository to open",
+  "no-repository":
+    "A Git repository shows here once it has a commit and is in a folder this server may open.",
   "no-project": "What should change in sample-repo?",
   "no-tasks-unopened-repository": "What should change in sample-repo?",
 };
@@ -68,8 +69,7 @@ for (const theme of ["dark", "light"] as const) {
     }
 
     await open(page, "projects-task-verified", theme);
-    await page.getByRole("button", { name: "More actions", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Preferences" }).click();
+    await page.getByRole("button", { name: "Preferences", exact: true }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await picture(page, testInfo, "projects-preferences", theme);
     expect(errors, "projects-preferences").toEqual([]);
@@ -79,6 +79,11 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.getByRole("button", { name: "Copy command", exact: true })).toBeVisible();
     await expect(page.getByText("Product", { exact: true })).toBeVisible();
     await picture(page, testInfo, "projects-narrow-setup", theme);
+
+    await open(page, "projects-setup-no-repository", theme);
+    await expect(page.getByText(SETUP_TEXT["no-repository"], { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy setting", exact: true })).toHaveCount(0);
+    await picture(page, testInfo, "projects-narrow-no-repository", theme);
 
     await open(page, "projects-task-verified", theme);
     await page.getByRole("button", { name: "Tasks", exact: true }).click();

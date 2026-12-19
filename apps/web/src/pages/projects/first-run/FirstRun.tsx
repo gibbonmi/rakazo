@@ -35,8 +35,8 @@ export function FirstRun({
     input.current?.focus();
     onFocused();
   }, [hiddenToKeepSend, focusRequested, onFocused]);
-  const { name } = repository;
-  const question = t`What should change in ${name}?`;
+  const { label } = repository;
+  const question = t`What should change in ${label}?`;
   return (
     <div hidden={hiddenToKeepSend} className="m-auto w-full max-w-2xl space-y-3 p-4">
       {start.botsError ? <Notice tone="error">{start.botsError}</Notice> : null}
@@ -56,7 +56,7 @@ export function FirstRun({
           <div className="flex items-center gap-3 px-1 font-mono text-body-sm">
             <span className="flex min-w-0 items-center gap-1.5">
               <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-              <span className="truncate">{repository.name}</span>
+              <span className="truncate">{label}</span>
             </span>
             <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
               <GitBranch aria-hidden className="size-3.5 shrink-0" />

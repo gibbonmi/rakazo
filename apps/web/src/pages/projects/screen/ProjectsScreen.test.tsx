@@ -365,6 +365,19 @@ describe("The Projects frame", () => {
     expect(composer()?.getAttribute("aria-label")).toContain(sampleTaskDetail.title);
   });
 
+  it("keeps you where you are when a list read reorders the repositories or adds a task", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects");
+    expect(describeBox()?.getAttribute("aria-label")).toContain("sample-repo");
+
+    answer("devWorkspace/projects/list", [secondProject, sampleProject]);
+    serveTasks({ ...formatTask, projectId: secondProject.id, project: secondProject });
+    await rereadEverything();
+    expect(address).toBe("/app/projects");
+    expect(describeBox()?.getAttribute("aria-label")).toContain("sample-repo");
+  });
+
   it("does not show a different task when opening a stale link", async () => {
     await open("/app/projects/proj-1/tasks/archived-task");
     expect(sentTo("threads/get")).toHaveLength(0);
@@ -408,8 +421,7 @@ describe("The Projects frame", () => {
     answer("devWorkspace/projects/promotePreference", secondProject);
     await open();
     const openPreferences = async (name: string) => {
-      await click("More actions", repository(name));
-      await click("Preferences");
+      await click("Preferences", repository(name));
     };
 
     await openPreferences("sample-repo");
@@ -476,6 +488,24 @@ describe("The Projects frame", () => {
     ]);
     expect(address).toBe("/app/projects/proj-1");
     expect(describeBox()?.getAttribute("aria-label")).toContain("sample-repo");
+  });
+
+  it("stays in the repository you moved to when an earlier open finishes, and lists the opened one", async () => {
+    answer("devWorkspace/projects/list", [secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    const opened = deferred<DevProject>();
+    answer("devWorkspace/projects/create", () => opened.promise);
+    await open("/app/projects");
+
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    await act(async () => opened.resolve(sampleProject));
+    await settle();
+
+    expect(address).toBe("/app/projects/proj-2");
+    expect(describeBox()?.getAttribute("aria-label")).toContain("second-repo");
+    expect(control("Preferences", repository("sample-repo"))).toBeTruthy();
   });
 
   it("opens a repository whose folder name is longer than a project name may be", async () => {
@@ -551,6 +581,17 @@ describe("The Projects frame", () => {
       'pnpm --filter @rakazo/api exec node --env-file="$PWD/.env" --import tsx src/cli/admin.ts space projects space-7 enable',
     ]);
     Reflect.deleteProperty(navigator, "clipboard");
+  });
+
+  it("says what a repository needs, and offers no setting, when the folder is set but lists none", async () => {
+    answer("devWorkspace/capabilities", { ...sampleCapabilities, authorizedRepositories: [] });
+    answer("devWorkspace/projects/list", []);
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects");
+
+    expect(rail().textContent).toContain("once it has a commit");
+    expect(control("Copy setting", rail())).toBeUndefined();
+    expect(rail().textContent).not.toContain("Restart");
   });
 
   const startedTask = (over: Partial<DevTaskDetail>): DevTaskDetail => ({

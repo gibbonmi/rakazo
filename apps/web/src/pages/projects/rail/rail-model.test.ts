@@ -50,6 +50,29 @@ describe("repositories not opened yet", () => {
       ["docs-site", null],
     ]);
   });
+
+  it("tells rows that would read the same apart by the shortest end of their path", () => {
+    const app = (repositoryKey: string, defaultBaseRef = "main") => ({
+      ...repository!,
+      repositoryKey,
+      displayName: "app",
+      defaultBaseRef,
+    });
+    const rows = railRepositories([], [], null, [
+      app("work/app"),
+      app("personal/app"),
+      app("app"),
+      app("tools/app", "develop"),
+      docs,
+    ]);
+    expect(rows.map((row) => row.label)).toEqual([
+      "work/app",
+      "personal/app",
+      "app",
+      "app",
+      "docs-site",
+    ]);
+  });
 });
 
 describe("setup lines", () => {
@@ -65,9 +88,9 @@ describe("setup lines", () => {
     expect(setupLines(unconfigured, space).map((line) => line.kind)).toEqual(["env", "command"]);
   });
 
-  it("asks for a repository root when everything is on but no repository is listed", () => {
+  it("says what a repository needs, not a setting, when roots are set but none is listed", () => {
     const empty = { ...unconfigured, workspaceConfigured: true, spaceAllowed: true };
-    expect(setupLines(empty, space).map((line) => line.kind)).toEqual(["env"]);
+    expect(setupLines(empty, space).map((line) => line.kind)).toEqual(["eligibility"]);
   });
 
   it("asks only for the command when roots are set and the Space has Projects off", () => {

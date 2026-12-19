@@ -14,7 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, FolderGit2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { useSave, useSpaceQueries } from "../../../lib/query/query";
 import { errorText } from "../../../lib/query/user-error";
@@ -25,12 +25,10 @@ import type { RailRepository } from "../rail/rail-model";
 import { railRepositories, setupLines } from "../rail/rail-model";
 import type { NarrowPane } from "./TaskPanes";
 import { TaskPanes } from "./TaskPanes";
+import type { Destination } from "./use-place";
+import { usePlace } from "./use-place";
 import { useProjectsData, useTaskDetail } from "./use-projects-data";
 import { openProject } from "./use-start-task";
-
-const projectPath = (projectId: string) => `/app/projects/${projectId}`;
-
-const taskPath = (projectId: string, taskId: string) => `${projectPath(projectId)}/tasks/${taskId}`;
 
 function taskDetailToSummary(detail: DevTaskDetail): DevTaskSummary {
   const {
@@ -55,23 +53,24 @@ function addFirst<T extends { id: string }>(list: T[] | undefined, item: T): T[]
   return list.some((existing) => existing.id === item.id) ? list : [item, ...list];
 }
 
-function useLandOnFirstTaskOncePerLocation(listedAtBareAddress: DevTaskSummary[] | null) {
-  const navigate = useNavigate();
-  const { key } = useLocation();
-  const [landedAt, setLandedAt] = useState<string | null>(null);
-  const landing = listedAtBareAddress !== null && landedAt !== key;
-  const first = landing ? listedAtBareAddress[0] : undefined;
-  useEffect(() => {
-    if (!landing) return;
-    setLandedAt(key);
-    if (first) void navigate(taskPath(first.projectId, first.id), { replace: true });
-  }, [landing, first, key, navigate]);
-  return first !== undefined;
+function defaultPlace(
+  repositories: readonly RailRepository[],
+  tasks: readonly DevTaskSummary[],
+): Destination | null {
+  const [task] = tasks;
+  const repository = task
+    ? repositories.find((item) => item.projectId === task.projectId)
+    : repositories[0];
+  if (!repository) return null;
+  return {
+    repositoryKey: repository.key,
+    projectId: repository.projectId,
+    taskId: task?.id ?? null,
+  };
 }
 
 export function ProjectsScreen() {
   const { t } = useLingui();
-  const navigate = useNavigate();
   const { projectId, taskId } = useParams<{ projectId?: string; taskId?: string }>();
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
@@ -83,12 +82,9 @@ export function ProjectsScreen() {
 
   const projects = data.projects.data ?? [];
   const tasks = data.tasks.data ?? [];
-  const project = projects.find((item) => item.id === projectId);
+  const { place, chosen, move } = usePlace(projects);
+  const project = projects.find((item) => item.repositoryKey === place?.repositoryKey);
   const summary = tasks.find((item) => item.id === taskId && item.projectId === projectId);
-
-  const landingOnTask = useLandOnFirstTaskOncePerLocation(
-    !projectId && !taskId && data.tasks.isSuccess ? tasks : null,
-  );
 
   const detailQuery = useTaskDetail(summary?.id);
   const detail =
@@ -115,11 +111,13 @@ export function ProjectsScreen() {
     detail,
     blocked ? [] : (capabilities?.authorizedRepositories ?? []),
   );
-  const target = taskId
-    ? undefined
-    : projectId
-      ? repositories.find((item) => item.projectId === projectId)
-      : repositories[0];
+  const here = repositories.find((item) => item.key === place?.repositoryKey);
+  const listed = data.projects.isSuccess && data.tasks.isSuccess;
+  const fallback = chosen || !listed ? null : defaultPlace(repositories, tasks);
+  useEffect(() => {
+    if (fallback) move(fallback, { by: "default" });
+  }, [fallback, move]);
+  const target = taskId ? undefined : here;
   const preferencesProject = projects.find((item) => item.id === preferencesProjectId);
 
   const lastMade = tasks.reduce<DevTaskSummary | null>(
@@ -127,7 +125,7 @@ export function ProjectsScreen() {
     null,
   );
 
-  function started(created: DevTaskDetail) {
+  function started(created: DevTaskDetail, repositoryKey: string) {
     const listKey = queries.devWorkspace.tasks.list.queryKey({ input: {} });
     queryClient.setQueryData<DevTaskSummary[]>(listKey, (current) =>
       addFirst(current, taskDetailToSummary(created)),
@@ -135,13 +133,20 @@ export function ProjectsScreen() {
     const detailKey = queries.devWorkspace.tasks.get.queryKey({ input: { taskId: created.id } });
     queryClient.setQueryData<DevTaskDetail>(detailKey, created);
     setActivePane("chat");
-    void navigate(taskPath(created.projectId, created.id));
+    const startedIn = { repositoryKey, taskId: null };
+    move(
+      { ...startedIn, projectId: created.projectId, taskId: created.id },
+      { by: "request", startedIn },
+    );
   }
 
-  function showComposer(inProject: string) {
+  function showComposer(repository: RailRepository) {
     setActivePane("chat");
     setFocusRequested(true);
-    void navigate(projectPath(inProject));
+    move(
+      { repositoryKey: repository.key, projectId: repository.projectId, taskId: null },
+      { by: "person" },
+    );
   }
 
   const offered: Record<NarrowPane, boolean> = {
@@ -154,10 +159,11 @@ export function ProjectsScreen() {
   const openRepository = useSave({
     save: (repository: RailRepository, client) => openProject(client, repository),
     stale: [queries.devWorkspace.projects.list.key()],
-    onSaved: (created) => {
+    onSaved: (created, repository) => {
       const key = queries.devWorkspace.projects.list.queryKey({ input: {} });
       queryClient.setQueryData<DevProject[]>(key, (current) => addFirst(current, created));
-      showComposer(created.id);
+      const startedIn = { repositoryKey: repository.key, taskId: null };
+      move({ ...startedIn, projectId: created.id }, { by: "request", startedIn });
     },
     failed: t`Could not open project`,
   });
@@ -175,7 +181,7 @@ export function ProjectsScreen() {
     }
     if (
       loading ||
-      landingOnTask ||
+      fallback ||
       (projectId && !project && data.projects.isFetching) ||
       (taskId && !summary && data.tasks.isFetching)
     ) {
@@ -208,7 +214,7 @@ export function ProjectsScreen() {
           focusRequested={focusRequested}
           onFocused={() => setFocusRequested(false)}
           lastUsedBotId={lastMade?.botId ?? null}
-          onStarted={started}
+          onStarted={(created) => started(created, repository.key)}
         />
       ));
     }
@@ -286,13 +292,16 @@ export function ProjectsScreen() {
           selectedRepositoryKey={target?.key ?? null}
           loading={loading}
           className={pane === "tasks" ? "flex" : "hidden lg:flex"}
-          onSelectTask={(inProject, selected) => {
+          onSelectTask={(repository, selected) => {
             setActivePane("chat");
-            void navigate(taskPath(inProject, selected));
+            move(
+              { repositoryKey: repository.key, projectId: repository.projectId, taskId: selected },
+              { by: "person" },
+            );
           }}
           onCompose={(repository) => {
-            if (repository.projectId) showComposer(repository.projectId);
-            else openRepository.run(repository);
+            showComposer(repository);
+            if (!repository.projectId) openRepository.run(repository);
           }}
           onShowPreferences={setPreferencesProjectId}
         />
