@@ -153,13 +153,13 @@ export function ScratchpadSection({
               />
               <div className="min-w-0 flex-1 break-words">
                 <div
-                  className={`text-start text-body-lg ${item.status === "done" ? "text-muted-foreground/80 line-through" : item.status === "parked" ? "text-muted-foreground" : "text-foreground"}`}
+                  className={`text-start text-body-lg ${item.status === "done" ? "text-muted-foreground line-through" : item.status === "parked" ? "text-muted-foreground" : "text-foreground"}`}
                   dir="auto"
                 >
                   {item.title}
                 </div>
                 {item.notes ? (
-                  <div className="mt-0.5 text-body-sm text-muted-foreground/80" dir="auto">
+                  <div className="mt-0.5 text-body-sm text-muted-foreground" dir="auto">
                     {item.notes}
                   </div>
                 ) : null}

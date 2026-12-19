@@ -113,7 +113,7 @@ function RunRow({ run }: { run: RoutineRun }) {
   return (
     <li data-testid="routine-run-row" className="text-body-sm">
       {chatTo ? (
-        <Link to={chatTo} className={`${lineClass} hover:bg-accent`}>
+        <Link to={chatTo} className={`${lineClass} group/run hover:bg-accent`}>
           {line}
         </Link>
       ) : (
