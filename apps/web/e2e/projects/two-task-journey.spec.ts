@@ -52,7 +52,13 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
   await signup(page, `projects-${randomUUID()}@rakazo.test`, "password12", "Projects Journey");
   await completeOnboarding(page);
   await rpc(page, "preferences/update", { labToggle: { feature: "projects", enabled: true } });
-  const { current: space } = await rpc<{ current: { id: string } }>(page, "spaces/list", {});
+  const { current: space } = await rpc<{ current: { id: string; bots: { id: string }[] } }>(
+    page,
+    "spaces/list",
+    {},
+  );
+  expect(space.bots).toHaveLength(1);
+  const botId = space.bots[0]!.id;
   await enableProjectsAsOperator(space.id);
   const repository = await seedRepository(projectsApi.root);
 
@@ -70,11 +76,15 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
     await page
       .getByPlaceholder(`What should change in ${repository.name}?`)
       .fill(`${task.title}\nPlan it: create ${task.file} containing "${task.line}".`);
+    const created = page.waitForRequest(
+      (request) => new URL(request.url()).pathname === "/rpc/devWorkspace/tasks/create",
+    );
     await clickAndWaitForRpc(
       page,
       page.getByRole("button", { name: "Send message", exact: true }),
       "devWorkspace/tasks/create",
     );
+    expect((await created).postDataJSON().json.botId).toBe(botId);
     await expect(inspector(page).getByText(`Create ${task.file} containing`)).toBeVisible();
   }
 
