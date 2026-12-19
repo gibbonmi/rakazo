@@ -100,8 +100,10 @@ function writeRegularFileBytesNoFollow(
 }
 
 /**
- * safeGitEnv plus environment config turning off, by name, each hook declared in the repository's
- * Git config: Git 2.54 and later run those whatever core.hooksPath says. Names travel in the
+ * safeGitEnv plus environment config turning off, by name, each hook this config lookup sees from
+ * `repoOrWorktreePath`: Git 2.54 and later run those whatever core.hooksPath says. A hook that a
+ * conditional include adds only elsewhere, such as in a worktree the command creates, is not seen
+ * here; on Git 2.56 and later safeGitArgs's per-event switches stop it. Names travel in the
  * environment so that any name survives.
  */
 async function gitEnvWithoutConfigHooks(

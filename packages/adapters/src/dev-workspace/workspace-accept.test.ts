@@ -554,7 +554,8 @@ describe("accepting a task change into the person's repository", () => {
     git(repoPath, ["config", "hook.Planted guard.v2.command", `echo config >> '${marker}' #`]);
     git(repoPath, ["config", "hook.Planted guard.v2.event", "reference-transaction"]);
     git(repoPath, ["config", "--add", "hook.Planted guard.v2.event", "post-index-change"]);
-    // The hooks do fire for an ordinary Git command, so an absent marker below means something.
+    // At least one of these hooks fires for an ordinary Git command, so an absent marker below is
+    // not for want of a working hook. It does not show that each one fires.
     git(repoPath, ["update-ref", "refs/heads/probe", "HEAD"]);
     expect(existsSync(marker)).toBe(true);
     rmSync(marker);
