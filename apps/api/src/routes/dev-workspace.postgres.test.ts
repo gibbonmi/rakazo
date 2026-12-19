@@ -1684,18 +1684,20 @@ describePostgres(
           path: "src/formatter.mjs",
           content: `export const formatSize = (bytes) => \`\${bytes} ${unit}\`;\n`,
         });
-      const call = (candidateId: string) => ({
+      const call = (candidateId: string, operationKey: string) => ({
         taskId: task.id,
         candidateId,
-        operationKey: `call-${candidateId}`,
+        operationKey,
       });
       const first = await edit("PB");
       const branch = "refs/heads/rakazo/add-petabyte-formatting";
 
-      await expect(teammate.devWorkspace.candidates.accept(call(first.id))).rejects.toThrow();
+      await expect(
+        teammate.devWorkspace.candidates.accept(call(first.id, "teammate-accept")),
+      ).rejects.toThrow();
       expect(branches()).toBe("");
 
-      const accepted = await client.devWorkspace.candidates.accept(call(first.id));
+      const accepted = await client.devWorkspace.candidates.accept(call(first.id, "accept-first"));
       expect(accepted.acceptedRef).toBe(branch);
       expect(accepted.activeCandidate).toMatchObject({
         acceptedRef: branch,
@@ -1707,24 +1709,26 @@ describePostgres(
       ).toBe(branch);
       expect(git("rev-parse", "HEAD")).toBe(head);
       expect(git("status", "--porcelain")).toBe("");
-      const again = await client.devWorkspace.candidates.accept(call(first.id));
+      const again = await client.devWorkspace.candidates.accept(
+        call(first.id, "accept-first-again"),
+      );
       expect(again.activeCandidate).toEqual(accepted.activeCandidate);
 
       const second = await edit("EB");
       const third = await edit("ZB");
       expect((await client.devWorkspace.tasks.get({ taskId: task.id })).acceptedRef).toBeNull();
-      await expect(client.devWorkspace.candidates.accept(call(second.id))).rejects.toThrow(
-        /current change/,
-      );
+      await expect(
+        client.devWorkspace.candidates.accept(call(second.id, "accept-second")),
+      ).rejects.toThrow(/current change/);
 
       const row = await runAsSystem("find the task worktree", () =>
         system.devTask.findUniqueOrThrow({ where: { id: task.id } }),
       );
       // Nothing has read the task since this edit, so accept has to notice the drift itself.
       writeFileSync(path.join(row.workspacePath!, "src/extra.mjs"), "export {};\n");
-      await expect(client.devWorkspace.candidates.accept(call(third.id))).rejects.toThrow(
-        /changed outside Rakazo/,
-      );
+      await expect(
+        client.devWorkspace.candidates.accept(call(third.id, "accept-third")),
+      ).rejects.toThrow(/changed outside Rakazo/);
       const captured = (
         await client.devWorkspace.workspace.recover({
           taskId: task.id,
@@ -1736,17 +1740,18 @@ describePostgres(
       await runAsSystem("leave an operation unfinished", () =>
         system.devTask.update({ where: { id: task.id }, data: { activeOperationKey: "crashed" } }),
       );
-      await expect(client.devWorkspace.candidates.accept(call(captured.id))).rejects.toThrow(
-        /did not finish/,
-      );
+      await expect(
+        client.devWorkspace.candidates.accept(call(captured.id, "accept-captured-interrupted")),
+      ).rejects.toThrow(/did not finish/);
       await client.devWorkspace.workspace.recover({
         taskId: task.id,
         action: "clear_interruption",
         operationKey: "clear",
       });
-      expect((await client.devWorkspace.candidates.accept(call(captured.id))).acceptedRef).toBe(
-        `${branch}-2`,
-      );
+      expect(
+        (await client.devWorkspace.candidates.accept(call(captured.id, "accept-captured")))
+          .acceptedRef,
+      ).toBe(`${branch}-2`);
 
       await client.devWorkspace.workspace.recover({
         taskId: task.id,
@@ -1756,20 +1761,22 @@ describePostgres(
       expect(branches()).toBe(`${branch}\n${branch}-2`);
 
       git("update-ref", `${branch}-2`, head);
-      await expect(client.devWorkspace.candidates.undoAccept(call(captured.id))).rejects.toThrow(
-        /has moved/,
-      );
-      await expect(teammate.devWorkspace.candidates.undoAccept(call(first.id))).rejects.toThrow();
+      await expect(
+        client.devWorkspace.candidates.undoAccept(call(captured.id, "undo-captured")),
+      ).rejects.toThrow(/has moved/);
+      await expect(
+        teammate.devWorkspace.candidates.undoAccept(call(first.id, "teammate-undo")),
+      ).rejects.toThrow();
       expect(branches()).toBe(`${branch}\n${branch}-2`);
 
-      const undone = await client.devWorkspace.candidates.undoAccept(call(first.id));
+      const undone = await client.devWorkspace.candidates.undoAccept(call(first.id, "undo-first"));
       const cleared = { acceptedRef: null, acceptedCommit: null, acceptedAt: null };
       expect(undone.candidates.find((item) => item.id === first.id)).toMatchObject(cleared);
       expect(undone.candidates.find((item) => item.id === captured.id)?.acceptedRef).toBe(
         `${branch}-2`,
       );
       expect(branches()).toBe(`${branch}-2`);
-      await client.devWorkspace.candidates.undoAccept(call(first.id));
+      await client.devWorkspace.candidates.undoAccept(call(first.id, "undo-first-again"));
       expect(branches()).toBe(`${branch}-2`);
       expect(git("rev-parse", "HEAD")).toBe(head);
       expect(git("status", "--porcelain")).toBe("");
@@ -1895,6 +1902,86 @@ describePostgres(
         git("rev-parse", "refs/heads/rakazo/revised-task-name"),
       );
       expect(branches()).toBe("refs/heads/rakazo/revised-task-name");
+    });
+
+    it("does nothing for an accept or undo replayed out of order", async () => {
+      const fixture = await acceptFixture("accept-replays");
+      const { client, task, candidate, branches } = fixture;
+      const branch = "refs/heads/rakazo/add-petabyte-formatting";
+
+      await fixture.accept("accept-1");
+      await fixture.undo("undo-1");
+      expect((await fixture.accept("accept-1")).acceptedRef).toBeNull();
+      expect(branches()).toBe("");
+
+      await fixture.accept("accept-2");
+      expect((await fixture.undo("undo-1")).acceptedRef).toBe(branch);
+      expect(branches()).toBe(branch);
+
+      await expect(fixture.undo("accept-2")).rejects.toThrow(/already used/);
+      const next = await client.devWorkspace.workspace.applyEdit({
+        taskId: task.id,
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operationKey: "edit-2",
+        path: "src/formatter.mjs",
+        content: "export const formatSize = (bytes) => bytes;\n",
+      });
+      await expect(
+        client.devWorkspace.candidates.accept({
+          taskId: task.id,
+          candidateId: next.id,
+          operationKey: "accept-2",
+        }),
+      ).rejects.toThrow(/already used/);
+      expect(branches()).toBe(branch);
+      expect(candidate.id).not.toBe(next.id);
+    });
+
+    it("keeps the person's branch when the record after a Git change fails and the call is replayed", async () => {
+      const fixture = await acceptFixture("accept-failed-record");
+      const { client, git, task, candidate, branches } = fixture;
+      const branch = "refs/heads/rakazo/add-petabyte-formatting";
+      const theirs = (name: string) => git("reflog", "show", "--format=%gs", name);
+
+      // Accept makes the branch, then cannot record that it finished.
+      let restore = await failCandidateWrites(candidate.id, '"acceptedAt" IS NULL');
+      await expect(fixture.accept("accept-1")).rejects.toThrow();
+      await restore();
+      const commit = git("rev-parse", branch);
+      // The person replaces it with a branch of their own at the same commit.
+      git("update-ref", "-d", branch, commit);
+      git("branch", "rakazo/add-petabyte-formatting", commit);
+      const replayed = await fixture.accept("accept-1");
+      expect(replayed.acceptedRef).toBeNull();
+      expect(replayed.activeCandidate?.acceptedRef).toBeNull();
+      expect(git("rev-parse", branch)).toBe(commit);
+      expect(theirs(branch)).toMatch(/^branch: Created from/);
+
+      // A new accept leaves their branch and finishes on the next name.
+      const accepted = await fixture.accept("accept-2");
+      expect(accepted.activeCandidate).toMatchObject({
+        acceptedRef: `${branch}-2`,
+        acceptedCommit: commit,
+      });
+      expect(branches()).toBe(`${branch}\n${branch}-2`);
+
+      // Undo deletes its branch, then cannot record that it did.
+      restore = await failCandidateWrites(candidate.id, '"acceptedRef" IS NOT NULL');
+      await expect(fixture.undo("undo-1")).rejects.toThrow();
+      await restore();
+      expect(branches()).toBe(branch);
+      git("branch", "rakazo/add-petabyte-formatting-2", commit);
+      const replayedUndo = await fixture.undo("undo-1");
+      expect(replayedUndo.activeCandidate?.acceptedRef).toBe(`${branch}-2`);
+      await expect(fixture.undo("undo-2")).rejects.toThrow(
+        "git branch -D rakazo/add-petabyte-formatting-2",
+      );
+      expect(branches()).toBe(`${branch}\n${branch}-2`);
+      expect(theirs(`${branch}-2`)).toMatch(/^branch: Created from/);
+      expect(git("rev-parse", `${branch}-2`)).toBe(commit);
+      const detail = await client.devWorkspace.tasks.get({ taskId: task.id });
+      expect(detail.acceptedRef).toBe(`${branch}-2`);
     });
   },
 );
