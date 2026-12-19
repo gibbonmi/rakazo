@@ -39,7 +39,6 @@ test("contrast matches WCAG, over the surface when translucent", () => {
   assert.equal(contrast("#ffffff", "#000000").toFixed(2), "21.00");
   assert.equal(contrast("#000000", "#ffffff").toFixed(2), "21.00");
   assert.equal(contrast("#ffffff00", "#000000"), 1);
-  // Half-transparent black on white is the grey halfway between.
   assert.equal(
     contrast("#00000080", "#ffffff").toFixed(2),
     contrast("#7f7f7f", "#ffffff").toFixed(2),
@@ -56,7 +55,6 @@ test("layers composite bottom first, in whole 8-bit steps", () => {
 test("distance is measured in OKLab, as each kind of vision sees it", () => {
   assert.equal(distance("#336699", "#336699"), 0);
   assert.equal(distance("#000000", "#ffffff").toFixed(1), "100.0");
-  // A red and a green that close up without red or green cones.
   assert.deepEqual(
     VISIONS.map((vision) => distance("#ff8b85", "#23c573", vision).toFixed(2)),
     ["28.82", "9.06", "4.51", "29.04"],
@@ -96,7 +94,6 @@ test("a label on a tint is held at the opacity its own theme draws", () => {
 });
 
 test("the purple fill is held to 3:1 wherever it marks a state on its own", () => {
-  // A fill pale enough for a dark label, as the light theme first had it.
   const failing = {
     ...themes.light,
     primary: "#bcb4f4",
