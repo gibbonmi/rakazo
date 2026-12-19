@@ -147,7 +147,25 @@ const ROWS = [
       mkdirSync(path.join(base(study), "data"));
       writeFileSync(path.join(base(study), "data", "someone-else.txt"), "keep\n");
     },
-    said: /data does not hold this build's marker, so the kit did not make it/,
+    said: /data does not hold this build's marker for its data folder/,
+    ...ALL_BUT_STOP,
+  },
+  {
+    check: "markerHasToken",
+    violation: "the build's own data and repos folders are swapped",
+    make: ({ study }) => {
+      moveAway(study, "data");
+      renameSync(path.join(base(study), "repos"), path.join(base(study), "data"));
+      renameSync(path.join(study, "moved-data"), path.join(base(study), "repos"));
+    },
+    said: /data does not hold this build's marker for its data folder/,
+    ...ALL_BUT_STOP,
+  },
+  {
+    check: "noFilterDriver",
+    violation: "the clone configures a Git filter driver",
+    make: ({ clone }) => gitOk(clone, "config", "filter.demo.smudge", "cat"),
+    said: /configures a Git filter driver, which runs its own command .*: filter\.demo\.smudge/,
     ...ALL_BUT_STOP,
   },
   {
@@ -180,6 +198,17 @@ const ROWS = [
     ...ALL_BUT_STOP,
   },
   {
+    check: "lockedWithToken",
+    violation: "the checkout and Git's record of it are gone",
+    make: ({ clone, study }) => {
+      const checkout = path.join(base(study), "checkout");
+      gitOk(clone, "worktree", "unlock", checkout);
+      gitOk(clone, "worktree", "remove", "--force", checkout);
+    },
+    said: /the build's checkout .*checkout is gone, and Git no longer records it/,
+    ...ALL_BUT_STOP,
+  },
+  {
     check: "noTrackedEdit",
     violation: "a tracked file in the checkout is edited",
     make: ({ study }) =>
@@ -188,6 +217,17 @@ const ROWS = [
         "export const changed = 1;\n",
       ),
     said: /has changes to tracked files, so it is not the build's commit: apps\/web\/main\.js/,
+    ...ALL_BUT_STOP,
+  },
+  {
+    check: "noTrackedEdit",
+    violation: "a tracked file is marked assume-unchanged, then edited",
+    make: ({ study }) => {
+      const checkout = path.join(base(study), "checkout");
+      gitOk(checkout, "update-index", "--assume-unchanged", "apps/web/main.js");
+      writeFileSync(path.join(checkout, "apps/web/main.js"), "export const changed = 1;\n");
+    },
+    said: /marks tracked files assume-unchanged or skip-worktree, so Git does not look at them: apps\/web\/main\.js/,
     ...ALL_BUT_STOP,
   },
   {
@@ -328,13 +368,6 @@ for (const row of ROWS)
       });
     });
 
-const hook =
-  (script) =>
-  ({ clone }) =>
-    writeFileSync(path.join(clone, ".git/hooks/post-checkout"), `#!/bin/sh\n${script}\n`, {
-      mode: 0o755,
-    });
-
 const FIRST_START = [
   {
     check: "noForbiddenEnvFile",
@@ -344,17 +377,15 @@ const FIRST_START = [
   },
   {
     check: "noForbiddenEnvFile",
-    violation: "the commit's post-checkout hook writes .env.local",
-    make: hook("echo PORT=1 > .env.local"),
+    violation: "a .env.local appears in the checkout while Git makes it",
+    duringCheckout: (checkout) => writeFileSync(path.join(checkout, ".env.local"), "PORT=1\n"),
     said: /checkout\/\.env\.local is a \.env file/,
-    madeCheckout: true,
   },
   {
     check: "noTrackedEdit",
-    violation: "the commit's post-checkout hook edits a tracked file",
-    make: hook("echo changed > apps/web/main.js"),
+    violation: "a tracked file changes while Git makes the checkout",
+    duringCheckout: (checkout) => writeFileSync(path.join(checkout, "apps/web/main.js"), "1;\n"),
     said: /has changes to tracked files, so it is not the build's commit: apps\/web\/main\.js/,
-    madeCheckout: true,
   },
   {
     check: "lockedWithToken",
@@ -387,23 +418,49 @@ const FIRST_START = [
   },
 ];
 
+const changingCheckout = (tools, change) => ({
+  ...tools,
+  exec(file, args, options) {
+    const result = tools.exec(file, args, options);
+    if (args.includes("worktree") && args.includes("add")) change(args.at(-2));
+    return result;
+  },
+});
+
 for (const row of FIRST_START)
-  test(`a first start, when ${row.violation}: refuses before ${row.madeCheckout ? "install" : "it makes anything"}`, async () => {
+  test(`a first start, when ${row.violation}: refuses before ${row.duringCheckout ? "install" : "it makes anything"}`, async () => {
     await withStudy(async (ctx) => {
       await row.make?.(ctx);
       const { state, study } = ctx;
       const before = JSON.stringify([state.containers, state.volumes]);
-      await assert.rejects(startBuild(ctx.request(), ctx.tools), (error) => {
+      const tools = row.duringCheckout
+        ? changingCheckout(ctx.tools, row.duringCheckout)
+        : ctx.tools;
+      await assert.rejects(startBuild(ctx.request(), tools), (error) => {
         assert.match(error.message, /^Refusing to touch the build in /);
         assert.match(error.message, row.said);
         return true;
       });
       assert.equal(JSON.stringify([state.containers, state.volumes]), before);
       assert.deepEqual(state.pnpm, [], "nothing ran in the checkout");
-      if (!row.madeCheckout) assert.equal(existsSync(base(study)), false);
+      if (!row.duringCheckout) assert.equal(existsSync(base(study)), false);
       else {
         assert.equal(readJson(manifestPath(study)).stage, "worktree");
         assert.equal(existsSync(path.join(base(study), LOCK_FILE)), false);
       }
     }, row.files);
   });
+
+test("no hook of the clone runs while the kit makes or checks the checkout", async () => {
+  await withStudy(async ({ clone, dir, start }) => {
+    const ran = path.join(dir, "hook-ran");
+    const hook = `#!/bin/sh\necho "$0" >> ${ran}\n`;
+    writeFileSync(path.join(clone, ".git/hooks/post-checkout"), hook, { mode: 0o755 });
+    mkdirSync(path.join(dir, "hooks"));
+    writeFileSync(path.join(dir, "hooks/post-checkout"), hook, { mode: 0o755 });
+    gitOk(clone, "config", "core.hooksPath", path.join(dir, "hooks"));
+    await start();
+    await start();
+    assert.equal(existsSync(ran), false, "a hook ran");
+  });
+});

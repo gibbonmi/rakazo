@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Judged commits are written from Git's object store as raw bytes: no index, no checkout, so no
 // filter, attribute, export rule or hook of the copy changes what is judged.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { deserialize } from "node:v8";
+import { gitOutput as git, git as runGit } from "./kit-git.mjs";
 import { VARIANTS } from "./make-practice-repo.mjs";
 import {
   inputsFor,
@@ -42,25 +43,6 @@ const answers = {};
 for (const [id, list] of Object.entries(inputs)) answers[id] = list.map((args) => outcome(id, args));
 writeSync(${ANSWER_FD}, serialize(answers));
 `;
-
-const GIT_ENV = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_TERMINAL_PROMPT: "0",
-  GIT_OPTIONAL_LOCKS: "0",
-  GIT_NO_REPLACE_OBJECTS: "1",
-};
-
-function git(repository, args, options = {}) {
-  return execFileSync("git", ["-C", repository, ...args], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ["pipe", "pipe", "pipe"],
-    env: GIT_ENV,
-    ...options,
-  });
-}
 
 function lines(text) {
   return text.split("\n").filter(Boolean);
@@ -157,9 +139,7 @@ function faultsFixedInTree(repository, tree, faults) {
 function variantOf(repository) {
   const found = Object.entries(VARIANTS).filter(
     ([, variant]) =>
-      spawnSync("git", ["-C", repository, "cat-file", "-e", `${variant.seed}^{commit}`], {
-        env: GIT_ENV,
-      }).status === 0,
+      runGit(repository, ["cat-file", "-e", `${variant.seed}^{commit}`]).status === 0,
   );
   if (found.length !== 1)
     throw new Error(`${repository} is not a practice copy: it holds no practice seed commit`);
@@ -260,15 +240,7 @@ export function verifyAccepted(repository) {
       line: `changed: ${where} after the seed, and no branch fixes a fault`,
     };
   }
-  const edited = lines(
-    git(repository, [
-      "-c",
-      "core.fsmonitor=false",
-      "status",
-      "--porcelain=v1",
-      "--untracked-files=all",
-    ]),
-  );
+  const edited = lines(git(repository, ["status", "--porcelain=v1", "--untracked-files=all"]));
   const edits = edited.length
     ? `; ${edited.length} path${edited.length === 1 ? "" : "s"} edited in the working tree fix nothing`
     : "";

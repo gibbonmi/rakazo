@@ -62,7 +62,7 @@ test("a build makes one new directory and restarts in it; --stop removes its con
     for (const folder of ["data", "workspaces", "repos"])
       assert.equal(
         readFileSync(path.join(dir, folder, MARKER_FILE), "utf8"),
-        `${manifest.token}\n`,
+        `${manifest.token} ${folder}\n`,
       );
     const [container] = state.containers;
     assert.equal(manifest.containerId, container.Id);
@@ -209,6 +209,19 @@ test("a checkout made just before an interruption carries its token, so the next
   });
 });
 
+test("a replace ref in the clone does not change what the checkout of the commit holds", async () => {
+  await withStudy(async ({ clone, commit, study, start }) => {
+    writeFileSync(path.join(clone, "extra"), "another build\n");
+    gitOk(clone, "add", "extra");
+    gitOk(clone, "commit", "--quiet", "-m", "Replacement");
+    gitOk(clone, "replace", commit, "HEAD");
+    await start();
+    const manifest = readJson(manifestPath(study));
+    assert.equal(manifest.commit, commit);
+    assert.equal(existsSync(path.join(base(study), "checkout/extra")), false);
+  });
+});
+
 test("only a tracked .env file whose name ends in .example may be in the checkout, outside node_modules", async () => {
   await withStudy(async ({ study, start }) => {
     await start();
@@ -239,7 +252,7 @@ test("a run's release leaves a lock that another run wrote since", async () => {
     assert.equal(readFileSync(lock, "utf8"), "1 another-run\n");
   });
 });
-test("a --dir with a control character is refused before anything is made", async () => {
+test("a --dir with a control character or a comma is refused before anything is made", async () => {
   await withStudy(async ({ study, state, start }) => {
     for (const name of ["new\nline", "tab\there"]) {
       await assert.rejects(start({ dir: path.join(study, name) }), (error) => {
@@ -250,6 +263,11 @@ test("a --dir with a control character is refused before anything is made", asyn
       });
       assert.equal(existsSync(path.join(study, name)), false);
     }
+    await assert.rejects(
+      start({ dir: path.join(study, "Study, Dec") }),
+      /Study, Dec holds a comma, and the app splits its list of workspace folders at commas/,
+    );
+    assert.equal(existsSync(path.join(study, "Study, Dec")), false);
     assert.deepEqual(
       state.executed.filter(([file]) => file === "docker"),
       [],

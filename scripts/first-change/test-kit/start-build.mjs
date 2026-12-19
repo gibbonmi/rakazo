@@ -29,6 +29,7 @@ import {
   shownPath,
   writeManifest,
 } from "./build-manifest.mjs";
+import { gitArgs, git as runGit } from "./kit-git.mjs";
 
 const SERVICES = ["@rakazo/api", "@rakazo/worker", "@rakazo/web", "@rakazo/sandbox-supervisor"];
 const PARENT_SETTINGS =
@@ -83,15 +84,11 @@ export function buildEnvironment(manifest, base, parent = process.env) {
 }
 
 function resolveCommit(tools, ref) {
-  const result = tools.exec("git", [
-    "-C",
+  const result = runGit(
     tools.clone,
-    "rev-parse",
-    "--verify",
-    "--quiet",
-    "--end-of-options",
-    `${ref}^{commit}`,
-  ]);
+    ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
+    { exec: tools.exec },
+  );
   if (result.status !== 0)
     throw new KitError(
       `${ref} is not a commit in ${tools.clone}. Fetch it, then pass its commit id: git rev-parse --verify 'origin/<branch>^{commit}'`,
@@ -100,21 +97,17 @@ function resolveCommit(tools, ref) {
 }
 
 function startProblems(build, wanted) {
-  const { manifest, docker, checkout } = build;
+  const { manifest, docker } = build;
   if (manifest.stage === "stopped")
     return [
       "this build was stopped with --stop, and its database is gone. Start a new build in a new folder",
     ];
-  const reached = (stage) => STAGES.indexOf(manifest.stage) >= STAGES.indexOf(stage);
-  const gone = (what) =>
-    `${what} is gone. Take this build down with --stop and start a new one in a new folder`;
   return [
     ...manifestMismatches(manifest, wanted),
-    ...(reached("worktree") && checkout.state === "absent"
-      ? [gone(`the build's checkout ${buildPaths(build.base).checkout}`)]
-      : []),
     ...(manifest.stage === "container" && !docker.container
-      ? [gone(`the build's container ${manifest.containerId.slice(0, 12)}, with its database,`)]
+      ? [
+          `the build's container ${manifest.containerId.slice(0, 12)} is gone, and its database with it. Take this build down with --stop and start a new one in a new folder`,
+        ]
       : []),
   ];
 }
@@ -144,9 +137,6 @@ function buildSteps(build) {
       throw new Error(`${[file, ...args].join(" ")} exited with ${result.status ?? result.signal}`);
   };
   const worktreeAdd = [
-    "git",
-    "-C",
-    tools.clone,
     "worktree",
     "add",
     "--detach",
@@ -159,7 +149,7 @@ function buildSteps(build) {
   return [
     {
       title: `Check out ${manifest.commit.slice(0, 9)} on its own, in ${paths.checkout}`,
-      command: worktreeAdd,
+      command: ["git", ...gitArgs(tools.clone, worktreeAdd)],
       done: () => reached("worktree"),
       run: () => {
         if (manifest.stage === "creating-worktree" && build.checkout.state === "ours") {
@@ -168,9 +158,12 @@ function buildSteps(build) {
           return;
         }
         record("creating-worktree");
-        capture(worktreeAdd);
+        const added = runGit(tools.clone, worktreeAdd, { exec: tools.exec });
+        if (added.error) throw added.error;
+        if (added.status !== 0)
+          throw new Error(`git worktree add exited with ${added.status}: ${said(added)}`);
         record("worktree");
-        // The commit's hooks or Git's settings may have written into the checkout.
+        // The checkout is not checked yet: look at what Git wrote before anything runs in it.
         const problems = guard("start", build);
         if (problems.length) throw refusal(base, problems);
       },

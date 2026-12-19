@@ -136,6 +136,10 @@ export function buildDirProblems(base) {
     return [
       `${shownPath(base)} holds a control character, such as a newline or a tab. Give a path without one.`,
     ];
+  if (base.includes(","))
+    return [
+      `${base} holds a comma, and the app splits its list of workspace folders at commas. Give a path without one.`,
+    ];
   const problems = [];
   const stat = lstatOrNull(base);
   const parent = path.dirname(base);
@@ -271,11 +275,16 @@ export function manifestMismatches(manifest, wanted) {
     );
 }
 
+export const markerText = (manifest, folder) => `${manifest.token} ${folder}\n`;
+
 export function makeFolders(base, manifest) {
   for (const folder of FOLDERS) {
     const dir = buildPaths(base)[folder];
     mkdirSync(dir);
-    writeFileSync(path.join(dir, MARKER_FILE), `${manifest.token}\n`, { flag: "wx", mode: 0o600 });
+    writeFileSync(path.join(dir, MARKER_FILE), markerText(manifest, folder), {
+      flag: "wx",
+      mode: 0o600,
+    });
   }
 }
 

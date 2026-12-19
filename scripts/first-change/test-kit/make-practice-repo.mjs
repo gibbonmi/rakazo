@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { gitOutput } from "./kit-git.mjs";
 import { PRACTICE, shown } from "./practice-reference.mjs";
 
 const IDENTITY = { name: "Practice Repo", email: "practice@example.com" };
@@ -289,14 +289,8 @@ test("titles become lower-case slugs", () => {
 const COMMON_FILES = { ".gitignore": "node_modules/\n", "package.json": packageJson };
 
 function git(cwd, ...args) {
-  return execFileSync("git", args, {
-    cwd,
-    encoding: "utf8",
+  return gitOutput(cwd, args, {
     env: {
-      PATH: process.env.PATH,
-      HOME: process.env.HOME,
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
       GIT_AUTHOR_NAME: IDENTITY.name,
       GIT_AUTHOR_EMAIL: IDENTITY.email,
       GIT_AUTHOR_DATE: DATE,

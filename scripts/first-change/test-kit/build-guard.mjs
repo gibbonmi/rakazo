@@ -11,10 +11,12 @@ import {
   MANIFEST_FILE,
   MARKER_FILE,
   manifestProblems,
+  markerText,
   rememberSecrets,
   STAGES,
   shellWord,
 } from "./build-manifest.mjs";
+import { git as runGit } from "./kit-git.mjs";
 
 const short = (id) => String(id).slice(0, 12);
 const reached = (manifest, stage) => STAGES.indexOf(manifest.stage) >= STAGES.indexOf(stage);
@@ -108,20 +110,21 @@ function markerHasToken({ base, manifest }) {
     if (!lstatOrNull(dir)?.isDirectory()) return [];
     const marker = path.join(dir, MARKER_FILE);
     const ours =
-      lstatOrNull(marker)?.isFile() && readFileSync(marker, "utf8").trim() === manifest.token;
+      lstatOrNull(marker)?.isFile() &&
+      readFileSync(marker, "utf8") === markerText(manifest, folder);
     return ours
       ? []
       : [
-          `${dir} does not hold this build's marker, so the kit did not make it. If you moved the build's folder, move it back. See it: ls -A ${shellWord(dir)}`,
+          `${dir} does not hold this build's marker for its ${folder} folder, so the kit did not make it there. If you moved or swapped the build's folders, put them back. See it: ls -A ${shellWord(dir)}`,
         ];
   });
 }
 
-function git(tools, args) {
-  const result = tools.exec("git", ["-C", tools.clone, ...args]);
+function git(tools, args, dir = tools.clone) {
+  const result = runGit(dir, args, { exec: tools.exec });
   if (result.error || result.status !== 0)
     throw new KitError(
-      `git ${args.join(" ")} failed in ${tools.clone}: ${(result.stderr || result.error?.message || "").trim()}`,
+      `git ${args.join(" ")} failed in ${dir}: ${(result.stderr || result.error?.message || "").trim()}`,
     );
   return result.stdout;
 }
@@ -163,7 +166,7 @@ export function checkoutState(manifest, base, tools) {
       state: "other",
       why: `Git holds no lock on it with this build's token, so the kit did not make it. ${look}`,
     };
-  const gitDir = tools.exec("git", ["-C", checkout, "rev-parse", "--absolute-git-dir"]);
+  const gitDir = runGit(checkout, ["rev-parse", "--absolute-git-dir"], { exec: tools.exec });
   const locked = gitDir.status === 0 ? path.join(gitDir.stdout.trim(), "locked") : null;
   if (
     !locked ||
@@ -185,9 +188,27 @@ export function checkoutState(manifest, base, tools) {
 const checkoutOf = (build) =>
   (build.checkout ??= checkoutState(build.manifest, build.base, build.tools));
 
+// Git runs a filter driver's command while it writes or compares files, and no setting turns
+// every driver off, so the kit refuses a clone that configures one.
+function noFilterDriver({ tools }) {
+  const result = runGit(tools.clone, ["config", "--name-only", "--get-regexp", "^filter\\."], {
+    exec: tools.exec,
+  });
+  const keys = result.status === 0 ? result.stdout.split("\n").filter(Boolean) : [];
+  return keys.length
+    ? [
+        `${tools.clone} configures a Git filter driver, which runs its own command while Git writes or compares the checkout: ${keys.join(", ")}. Remove it, or use a clone without one. See it: git -C ${shellWord(tools.clone)} config --get-regexp '^filter\\.'`,
+      ]
+    : [];
+}
+
 function lockedWithToken(build) {
   const { checkout } = buildPaths(build.base);
   const { state, why } = checkoutOf(build);
+  if (state === "absent" && reached(build.manifest, "worktree"))
+    return [
+      `the build's checkout ${checkout} is gone, and Git no longer records it. Take this build down with --stop and start a new one in a new folder`,
+    ];
   if (state === "missing")
     return [
       `the checkout ${checkout} is registered in ${build.tools.clone}, but its folder is missing. If you moved it, move it back`,
@@ -201,27 +222,27 @@ function lockedWithToken(build) {
 function noTrackedEdit(build) {
   if (checkoutOf(build).state !== "ours") return [];
   const { checkout } = buildPaths(build.base);
-  const result = build.tools.exec("git", [
-    "-C",
-    checkout,
-    "-c",
-    "core.fsmonitor=false",
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "--untracked-files=no",
-  ]);
-  if (result.status !== 0)
-    return [`git status failed in ${checkout}: ${(result.stderr ?? "").trim()}`];
-  const changed = result.stdout
-    .split("\0")
-    .filter(Boolean)
-    .map((entry) => entry.slice(3));
-  return changed.length
-    ? [
-        `the checkout ${checkout} has changes to tracked files, so it is not the build's commit: ${changed.join(", ")}. Put them back. See them: git -C ${shellWord(checkout)} status --short`,
-      ]
-    : [];
+  const entries = (args) => git(build.tools, args, checkout).split("\0").filter(Boolean);
+  const changed = entries(["status", "--porcelain=v1", "-z", "--untracked-files=no"]).map((entry) =>
+    entry.slice(3),
+  );
+  // Git status does not look at a file marked assume-unchanged or skip-worktree.
+  const hidden = entries(["ls-files", "-v", "-z"])
+    .filter((entry) => !entry.startsWith("H "))
+    .map((entry) => entry.slice(2));
+  const at = shellWord(checkout);
+  return [
+    ...(changed.length
+      ? [
+          `the checkout ${checkout} has changes to tracked files, so it is not the build's commit: ${changed.join(", ")}. Put them back. See them: git -C ${at} status --short`,
+        ]
+      : []),
+    ...(hidden.length
+      ? [
+          `the checkout ${checkout} marks tracked files assume-unchanged or skip-worktree, so Git does not look at them: ${hidden.join(", ")}. Clear the marks: git -C ${at} update-index --no-assume-unchanged --no-skip-worktree -- <file>`,
+        ]
+      : []),
+  ];
 }
 
 const forbiddenEnvFile = (file, tracked) => {
@@ -335,7 +356,7 @@ export const CHECKS = {
   manifest: [regularFile, ownerOnly, schemaValid, noLeftoverTemp],
   lock: [takesTheLock],
   folders: [notALink, markerHasToken],
-  checkout: [lockedWithToken, noTrackedEdit, noForbiddenEnvFile],
+  checkout: [noFilterDriver, lockedWithToken, noTrackedEdit, noForbiddenEnvFile],
   docker: [dockerAnswers, noStrangers, containerIdMatches, containerHasBothLabels, containerShape],
 };
 

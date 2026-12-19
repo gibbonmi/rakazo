@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { git } from "./kit-git.mjs";
 
 const TEMPLATES = fileURLToPath(new URL("../../../docs/first-change-test/", import.meta.url));
 const FILES = ["sheet.csv", "stalls.csv", "pauses.csv", "assists.md"];
@@ -10,9 +10,7 @@ const FILES = ["sheet.csv", "stalls.csv", "pauses.csv", "assists.md"];
 export function workTreeHolding(target) {
   let dir = target;
   while (!existsSync(dir)) dir = path.dirname(dir);
-  const result = spawnSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], {
-    encoding: "utf8",
-  });
+  const result = git(dir, ["rev-parse", "--show-toplevel"]);
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
