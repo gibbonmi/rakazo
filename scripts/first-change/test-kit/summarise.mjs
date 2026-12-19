@@ -68,7 +68,6 @@ const MILESTONE_ORDER = [
   ["first_message_sent", "plan_seen"],
   ["first_message_sent", "plan_approved"],
   ["first_message_sent", "change_seen"],
-  ["first_message_sent", "checks_seen"],
 ];
 const AFTER_REQUEST = ["plan_seen", "plan_approved", "change_seen"];
 const MILESTONES = [
@@ -291,6 +290,12 @@ export function readSheet(text, label = "sheet") {
     );
     if (other)
       refuse(label, row, `${row.buildName} names both ${other.condition} and ${row.condition}`);
+    if (first && row.condition !== "t3" && first.build !== row.build)
+      refuse(
+        label,
+        row,
+        `${row.condition} is ${first.build} in row ${first.line} but ${row.build} here; every session of a Rakazo condition runs one commit`,
+      );
     if (!first) names.set(row.condition, row);
   }
   return sessions;
@@ -327,35 +332,25 @@ function intervals(rows, sessions, label, kind) {
   return rows;
 }
 
-function withinCap(rows, label, kind) {
-  for (const row of rows) {
-    const { session, span } = row;
-    const fromStart = working(session.at.start, span[1], session.pauses).seconds;
-    if (fromStart > CAP_SECONDS)
-      refuse(
-        label,
-        row,
-        `the ${kind} ends ${fromStart} s of working time after start, past the ${CAP_SECONDS} s cap`,
-      );
-  }
-}
-
 export function readPauses(text, sessions, label = "pauses") {
   const pauses = intervals(records(text, PAUSE_COLUMNS, label), sessions, label, "pause");
   for (const session of sessions)
     session.pauses = pauses.filter((row) => row.session === session).map((row) => row.span);
-  withinCap(pauses, label, "pause");
   for (const session of sessions) checkWorkingTime(session, "sheet");
   return pauses;
 }
 
 export function readStalls(text, sessions, label = "stalls") {
   const stalls = intervals(records(text, STALL_COLUMNS, label), sessions, label, "stall");
-  withinCap(stalls, label, "stall");
   for (const row of stalls) {
     const fail = (problem) => refuse(label, row, problem);
     const { session } = row;
     const [start, end] = row.span;
+    const fromStart = working(session.at.start, end, session.pauses).seconds;
+    if (fromStart > CAP_SECONDS)
+      fail(
+        `the stall ends ${fromStart} s of working time after start, past the ${CAP_SECONDS} s cap`,
+      );
     const { seconds: length, paused } = working(start, end, session.pauses);
     row.duration = length;
     if (length < 30)
@@ -373,6 +368,15 @@ export function readStalls(text, sessions, label = "stalls") {
     if (DONE_AT_START[row.condition].includes(row.step))
       fail(
         `step ${row.step} is done before the clock starts in ${row.condition}, so it holds no stall`,
+      );
+    const requested = session.at.first_message_sent <= start;
+    if (!requested && STEPS.indexOf(row.step) > STEPS.indexOf("describe"))
+      fail(
+        `step ${row.step} comes after the first request, and the stall starts at ${row.start}, ${session.first_message_sent ? `before first_message_sent ${session.first_message_sent}` : "in a session with no first_message_sent"}. Until the first request the step is open, add repository or describe`,
+      );
+    if (requested && row.step === "describe")
+      fail(
+        `step describe is complete at first_message_sent ${session.first_message_sent}, and the stall starts at ${row.start}. Write the first step that was not complete then`,
       );
     row.firstEncounter = session.order_position === "1";
     row.deviates = length >= LADDER_SECONDS && session.assistCount === 0;

@@ -403,7 +403,7 @@ test("review 5, high 3: the copy's own tests and the verifier's check run in the
     const format = path.join(repository, "src/format.js");
     writeFileSync(
       format,
-      `const rules = new Intl.PluralRules();\n${readFileSync(format, "utf8").replace("count <= 1", 'count > 0 && rules.select(count) === "one"')}`,
+      `const rules = new Intl.PluralRules();\n${readFileSync(format, "utf8").replace("count <= 1", 'count > 0 && rules.select(count) === "one" && new Date(0).getTimezoneOffset() === 0')}`,
     );
     writeFileSync(
       path.join(repository, "test/environment.test.js"),

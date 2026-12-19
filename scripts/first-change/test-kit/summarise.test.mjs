@@ -263,6 +263,20 @@ test("each condition keeps one neutral name across the sheet", () => {
   refused({ "P2 old": { build: "build-3 abc1234" } }, /old is build-2 in row \d+ but build-3 here/);
 });
 
+test("review 6, medium 4: every session of a Rakazo condition runs one commit", () => {
+  assert.throws(
+    () => summarise(sheet(fullSheet({ "P4 new": { build: "build-1 def5678" } })), stalls([])),
+    /row \d+ \(P4\): new is build-1 abc1234 in row \d+ but build-1 def5678 here/,
+  );
+  assert.match(
+    summarise(
+      sheet(fullSheet({ "P4 t3": { build: "build-3 T3 Code 1.0, default mode, another folder" } })),
+      stalls([]),
+    ),
+    /^15 sessions/,
+  );
+});
+
 test("review 3, medium 6: the script takes pauses out of every duration, so a stall's length is not the facilitator's choice", () => {
   const rows = fullSheet({
     "P1 new": { first_message_sent: "10:00:50", stalls_over_30s: "1" },
@@ -322,10 +336,6 @@ test("time the clock was paused does not count toward the cap or the seconds to 
     /start 09:59:00 is before the session's start 10:00:00/,
   );
   refused([pause("P1", "new", "10:03:00", "10:03:00")], /end 10:03:00 is not after start 10:03:00/);
-  refused(
-    [pause("P1", "new", "10:12:10", "10:12:20")],
-    /pauses row 2 \(P1\): the pause ends 730 s of working time after start, past the 720 s cap/,
-  );
   refused(
     [pause("P6", "new", "10:03:00", "10:04:00")],
     /pauses row 2 \(P6\): no sheet row for P6 new/,
@@ -600,6 +610,44 @@ test("review 5, high 5: a stall with a recorded progress time inside it is refus
   );
 });
 
+test("review 6, high 1: a stall's step agrees with the first request", () => {
+  const rows = fullSheet({ "P2 new": { stalls_over_30s: "1" } });
+  const before = { start: "10:00:00", end: "10:01:00" };
+  const after = { start: "10:01:00", end: "10:02:05" };
+  const one = (fields) => summarise(sheet(rows), stalls([stall("P2", "new", fields)]));
+  assert.match(one({ ...before, step: "describe" }), /^15 sessions/);
+  assert.match(one({ ...after, step: "watch" }), /^15 sessions/);
+  assert.throws(
+    () => one({ ...before, step: "watch" }),
+    /stalls row 2 \(P2\): step watch comes after the first request, and the stall starts at 10:00:00, before first_message_sent 10:01:00/,
+  );
+  assert.throws(
+    () => one({ ...after, step: "describe" }),
+    /stalls row 2 \(P2\): step describe is complete at first_message_sent 10:01:00, and the stall starts at 10:01:00/,
+  );
+  const byHand = fullSheet({
+    "P2 new": { first_message_sent: "", made_by: "hand", stalls_over_30s: "1" },
+  });
+  assert.throws(
+    () => summarise(sheet(byHand), stalls([stall("P2", "new", { step: "accept" })])),
+    /step accept comes after the first request, and the stall starts at 10:02:00, in a session with no first_message_sent/,
+  );
+});
+
+test("review 6, high 2 and medium 5: a pause after the cap and a check before the first request are both allowed", () => {
+  const atCap = fullSheet({ "P1 new": { accepted: "10:12:00" } });
+  assert.match(
+    summarise(sheet(atCap), stalls([]), {
+      pauses: pauses([pause("P1", "new", "10:12:01", "10:12:13")]),
+    }),
+    /seconds to the agent's unaided fix: P1 720/,
+  );
+  const checkedFirst = fullSheet({
+    "P2 t3": { made_by: "hand", checks_seen: "10:00:50", first_message_sent: "10:01:00" },
+  });
+  assert.match(summarise(sheet(checkedFirst), stalls([])), /^15 sessions/);
+});
+
 test("review 5, high 5: a stall of 120 s or more with no assist is listed as a script deviation, and the summary still exits 0", () => {
   const rows = fullSheet({
     "P1 new": { stalls_over_30s: "1" },
@@ -614,9 +662,11 @@ test("review 5, high 5: a stall of 120 s or more with no assist is listed as a s
       stall("P2", "new", { seconds: 119, step: "plan" }),
     ]),
   );
-  assert.equal(
-    output.slice(output.indexOf("Script deviations")).split("\n").slice(0, 3).join("\n"),
-    "Script deviations\n  stalls row 2 (P1 new): a stall of 120 s of working time at accept, in a session with no assist. The ladder gives the Level 1 line at 120 s.\n",
+  const deviations = output.slice(output.indexOf("Script deviations")).split("\n").slice(1, 3);
+  assert.match(
+    deviations[0],
+    /stalls row 2 \(P1 new\): a stall of 120 s of working time at accept/,
   );
+  assert.equal(deviations[1], "");
   assert.doesNotMatch(summarise(sheet(fullSheet()), stalls([])), /Script deviations/);
 });

@@ -144,7 +144,7 @@ test("the items on a page", () => {
     },
   },
   B: {
-    seed: "7977888bb4bca7f681a250b48688c01b337c750d",
+    seed: "ea52bd6f100b7236381c02e1a0e5e5402af1c0ce",
     faults: [
       {
         id: "truncate",

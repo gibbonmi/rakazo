@@ -121,7 +121,7 @@ export const PRACTICE = {
   percent: {
     rule: '`percent(part, whole)` returns `part` as a share of `whole`, rounded to a whole percent and followed by %. When `whole` is 0, it returns "0%".',
     describeInputs:
-      "every `part` from 0 to 60 with every `whole` from 0 to 40, except where the share falls exactly halfway between two whole percents",
+      "every whole number `part` from 0 to 60 with every whole number `whole` from 0 to 40, except where the share falls exactly halfway between two whole percents",
     inputs: () =>
       product(range(0, 60), range(0, 40)).filter(([part, whole]) => !halfway(part, whole)),
     examples: [

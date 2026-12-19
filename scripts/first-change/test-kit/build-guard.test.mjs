@@ -249,7 +249,7 @@ const ROWS = [
     ...ALL_BUT_STOP,
   },
   {
-    check: "noTrackedEdit",
+    check: "onlyCommittedFiles",
     violation: "a tracked file in the checkout is edited",
     make: ({ study }) =>
       writeFileSync(
@@ -260,7 +260,18 @@ const ROWS = [
     ...ALL_BUT_STOP,
   },
   {
-    check: "noTrackedEdit",
+    check: "onlyCommittedFiles",
+    violation: "a file Git does not track is added to the checkout",
+    make: ({ study }) =>
+      writeFileSync(
+        path.join(base(study), "checkout/apps/web/vite.config.js"),
+        "export default {};\n",
+      ),
+    names: [() => "apps/web/vite.config.js", "has files Git does not track"],
+    ...ALL_BUT_STOP,
+  },
+  {
+    check: "onlyCommittedFiles",
     violation: "a tracked file is marked assume-unchanged, then edited",
     make: ({ study }) => {
       const checkout = path.join(base(study), "checkout");
@@ -428,7 +439,7 @@ const FIRST_START = [
     names: [inBuild("checkout/.env.local"), "is a .env file"],
   },
   {
-    check: "noTrackedEdit",
+    check: "onlyCommittedFiles",
     violation: "a tracked file changes while Git makes the checkout",
     duringCheckout: (checkout) => writeFileSync(path.join(checkout, "apps/web/main.js"), "1;\n"),
     names: [() => "apps/web/main.js", "has changes to tracked files"],

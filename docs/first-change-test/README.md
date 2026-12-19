@@ -62,7 +62,7 @@ The redesign is still in progress. Fetch its branch on the day. The set-up block
 
 The person can see folder paths and the account name, so these never say old, new or T3 Code. Each condition gets one of the names `build-1`, `build-2` and `build-3`, by chance: write the three names on cards, shuffle them, and deal one each to old, new and T3 Code. The build directory, its practice copies, the browser profile and the placeholder account all carry that name. `start-build.mjs` takes only the name.
 
-The mapping from name to condition is in two places, and the person sees neither: the sheet's `build` column, where every row starts with the condition's name, and the variables `OLD`, `NEW` and `T3` in your terminals. Keep the sheet and your terminals out of the person's view. `summarise.mjs` refuses a sheet where a condition has two names or a name has two conditions.
+The mapping from name to condition is in two places, and the person sees neither: the sheet's `build` column, where every row starts with the condition's name, and the variables `OLD`, `NEW` and `T3` in your terminals. Keep the sheet and your terminals out of the person's view. `summarise.mjs` refuses a sheet where a condition has two names, a name has two conditions, or a Rakazo condition has two commits.
 
 Use the same model in all three conditions where the tools allow it, and write it in the `model` column. A different model changes how long the agent takes and how good its change is. The test would then blame the tool for the model.
 
@@ -171,7 +171,7 @@ Every command checks the build before it changes anything, with one gate: what a
 - The manifest is missing, a link, readable by others, or not as the kit wrote it, or a temporary copy of it is left from an interrupted write. Every command checks this.
 - Another run holds the lock, or a run that ended left it. Start and `--stop` check this.
 - A folder is missing, is a link, or does not carry the build's token. Start and `--enable-projects` check this, as they run the app with those folders.
-- The checkout is missing or gone, is not the worktree the kit made, is not at the build's commit, has a changed tracked file, or marks a tracked file assume-unchanged or skip-worktree, which hides a change from Git: the commit the script shows must be the code that runs. Or it holds a `.env` file outside `node_modules`; the only exception is a file the commit tracks whose name ends in `.example`, such as `.env.example`. Or your clone configures a Git filter driver, which would run its own command while Git writes or compares the checkout. Start and `--enable-projects` check this. A bad checkout never blocks `--stop`, which runs nothing in it.
+- The checkout is missing or gone, is not the worktree the kit made, is not at the build's commit, has a changed tracked file, has a file Git does not track and does not ignore, or marks a tracked file assume-unchanged or skip-worktree, which hides a change from Git: the commit the script shows must be the code that runs. Or it holds a `.env` file outside `node_modules`; the only exception is a file the commit tracks whose name ends in `.example`, such as `.env.example`. Or your clone configures a Git filter driver, which would run its own command while Git writes or compares the checkout. Start and `--enable-projects` check this. A bad checkout never blocks `--stop`, which runs nothing in it.
 - Docker does not answer; Docker answers for the recorded id with another container; the container lacks either of the build's two labels, its folder and its token; the container's image or port differ from the build's; or Docker holds another container with the build's label. Every command checks this. A start adopts the one container that carries both labels when the manifest records no container and its stage says the last run was making one; the other commands refuse it until then.
 
 Every Git command of the kit, in the launcher and in the verifier, runs with the repository's hooks, file monitor and replacement refs switched off, and without your system and global Git settings. So no code from your clone runs while the kit makes or checks the checkout. A first start checks the files of the commit before it makes anything, and checks the checkout again once Git has made it, before it installs anything. A start also refuses when its arguments differ from the manifest, for example another port, when a part it made is gone, and when the build was stopped with `--stop`: a stopped build never starts again, so start a new one in a new folder.
@@ -274,7 +274,7 @@ A progress event is one of these:
 - The person runs a command in the terminal.
 - The agent shows new output: a plan, a message, a changed file, or a command it runs.
 
-A stall is a gap of 30 seconds or more of working time between two progress events. It starts at the last progress event and ends at the next one. The clock's start counts as a progress event, so a person who sits at the first screen is stalled from `start`. The end of the condition closes an open stall: log it up to that moment if it reached 30 seconds. The condition ends when the verifier prints `accepted`, at the cap, or when you end it from the ladder. Log one stall row for each stall, with its start and end. Each gap belongs to one step, so two stalls of one session never overlap. A progress time on the sheet, such as `first_message_sent`, ends a stall, so `summarise.mjs` refuses a stall with one inside it; a stall may start or end at one. It also refuses a row that lasts under 30 seconds of working time. A stall or a pause may end after the commit, for example while the person has not said "done" yet or while you run the verifier again, as long as it ends within the cap.
+A stall is a gap of 30 seconds or more of working time between two progress events. It starts at the last progress event and ends at the next one. The clock's start counts as a progress event, so a person who sits at the first screen is stalled from `start`. The end of the condition closes an open stall: log it up to that moment if it reached 30 seconds. The condition ends when the verifier prints `accepted`, at the cap, or when you end it from the ladder. Log one stall row for each stall, with its start and end. Each gap belongs to one step, so two stalls of one session never overlap. A progress time on the sheet, such as `first_message_sent`, ends a stall, so `summarise.mjs` refuses a stall with one inside it; a stall may start or end at one. It also refuses a row that lasts under 30 seconds of working time. A stall may end after the commit, for example while the person has not said "done" yet, as long as it ends within the cap. A pause may start or end at any time after `start`, also after the cap: paused time is never working time.
 
 Another example. You finish reading the task at 14:05:00. The person reads the screen and opens a new page at 14:05:50: log a stall at `open`, from 14:05:00 to 14:05:50. Later, the agent shows its last output at 14:14:30, and the person has already seen the change. Nothing happens until the cap at 14:17:00. You said the Level 1 line at 14:16:30, which is not a progress event. Log a stall at `accept`, from 14:14:30 to 14:17:00.
 
@@ -289,6 +289,8 @@ The stall's step is the first step of the job that was not complete when the sta
 | `watch`          | The agent stops working on the change.                                      |
 | `review`         | The person has the agent's change in view, as a diff or as changed files.   |
 | `accept`         | `verify-accepted.mjs` prints `accepted`.                                    |
+
+`summarise.mjs` holds the step to the one event the sheet always has. Until `first_message_sent`, the step is `open`, `add repository` or `describe`. From that time on, it is never `describe`. A session with no first request keeps to the first three steps.
 
 Use the assist ladder when one stall reaches 120 seconds:
 
@@ -317,13 +319,13 @@ At 12 minutes of working time, stop the person and run the verifier once more. A
 
 When two endings fall at once, `accepted` wins over the cap, and the cap wins over the ladder's closing line. A "done" at the cap gets the cap's run of the verifier and no fixed reply.
 
-If the line starts with `verifier error`, the verifier could not answer. That says nothing about the person's work, and it is not an assist. Pause: say "One moment, please.", and note the clock time. Resolve the error. Most often the path is wrong; run the line for this condition again. When the verifier answers, note the clock time, write the pause in `pauses.csv`, and go on as its answer says. If the answer was `accepted`, the condition is over: the commit came before the pause, so the pause takes nothing off the time to it.
+If the line starts with `verifier error`, the verifier could not answer. That says nothing about the person's work, and it is not an assist. Pause: say "One moment, please.", and note the clock time. Resolve the error. Most often the path is wrong; run the line for this condition again. When the verifier answers, note the clock time, write the pause in `pauses.csv`, and go on as its answer says. If the answer was `accepted`, the condition is over: the commit came before the pause, so the pause takes nothing off the time to it. The same holds for the run at the cap. The person has stopped, so the pause changes no time, and an `accepted` on the retry still counts.
 
 ### Outcome
 
 Decide `outcome` in this order:
 
-1. `unfinished`: the verifier never printed `accepted` by the cap, or you ended the condition from the ladder.
+1. `unfinished`: the verifier never printed `accepted`, also not on its run at the cap, or you ended the condition from the ladder.
 2. `aided`: the verifier printed `accepted`, and you delivered at least one assist.
 3. `unaided`: the verifier printed `accepted`, and you delivered no assist.
 
@@ -403,7 +405,7 @@ Fill one sheet row per person per condition, one stall row per stall, and one pa
 | `end`                      | The clock time you went on.                                |
 | `reason`                   | What the verifier printed, in short, and what resolved it. |
 
-`summarise.mjs` refuses a sheet or a log with a problem, and names the row. For example, it refuses a time before `start` or past the cap, milestones out of order, a plan or an approval before the first request, an empty `build`, `model`, `task` or `made_by`, a `build` that does not start with the condition's one name, a `start_state` the condition does not have, a row that does not match the plan, a stall at a step done before the clock started, a stall under 30 seconds of working time, a stall with a progress time of its session inside it, two pauses or two stalls of one session that overlap (one may end where the next starts), a pause or a stall that ends past the cap, and a stall count that differs from the stall log. It checks the rows against each other, and it cannot see progress nobody wrote down.
+`summarise.mjs` refuses a sheet or a log with a problem, and names the row. For example, it refuses a time before `start` or past the cap, a plan, an approval or the agent's change in view before the first request, an empty `build`, `model`, `task` or `made_by`, a `build` that does not start with the condition's one name, a `start_state` the condition does not have, a row that does not match the plan, a stall at a step done before the clock started, a stall whose step disagrees with the first request, a Rakazo condition with two commits, a stall under 30 seconds of working time, a stall with a progress time of its session inside it, two pauses or two stalls of one session that overlap (one may end where the next starts), a stall that ends past the cap, and a stall count that differs from the stall log. It checks the rows against each other, and it cannot see progress nobody wrote down.
 
 ### Keep study data out of the repository
 

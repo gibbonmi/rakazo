@@ -218,13 +218,13 @@ function lockedWithToken(build) {
   return [];
 }
 
-function noTrackedEdit(build) {
+function onlyCommittedFiles(build) {
   if (checkoutOf(build).state !== "ours") return [];
   const { checkout } = buildPaths(build.base);
   const entries = (args) => git(build.tools, args, checkout).split("\0").filter(Boolean);
-  const changed = entries(["status", "--porcelain=v1", "-z", "--untracked-files=no"]).map((entry) =>
-    entry.slice(3),
-  );
+  const status = entries(["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+  const untracked = status.filter((entry) => entry.startsWith("??")).map((entry) => entry.slice(3));
+  const changed = status.filter((entry) => !entry.startsWith("??")).map((entry) => entry.slice(3));
   const hidden = entries(["ls-files", "-v", "-z"])
     .filter((entry) => !entry.startsWith("H "))
     .map((entry) => entry.slice(2));
@@ -233,6 +233,11 @@ function noTrackedEdit(build) {
     ...(changed.length
       ? [
           `the checkout ${checkout} has changes to tracked files, so it is not the build's commit: ${changed.join(", ")}. Put them back. See them: git -C ${at} status --short`,
+        ]
+      : []),
+    ...(untracked.length
+      ? [
+          `the checkout ${checkout} has files Git does not track, and the build may read them: ${untracked.join(", ")}. Move them out of the checkout. See them: git -C ${at} status --short`,
         ]
       : []),
     ...(hidden.length
@@ -354,7 +359,7 @@ export const CHECKS = {
   manifest: [regularFile, ownerOnly, schemaValid, noLeftoverTemp],
   lock: [takesTheLock],
   folders: [notALink, markerHasToken],
-  checkout: [noFilterDriver, lockedWithToken, noTrackedEdit, noForbiddenEnvFile],
+  checkout: [noFilterDriver, lockedWithToken, onlyCommittedFiles, noForbiddenEnvFile],
   docker: [dockerAnswers, noStrangers, containerIdMatches, containerHasBothLabels, containerShape],
 };
 

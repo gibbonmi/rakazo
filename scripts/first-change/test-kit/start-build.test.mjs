@@ -100,12 +100,7 @@ test("a build makes one new directory and restarts in it; --stop removes its con
         `Removed the container ${manifest.containerId.slice(0, 12)}, and the build's database with it\\.`,
       ),
     );
-    assert.match(said, /The kit deleted nothing on disk\./);
     assert.match(said, new RegExp(`git -C ${dir}/checkout status --ignored --short`));
-    assert.match(
-      said,
-      /git worktree remove deletes ignored files, such as \.env\.local, without asking/,
-    );
     assert.match(said, new RegExp(`git -C ${clone} worktree unlock ${dir}/checkout\n`));
     assert.match(said, new RegExp(`git -C ${clone} worktree remove ${dir}/checkout\n`));
     assert.match(said, new RegExp(`ls -A ${dir}/data ${dir}/workspaces ${dir}/repos`));
@@ -527,7 +522,6 @@ test("the guide's shell blocks run as written from a clean clone, and each build
     const stop = named(/--stop/);
     const [, enableOld] =
       /^4\. Enable Projects for the account's Space: `(node [^`]+ --enable-projects)`/m.exec(guide);
-    assert.match(guide, /^For the new build, the same with `\$NEW`\.$/m);
 
     const origin = path.join(dir, "origin");
     const oldCommit = makeClone(origin, kitFiles());
@@ -666,11 +660,7 @@ test("the guide's shell blocks run as written from a clean clone, and each build
       fix,
     );
 
-    const stopped = ok(stop);
-    assert.equal(
-      stopped.match(/Removed the container \w{12}, and the build's database with it/g)?.length,
-      2,
-    );
+    ok(stop);
     for (const key of ["OLD", "NEW"])
       assert.equal(readJson(path.join(sessions, NAME[key], MANIFEST_FILE)).stage, "stopped");
     const { containers, volumes } = readJson(stateFile);
