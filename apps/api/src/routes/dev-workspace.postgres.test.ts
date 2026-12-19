@@ -545,7 +545,7 @@ describePostgres(
       };
     }
 
-    const cleanEdit = "export const formatSize = (bytes) => `${bytes} B`;\n";
+    const cleanEdit = 'export const formatSize = (bytes) => bytes + " B";\n';
 
     it("names a task's phase the same in its list row and on its page through a first change", async () => {
       const { createTask, phases, expectPhase, savePlan, approve, edit, check, send, settleRun } =
@@ -1262,10 +1262,21 @@ describePostgres(
       const ctx = await seedTaskList();
       const { client, createTask, taskRow, ownerActor, bot, space } = ctx;
       type Seed = {
-        runs: { status: RunStatus; trigger?: string }[];
+        runs: { status: RunStatus; trigger?: string; id?: string }[];
         helper?: { status: RunStatus; cardInTaskChat: boolean };
+        sameInstant?: boolean;
       };
       const one = (status: RunStatus, trigger?: string) => ({ status, trigger });
+      const tied = (first: RunStatus, second: RunStatus): Seed => {
+        const id = randomUUID();
+        return {
+          runs: [
+            { status: first, id: `${id}-a` },
+            { status: second, id: `${id}-b` },
+          ],
+          sameInstant: true,
+        };
+      };
       const seeds: Record<string, Seed> = {
         "no runs": { runs: [] },
         ...Object.fromEntries(RunStatus.options.map((status) => [status, { runs: [one(status)] }])),
@@ -1291,6 +1302,14 @@ describePostgres(
         },
         "ticket work on the task chat": { runs: [one("failed"), one("running", "tickets")] },
         "ticket work waits on the person": { runs: [one("waiting_input", "tickets")] },
+        "completed and failed at one instant, failed with the later id": tied(
+          "completed",
+          "failed",
+        ),
+        "failed and completed at one instant, completed with the later id": tied(
+          "failed",
+          "completed",
+        ),
       };
 
       const threads: Record<string, string> = {};
@@ -1313,8 +1332,10 @@ describePostgres(
             },
           });
           for (const [index, run] of seed.runs.entries()) {
+            const at = start + (seed.sameInstant ? 0 : index) * 1_000;
             await system.run.create({
               data: {
+                ...(run.id ? { id: run.id } : {}),
                 spaceId: space.id,
                 botId: bot.id,
                 userId: ownerActor.userId,
@@ -1322,8 +1343,8 @@ describePostgres(
                 taskId: turn.id,
                 status: run.status,
                 trigger: run.trigger ?? "user",
-                createdAt: new Date(start + index * 1_000),
-                completedAt: isTerminal(run.status) ? new Date(start + index * 1_000 + 500) : null,
+                createdAt: new Date(at),
+                completedAt: isTerminal(run.status) ? new Date(at + 500) : null,
               },
             });
           }
@@ -1356,6 +1377,10 @@ describePostgres(
         phase[name] = turns.get(threadId)?.kind;
       }
       expect(phase).toEqual(chat);
+      expect([
+        phase["completed and failed at one instant, failed with the later id"],
+        phase["failed and completed at one instant, completed with the later id"],
+      ]).toEqual(["failed", "idle"]);
       expect(new Set(Object.values(chat))).toEqual(
         new Set(["asking", "working", "failed", "idle"]),
       );

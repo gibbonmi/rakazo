@@ -13,11 +13,11 @@ import { parsePlanStringList } from "./workspace-service-shared.js";
 type CheckReceipt = { checkName: string; status: string; createdAt: Date };
 
 /** `checks` must be newest first: the first run per name wins. */
-export function latestNamedCheckReceipts<T extends CheckReceipt>(
-  checks: readonly T[],
+export function latestNamedCheckReceipts(
+  checks: readonly CheckReceipt[],
   plan: { namedChecks: readonly string[]; createdAt: Date },
-): T[] {
-  const latest = new Map<string, T>();
+): CheckReceipt[] {
+  const latest = new Map<string, CheckReceipt>();
   for (const check of checks) {
     if (check.createdAt < plan.createdAt || !plan.namedChecks.includes(check.checkName)) continue;
     if (!latest.has(check.checkName)) latest.set(check.checkName, check);
@@ -188,7 +188,6 @@ export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
     return "checking";
   }
   if (turn.kind === "failed" && !movedOnSince(facts, plan, turn.endedAt)) return "failed";
-  // A new draft outranks an earlier candidate's results.
   if (plan && !plan.approved) return "plan_ready";
   if (plan && candidate) {
     if (candidate.planVersion < plan.version && plan.mayWrite) return "stopped";
