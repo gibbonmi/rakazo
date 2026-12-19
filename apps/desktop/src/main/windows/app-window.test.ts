@@ -450,12 +450,12 @@ describe("app window theme color persistence", () => {
     setSetupAppearance(true, theme);
     applyWindowThemeColor(
       { setBackgroundColor },
-      "#0A0A0A",
+      "#333237",
       () => true,
       "https://app.example.com",
       theme,
     );
-    expect(setBackgroundColor).toHaveBeenCalledWith("#0A0A0A");
+    expect(setBackgroundColor).toHaveBeenCalledWith("#333237");
     expect(state.writeFileSync).not.toHaveBeenCalled();
 
     setSetupAppearance(false, theme);
@@ -518,7 +518,7 @@ describe("app window theme color persistence", () => {
 
       setSetupAppearance(false, theme);
       refreshAppWindowBackground(theme);
-      expect(setBackgroundColor).toHaveBeenCalledWith("#0A0A0A");
+      expect(setBackgroundColor).toHaveBeenCalledWith("#333237");
     } finally {
       desktop.mainWindow = null;
     }

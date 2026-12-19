@@ -9,7 +9,7 @@ import {
 } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import { IsolationError, runAsTenant } from "@rakazo/db";
-import { webDarkTokens } from "@rakazo/ui-tokens";
+import { pageDarkTokens } from "@rakazo/ui-tokens";
 import type { Context, Hono } from "hono";
 import { windowCounter } from "../http/window-counter.js";
 import { getPageSummary } from "./pages.js";
@@ -66,8 +66,8 @@ export function mountPageWebApp(
         start_url: pageWebAppUrl(page.id, spaceId),
         scope: pageWebAppPath(page.id),
         display: "standalone",
-        background_color: webDarkTokens.background,
-        theme_color: webDarkTokens.background,
+        background_color: pageDarkTokens.background,
+        theme_color: pageDarkTokens.background,
         icons: [
           icon("192", "any"),
           icon("512", "any"),

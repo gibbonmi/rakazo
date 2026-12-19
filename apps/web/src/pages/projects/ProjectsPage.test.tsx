@@ -2,17 +2,7 @@
 
 import { i18n } from "@lingui/core";
 import { I18nProvider } from "@lingui/react";
-import type {
-  Bot,
-  DevProject,
-  DevTaskDetail,
-  DevTaskSummary,
-  DevWorkspaceCapabilities,
-  ModelCatalogEntry,
-  ModelCredential,
-  SpacePolicyView,
-  ThreadSnapshot,
-} from "@rakazo/contracts";
+import type { DevProject, DevTaskDetail, DevTaskSummary, ThreadSnapshot } from "@rakazo/contracts";
 import { flush } from "@rakazo/core/test-async";
 import type * as UiWeb from "@rakazo/ui-web";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -132,285 +122,22 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => {
   };
 });
 
+import {
+  now,
+  openSpacePolicy,
+  sampleBot,
+  sampleCandidate,
+  sampleCapabilities,
+  sampleCatalog,
+  sampleCredentials,
+  sampleProject,
+  sampleSnapshot,
+  sampleTaskDetail,
+  sampleTaskSummary,
+  secondFilePatch,
+} from "../../../e2e/fixtures/projects-fixtures";
 import { writeComposerDraft } from "../../lib/composer/composer-draft";
 import { ProjectsPage } from "./ProjectsPage";
-
-const now = "2026-12-18T00:00:00.000Z";
-
-const sampleCatalog: ModelCatalogEntry[] = [
-  {
-    provider: "openai",
-    providerName: "OpenAI",
-    id: "gpt-5",
-    label: "GPT-5",
-    thinking: true,
-    thinkingLevels: ["low", "medium", "high"],
-  } as unknown as ModelCatalogEntry,
-  {
-    provider: "anthropic",
-    providerName: "Anthropic",
-    id: "claude-sonnet-4-6",
-    label: "Claude Sonnet 4.6",
-    thinking: true,
-    thinkingLevels: ["low", "medium", "high"],
-  } as unknown as ModelCatalogEntry,
-];
-
-const sampleCredentials: ModelCredential[] = [
-  {
-    id: "cred-openai",
-    provider: "openai",
-    authType: "api_key",
-    label: "OpenAI",
-  } as unknown as ModelCredential,
-  {
-    id: "cred-anthropic",
-    provider: "anthropic",
-    authType: "api_key",
-    label: "Anthropic",
-  } as unknown as ModelCredential,
-];
-
-const openSpacePolicy: SpacePolicyView = {
-  model: null,
-  membersCreateBots: true,
-  allowedTools: null,
-  canEdit: true,
-};
-
-const sampleBot: Bot = {
-  id: "bot-1",
-  name: "Engineer Bot",
-  description: "Builds software",
-  instructions: "Be careful",
-  color: "#3b82f6",
-  avatarSet: "rakazo",
-  avatarUrl: null,
-  modelProvider: "openai",
-  modelId: "gpt-5",
-  thinkingLevel: "medium",
-  computerMode: "off",
-  computerStatus: null,
-  computerProvider: null,
-  disabledBuiltinTools: [],
-  fleetManagement: false,
-  crossSpaceCommunication: false,
-  briefUpdates: false,
-  archivedAt: null,
-  createdAt: now,
-  updatedAt: now,
-  ownerUserId: "user-1",
-  ownerName: "Owner",
-  canEdit: true,
-  isOwner: true,
-} as unknown as Bot;
-
-const sampleProject: DevProject = {
-  id: "proj-1",
-  spaceId: "space-1",
-  createdByUserId: "user-1",
-  name: "sample-repo",
-  repositoryKey: "root0:sample-repo",
-  defaultBaseRef: "main",
-  defaultBaseCommit: "1111111222222233333334444444555555566666",
-  checkCommands: [{ name: "test", command: "node", args: ["--test"] }],
-  preferences: [
-    {
-      id: "pref-1",
-      label: "Formatting",
-      value: "Use pure functions",
-      promotedByUserId: "user-1",
-      promotedAt: now,
-    },
-  ],
-  taskCount: 1,
-  archivedAt: null,
-  createdAt: now,
-  updatedAt: now,
-};
-
-const sampleTaskSummary: DevTaskSummary = {
-  id: "task-1",
-  spaceId: "space-1",
-  projectId: "proj-1",
-  projectName: "sample-repo",
-  ownerUserId: "user-1",
-  botId: "bot-1",
-  bot: {
-    id: "bot-1",
-    name: "Engineer Bot",
-    color: "#3b82f6",
-    avatarSet: "rakazo",
-    modelProvider: "openai",
-    modelId: "gpt-5",
-  },
-  threadId: "thread-1",
-  title: "Add petabyte support",
-  status: "review",
-  executorKind: "native",
-  baseRef: "main",
-  baseCommit: "1111111222222233333334444444555555566666",
-  workspaceGeneration: 1,
-  version: 2,
-  activePlanVersion: 1,
-  approvedPlanVersion: null,
-  approvedWorkspaceGeneration: null,
-  activeCandidateId: "cand-1",
-  modelProvider: "anthropic",
-  modelId: "claude-sonnet-4-6",
-  thinkingLevel: "high",
-  interruptionReason: null,
-  hasPendingApproval: false,
-  latestCheckStatus: "passed",
-  changedFileCount: 1,
-  acceptedRef: null,
-  archivedAt: null,
-  createdAt: now,
-  updatedAt: now,
-};
-
-const samplePatch = [
-  "diff --git a/src/format.js b/src/format.js",
-  "--- a/src/format.js",
-  "+++ b/src/format.js",
-  "@@ -1,2 +1,3 @@",
-  " export function formatBytes(n) {",
-  "+  if (n >= 1e15) return '1 PB';",
-  "   return n + ' B';",
-  " }",
-].join("\n");
-
-const secondFilePatch = [
-  "diff --git a/src/units.js b/src/units.js",
-  "--- a/src/units.js",
-  "+++ b/src/units.js",
-  "@@ -1,2 +1,3 @@",
-  " export const UNITS = [",
-  "+  'PB',",
-  " ];",
-].join("\n");
-
-const sampleCandidate = {
-  id: "cand-1",
-  taskId: "task-1",
-  sequence: 1,
-  workspaceGeneration: 1,
-  planVersion: 1,
-  baseCommit: sampleTaskSummary.baseCommit,
-  treeDigest: "digest-1",
-  patchText: samplePatch,
-  changedFiles: [
-    {
-      path: "src/format.js",
-      status: "modified" as const,
-      additions: 1,
-      deletions: 0,
-      patch: samplePatch,
-    },
-  ],
-  summary: "Add PB branch",
-  operationKey: "op-1",
-  artifactId: null,
-  acceptedRef: null,
-  acceptedCommit: null,
-  acceptedAt: null,
-  acceptedRefState: null,
-  createdAt: now,
-};
-
-const sampleTaskDetail: DevTaskDetail = {
-  ...sampleTaskSummary,
-  project: sampleProject,
-  taskPreferences: [],
-  pinnedSkills: [],
-  effectiveModel: {
-    provider: "anthropic",
-    modelId: "claude-sonnet-4-6",
-    source: "task_override",
-  },
-  plans: [
-    {
-      id: "plan-1",
-      taskId: "task-1",
-      version: 1,
-      workspaceGeneration: 1,
-      baseCommit: sampleTaskSummary.baseCommit,
-      summary: "Add PB formatting branch and unit test",
-      planSteps: [{ id: "step-1", title: "Update src/format.js" }],
-      writeScope: ["src/format.js"],
-      namedChecks: ["test"],
-      status: "draft",
-      createdByActor: "bot",
-      approvedByUserId: null,
-      approvedAt: null,
-      createdAt: now,
-    },
-  ],
-  grants: [],
-  activeCandidate: sampleCandidate,
-  candidates: [sampleCandidate],
-  feedback: [],
-  checks: [
-    {
-      id: "check-1",
-      taskId: "task-1",
-      candidateId: "cand-1",
-      workspaceGeneration: 1,
-      checkName: "test",
-      commandSummary: "node --test",
-      operationKey: "chk-1",
-      status: "passed",
-      exitCode: 0,
-      output: "ok 1 - formatBytes PB",
-      startedAt: now,
-      finishedAt: now,
-      createdAt: now,
-    },
-  ],
-  reconciliation: {
-    workspaceExists: true,
-    driftDetected: false,
-    interrupted: false,
-    currentTreeDigest: "digest-1",
-    expectedTreeDigest: "digest-1",
-    interruptionReason: null,
-    reconciledAt: now,
-  },
-};
-
-const sampleCapabilities: DevWorkspaceCapabilities = {
-  enabled: true,
-  spaceAllowed: true,
-  workspaceConfigured: true,
-  authorizedRepositories: [
-    {
-      repositoryKey: "root0:sample-repo",
-      displayName: "sample-repo",
-      defaultBaseRef: "main",
-      defaultBaseCommit: sampleProject.defaultBaseCommit,
-      detectedChecks: [{ name: "test", command: "node", args: ["--test"] }],
-    },
-  ],
-};
-
-const sampleSnapshot: ThreadSnapshot = {
-  threadId: "thread-1",
-  cursor: 1,
-  olderCursor: null,
-  botId: "bot-1",
-  messages: [
-    {
-      id: "msg-1",
-      threadId: "thread-1",
-      seq: 1,
-      role: "assistant",
-      createdAt: now,
-      runId: "run-1",
-      blocks: [{ kind: "text", text: "Drafted plan v1 for petabyte formatting." }],
-    },
-  ],
-  run: null,
-} as unknown as ThreadSnapshot;
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -535,6 +262,16 @@ async function clickTab(label: string) {
   ) as HTMLElement | undefined;
   if (!tab) throw new Error(`Missing tab ${label}`);
   await act(async () => tab.click());
+  await settle();
+}
+
+async function runCheck(name: string) {
+  const button = [...host.querySelectorAll("button")].find(
+    (item) =>
+      item.textContent?.trim() === "Run" && item.parentElement?.textContent?.startsWith(name),
+  );
+  if (!button) throw new Error(`Missing Run for check ${name}`);
+  await act(async () => button.click());
   await settle();
 }
 
@@ -826,11 +563,7 @@ describe("ProjectsPage", () => {
     await clickTab("Checks");
     expect(host.textContent).toContain("ok 1 - formatBytes PB");
     expect(host.textContent).toContain("Passed");
-    const runCheckButton = [...host.querySelectorAll("button")].find(
-      (button) => button.textContent?.trim() === "Run",
-    )!;
-    await act(async () => runCheckButton.click());
-    await settle();
+    await runCheck("test");
     expect(api.devWorkspace.checks.run).toHaveBeenCalledWith(
       expect.objectContaining({
         taskId: "task-1",
@@ -867,7 +600,7 @@ describe("ProjectsPage", () => {
       summary: "Implement parser changes",
       planSteps: [{ id: "step-1", title: "Add parser rule" }],
       writeScope: ["src/parser.ts"],
-      namedChecks: ["test"],
+      namedChecks: ["patch-whitespace", "test"],
       status: "draft" as const,
       createdByActor: "user" as const,
       approvedByUserId: null,
@@ -929,7 +662,7 @@ describe("ProjectsPage", () => {
       summary: "Implement parser changes",
       planSteps: [{ id: "step-1", title: "Add parser rule" }],
       writeScope: ["src/parser.ts"],
-      namedChecks: ["test"],
+      namedChecks: ["patch-whitespace", "test"],
     });
     expect(host.textContent).toContain("Implement parser changes");
 
@@ -993,17 +726,9 @@ describe("ProjectsPage", () => {
       .mockResolvedValueOnce(sampleTaskDetail.checks[0])
       .mockResolvedValueOnce(sampleTaskDetail.checks[0]);
 
-    const clickRun = async () => {
-      const runButton = [...host.querySelectorAll("button")].find(
-        (button) => button.textContent?.trim() === "Run",
-      )!;
-      await act(async () => runButton.click());
-      await settle();
-    };
-
-    await clickRun();
-    await clickRun();
-    await clickRun();
+    await runCheck("test");
+    await runCheck("test");
+    await runCheck("test");
     const firstCheckKey = api.devWorkspace.checks.run.mock.calls[0]?.[0].operationKey;
     const retriedCheckKey = api.devWorkspace.checks.run.mock.calls[1]?.[0].operationKey;
     const rerunCheckKey = api.devWorkspace.checks.run.mock.calls[2]?.[0].operationKey;

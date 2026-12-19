@@ -186,7 +186,7 @@ export function ComputerOverlay({
         {sendError ? (
           <div
             role="alert"
-            className="border-b border-destructive/40 bg-destructive/10 px-[18px] py-2 text-body-sm text-destructive"
+            className="border-b border-destructive/40 bg-destructive/10 px-[18px] py-2 text-body-sm text-foreground"
           >
             {sendError}
           </div>

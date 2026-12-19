@@ -412,17 +412,14 @@ function PromptAskCard({
               : undefined
       }
       size={routineUpdate ? "md" : approvalActions && !block.instructionUpdate ? "lg" : "xl"}
-      className={cn(
-        "@container",
-        answeredQuestion && !optionQuestion && "opacity-50 [&_button:disabled]:opacity-100",
-      )}
+      className="@container"
     >
       <div className="flex items-start gap-2">
         <div
           className={cn(
             "min-w-0 flex-1 text-body-lg leading-[1.5] text-foreground",
             routineUpdate && "font-semibold",
-            optionQuestion && optionsClosed && "text-foreground/55",
+            (answeredQuestion || (optionQuestion && optionsClosed)) && "text-faint-foreground",
           )}
         >
           {block.instructionUpdate ? (

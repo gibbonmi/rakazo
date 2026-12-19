@@ -103,7 +103,7 @@ export function DeleteAccountForm({
   return (
     <>
       {open ? (
-        <div className="mt-3 space-y-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3">
+        <div className="mt-3 space-y-3 rounded-lg border border-destructive/40 p-3">
           <div className="flex gap-2.5 text-body">
             <TriangleAlert
               aria-hidden
