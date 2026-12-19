@@ -47,7 +47,7 @@ import {
   workspaceRequestId,
 } from "./workspace-service-shared.js";
 import {
-  readThreadRuns,
+  readThreadTurns,
   taskPhase,
   taskPhaseGrantRead,
   taskPhasePlanRead,
@@ -163,7 +163,7 @@ export async function listDevTasks(
   const activeCandidateIds = rows
     .map((row) => row.activeCandidateId)
     .filter((id): id is string => Boolean(id));
-  const [activeCandidates, activeChecks, threadRuns] = await Promise.all([
+  const [activeCandidates, activeChecks, turns] = await Promise.all([
     activeCandidateIds.length > 0
       ? deps.prisma.devTaskCandidate.findMany({
           where: { id: { in: activeCandidateIds }, spaceId: actor.spaceId },
@@ -177,9 +177,9 @@ export async function listDevTasks(
           select: { candidateId: true, status: true, checkName: true, createdAt: true },
         })
       : [],
-    readThreadRuns(
+    readThreadTurns(
       deps.prisma,
-      rows.map((row) => row.threadId),
+      rows.map((row) => ({ threadId: row.threadId, botId: row.botId })),
     ),
   ]);
 
@@ -200,7 +200,7 @@ export async function listDevTasks(
       : null;
     const checks = (activeCandidate && checksByCandidateId.get(activeCandidate.id)) || [];
     const latestCheck = checks[0];
-    const runs = threadRuns.get(row.threadId) ?? { latest: null, waitingInput: false };
+    const turn = turns.get(row.threadId) ?? { kind: "idle" };
     summaries.push({
       id: row.id,
       spaceId: row.spaceId,
@@ -232,7 +232,7 @@ export async function listDevTasks(
       modelId: row.modelId,
       thinkingLevel: row.thinkingLevel,
       interruptionReason: row.interruptionReason,
-      hasPendingApproval: runs.waitingInput,
+      hasPendingApproval: turn.kind === "asking",
       latestCheckStatus: latestCheck
         ? DevCheckStatusSchema.catch("failed").parse(latestCheck.status)
         : null,
@@ -242,7 +242,7 @@ export async function listDevTasks(
         grants: row.grants,
         candidate: activeCandidate,
         checks,
-        runs,
+        turn,
       }),
       changedFileCount: activeCandidate
         ? parseCandidateFiles(activeCandidate.id, activeCandidate.changedFiles).length
@@ -356,7 +356,7 @@ export async function getDevTaskDetail(
     authorizedRoots: deps.config.authorizedRoots,
   });
   const reconciliation = await reconcileTaskWorkspace(deps, actor, taskId);
-  const [freshTask, plans, grants, candidates, feedback, checks, threadRuns, effectiveModel] =
+  const [freshTask, plans, grants, candidates, feedback, checks, turns, effectiveModel] =
     await Promise.all([
       deps.prisma.devTask.findUniqueOrThrow({
         where: { id: task.id },
@@ -384,10 +384,10 @@ export async function getDevTaskDetail(
         orderBy: { createdAt: "desc" },
         take: 50,
       }),
-      readThreadRuns(deps.prisma, [task.threadId]),
+      readThreadTurns(deps.prisma, [{ threadId: task.threadId, botId: task.botId }]),
       resolveEffectiveModelForTask(deps, task),
     ]);
-  const runs = threadRuns.get(task.threadId) ?? { latest: null, waitingInput: false };
+  const turn = turns.get(task.threadId) ?? { kind: "idle" };
   const phaseCandidate =
     candidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null;
   // The detail's own check list is capped; the phase reads every check on the active candidate.
@@ -404,7 +404,7 @@ export async function getDevTaskDetail(
     grants: freshTask.grants,
     candidate: phaseCandidate,
     checks: phaseChecks,
-    runs,
+    turn,
   });
   const mappedCandidates = candidates.map(mapCandidate);
   const activeCandidate = freshTask.activeCandidateId
@@ -445,7 +445,7 @@ export async function getDevTaskDetail(
     modelId: freshTask.modelId,
     thinkingLevel: freshTask.thinkingLevel,
     interruptionReason: freshTask.interruptionReason,
-    hasPendingApproval: runs.waitingInput,
+    hasPendingApproval: turn.kind === "asking",
     latestCheckStatus: latestActiveCheck?.status ?? null,
     phase,
     changedFileCount: activeCandidate?.changedFiles.length ?? 0,

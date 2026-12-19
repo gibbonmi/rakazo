@@ -11,10 +11,7 @@ function check(checkName: string, status: string, minute: number) {
   return { checkName, status, createdAt: at(minute) };
 }
 
-function runs(status: string, minute: number, waitingInput = false): Facts["runs"] {
-  const ended = status === "failed" || status === "completed" ? at(minute) : null;
-  return { latest: { status, completedAt: ended, updatedAt: at(minute) }, waitingInput };
-}
+const failedAt = (minute: number): Facts["turn"] => ({ kind: "failed", endedAt: at(minute) });
 
 /** A change under approved plan v1, both checks approved, and every check that ran passed. */
 const changed: Facts = {
@@ -42,7 +39,7 @@ const changed: Facts = {
   ],
   candidate: { planVersion: 1, createdAt: at(3) },
   checks: [],
-  runs: runs("completed", 4),
+  turn: { kind: "idle" },
 };
 
 const amend = (facts: Partial<Facts>, task: Partial<Facts["task"]> = {}): Facts => ({
@@ -71,7 +68,7 @@ it.each<[string, Facts, DevTaskPhase]>([
     amend(
       {
         checks: [check("test", "passed", 6), check("patch-whitespace", "passed", 6)],
-        runs: runs("failed", 7),
+        turn: failedAt(7),
       },
       { status: "verified" },
     ),
@@ -80,7 +77,7 @@ it.each<[string, Facts, DevTaskPhase]>([
   [
     "a reset after a failed run",
     amend(
-      { candidate: null, runs: runs("failed", 7) },
+      { candidate: null, turn: failedAt(7) },
       {
         status: "planning",
         workspaceGeneration: 2,
@@ -92,10 +89,9 @@ it.each<[string, Facts, DevTaskPhase]>([
   ],
   [
     "the agent asks while a check runs",
-    amend({ checks: [check("test", "running", 6)], runs: runs("waiting_input", 7) }),
+    amend({ checks: [check("test", "running", 6)], turn: { kind: "asking" } }),
     "asking",
   ],
-  ["an older run still waits on an answer", amend({ runs: runs("running", 6, true) }), "asking"],
   ["an edit ended mid-write", amend({}, { status: "interrupted" }), "interrupted"],
   ["files changed outside the task", amend({}, { status: "drifted" }), "drifted"],
 ])("%s", (_, facts, phase) => {

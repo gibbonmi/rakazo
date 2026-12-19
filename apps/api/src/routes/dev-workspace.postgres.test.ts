@@ -12,14 +12,18 @@ import {
   createWorkspaceCheckRecoveryHandler,
   GraphileJobPublisher,
   InMemoryJobQueue,
+  readThreadTurns,
   returnHelperOutcome,
   runDevTaskCheck,
   SpaceMemoryProviderResolver,
 } from "@rakazo/adapters";
-import type { Actor, DevTaskPhase, RunStatus } from "@rakazo/contracts";
+import type { Actor, DevTaskPhase } from "@rakazo/contracts";
+import { RunStatus } from "@rakazo/contracts";
 import {
   BACKGROUND_HELPER_TRIGGER,
   HELPER_RESULT_TRIGGER,
+  isRunWaitingOnUser,
+  isRunWorking,
   isTerminal,
   pollUntil,
 } from "@rakazo/core";
@@ -878,6 +882,266 @@ describePostgres(
       expect(rerun.status).toBe("failed");
       await expectPhase(taskId, "check_failed");
     });
+
+    const workerLease = { leaseOwner: "test-worker", leaseFence: 1 };
+
+    /** A worker holds the run, as it does before the agent can ask anything. */
+    const holdRun = (runId: string) =>
+      runAsSystem("a worker takes the run", async () => {
+        await system.run.update({
+          where: { id: runId },
+          data: {
+            status: "running",
+            ...workerLease,
+            leaseExpiresAt: new Date(Date.now() + 60_000),
+          },
+        });
+        return system.attempt.create({ data: { runId, fence: 1, status: "running" } });
+      });
+
+    /** The agent asks the person through the real pause; a helper asks in `requestThreadId`. */
+    const askPerson = async (
+      run: { id: string; spaceId: string; botId: string; threadId: string },
+      requestThreadId?: string,
+    ) => {
+      const attempt = await holdRun(run.id);
+      const paused = await runAsSystem("the agent asks the person", () =>
+        events.pauseRunForInput({
+          spaceId: run.spaceId,
+          threadId: run.threadId,
+          ...(requestThreadId ? { requestThreadId } : {}),
+          botId: run.botId,
+          runId: run.id,
+          attemptId: attempt.id,
+          ...workerLease,
+          blocks: [{ kind: "ask", text: "Which file should change?", status: "pending" }],
+        }),
+      );
+      expect(paused).not.toBe(false);
+    };
+
+    /** A helper of the task's agent: its card in `cardThreadId`, its run in a thread of its own. */
+    const startHelper = (
+      ctx: Awaited<ReturnType<typeof seedSpaceAndBot>>,
+      cardThreadId: string,
+      status: RunStatus,
+      delegatedFromRunId?: string,
+    ) =>
+      runAsSystem("start a background helper", async () => {
+        const card = await createThreadMessage(db.prisma, {
+          threadId: cardThreadId,
+          botId: ctx.bot.id,
+          role: "bot",
+          blocks: [
+            {
+              kind: "subagent",
+              agentId: `helper-${randomUUID()}`,
+              name: "Reviewer",
+              task: "Review formatter.mjs",
+              status: "running",
+            },
+          ],
+        });
+        const thread = await system.thread.create({
+          data: { spaceId: ctx.space.id, userId: ctx.ownerActor.userId, helperBotId: ctx.bot.id },
+        });
+        const task = await system.task.create({
+          data: {
+            spaceId: ctx.space.id,
+            botId: ctx.bot.id,
+            userId: ctx.ownerActor.userId,
+            threadId: thread.id,
+            prompt: "Review formatter.mjs",
+            status: "queued",
+          },
+        });
+        return system.run.create({
+          data: {
+            spaceId: ctx.space.id,
+            botId: ctx.bot.id,
+            userId: ctx.ownerActor.userId,
+            threadId: thread.id,
+            taskId: task.id,
+            status,
+            trigger: BACKGROUND_HELPER_TRIGGER,
+            sourceMessageId: card.id,
+            delegatedFromRunId,
+          },
+        });
+      });
+
+    const newestRun = (threadId: string) =>
+      runAsSystem("read the thread's newest run", () =>
+        system.run.findFirstOrThrow({
+          where: { threadId },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        }),
+      );
+
+    it("keeps the turn with an answered run while a newer helper result has finished", async () => {
+      const ctx = await seedChangedTask();
+      const { taskId, client, send, taskRow, expectPhase } = ctx;
+      await send(taskId, "Also label exabytes.");
+      const { threadId } = await taskRow(taskId);
+      const parent = await newestRun(threadId);
+      const helper = await startHelper(ctx, threadId, "completed", parent.id);
+      await askPerson(parent);
+      await expectPhase(taskId, "asking");
+
+      await runAsSystem("the helper's result comes back to the task chat", () =>
+        returnHelperOutcome({ prisma: db.prisma, events }, helper, {
+          status: "completed",
+          text: "Reviewed.",
+        }),
+      );
+      const result = await newestRun(threadId);
+      expect(result.trigger).toBe(HELPER_RESULT_TRIGGER);
+      await runAsSystem("the result turn finishes", () =>
+        system.run.update({
+          where: { id: result.id },
+          data: { status: "completed", completedAt: new Date() },
+        }),
+      );
+      await expectPhase(taskId, "asking");
+
+      const question = await runAsSystem("read the question card", () =>
+        system.message.findFirstOrThrow({ where: { threadId, runId: parent.id, role: "bot" } }),
+      );
+      await client.threads.answer({
+        devTaskId: taskId,
+        runId: parent.id,
+        messageId: question.id,
+        answer: "formatter",
+      });
+      expect((await client.threads.get({ devTaskId: taskId })).run?.status).toBe("queued");
+      await expectPhase(taskId, "working");
+      await runAsSystem("a worker starts the answered run", () =>
+        system.run.update({ where: { id: parent.id }, data: { status: "running" } }),
+      );
+      expect((await client.threads.get({ devTaskId: taskId })).run?.status).toBe("running");
+      await expectPhase(taskId, "working");
+    });
+
+    it("hands the turn to the person when a helper asks in the task chat", async () => {
+      const ctx = await seedChangedTask();
+      const { taskId, client, send, settleRun, taskRow, expectPhase, project } = ctx;
+      await send(taskId, "Have a helper review the change.");
+      await settleRun(taskId, "completed");
+      const { threadId } = await taskRow(taskId);
+      const helper = await startHelper(ctx, threadId, "queued");
+      await askPerson(helper, threadId);
+      expect((await client.threads.get({ devTaskId: taskId })).run?.status).toBe("waiting_input");
+      await expectPhase(taskId, "asking");
+      const listed = await client.devWorkspace.tasks.list({ projectId: project.id });
+      expect({
+        list: listed.find((task) => task.id === taskId)?.hasPendingApproval,
+        detail: (await client.devWorkspace.tasks.get({ taskId })).hasPendingApproval,
+      }).toEqual({ list: true, detail: true });
+    });
+
+    it("hands the turn to the same side as the task chat for every mix of runs", async () => {
+      const ctx = await seedTaskList();
+      const { client, createTask, taskRow, ownerActor, bot, space } = ctx;
+      type Seed = {
+        runs: { status: RunStatus; trigger?: string }[];
+        helper?: { status: RunStatus; cardInTaskChat: boolean };
+      };
+      const one = (status: RunStatus, trigger?: string) => ({ status, trigger });
+      const seeds: Record<string, Seed> = {
+        "no runs": { runs: [] },
+        ...Object.fromEntries(RunStatus.options.map((status) => [status, { runs: [one(status)] }])),
+        ...Object.fromEntries(
+          RunStatus.options.flatMap((older) =>
+            RunStatus.options.map((newer) => [
+              `${older}, then ${newer}`,
+              { runs: [one(older), one(newer)] },
+            ]),
+          ),
+        ),
+        "a helper asks in the task chat": {
+          runs: [one("completed")],
+          helper: { status: "waiting_input", cardInTaskChat: true },
+        },
+        "a helper asks in another chat": {
+          runs: [one("completed")],
+          helper: { status: "waiting_input", cardInTaskChat: false },
+        },
+        "a helper works for the task chat": {
+          runs: [one("failed")],
+          helper: { status: "running", cardInTaskChat: true },
+        },
+        "ticket work on the task chat": { runs: [one("failed"), one("running", "tickets")] },
+        "ticket work waits on the person": { runs: [one("waiting_input", "tickets")] },
+      };
+
+      const threads: Record<string, string> = {};
+      const tasks: Record<string, string> = {};
+      const start = Date.now() - 60_000;
+      for (const [name, seed] of Object.entries(seeds)) {
+        const taskId = await createTask(name);
+        const { threadId } = await taskRow(taskId);
+        tasks[name] = taskId;
+        threads[name] = threadId;
+        await runAsSystem("seed the task chat's runs", async () => {
+          const turn = await system.task.create({
+            data: {
+              spaceId: space.id,
+              botId: bot.id,
+              userId: ownerActor.userId,
+              threadId,
+              prompt: name,
+              status: "queued",
+            },
+          });
+          for (const [index, run] of seed.runs.entries()) {
+            await system.run.create({
+              data: {
+                spaceId: space.id,
+                botId: bot.id,
+                userId: ownerActor.userId,
+                threadId,
+                taskId: turn.id,
+                status: run.status,
+                trigger: run.trigger ?? "user",
+                createdAt: new Date(start + index * 1_000),
+                completedAt: isTerminal(run.status) ? new Date(start + index * 1_000 + 500) : null,
+              },
+            });
+          }
+        });
+        if (seed.helper) {
+          await startHelper(
+            ctx,
+            seed.helper.cardInTaskChat ? threadId : ctx.directThread.id,
+            seed.helper.status,
+          );
+        }
+      }
+
+      /** Whose turn the task chat shows, read from what it renders. */
+      const chatTurn = (chat: Awaited<ReturnType<typeof client.threads.get>>, threadId: string) => {
+        if (chat.activeRuns?.some((run) => isRunWaitingOnUser(run.status))) return "asking";
+        if (chat.activeRuns?.some((run) => run.threadId === threadId && isRunWorking(run.status)))
+          return "working";
+        return chat.run?.status === "failed" ? "failed" : "idle";
+      };
+      const turns = await runAsTenant(ownerActor, () =>
+        readThreadTurns(
+          db.prisma,
+          Object.values(threads).map((threadId) => ({ threadId, botId: bot.id })),
+        ),
+      );
+      const chat: Record<string, string> = {};
+      const phase: Record<string, string | undefined> = {};
+      for (const [name, threadId] of Object.entries(threads)) {
+        chat[name] = chatTurn(await client.threads.get({ devTaskId: tasks[name]! }), threadId);
+        phase[name] = turns.get(threadId)?.kind;
+      }
+      expect(phase).toEqual(chat);
+      expect(new Set(Object.values(chat))).toEqual(
+        new Set(["asking", "working", "failed", "idle"]),
+      );
+    }, 180_000);
 
     it("retains a shared repository and the other member's task when a creator leaves", async () => {
       const { ownerActor, teammateActor, bot } = await seedSpaceAndBot();
