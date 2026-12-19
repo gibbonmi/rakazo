@@ -222,10 +222,9 @@ export function ProjectsScreen() {
     if (!detail) return <Loading />;
     return (
       <TaskPanes
-        key={detail.id}
+        key={`${detail.id}:${detail.threadId}`}
         task={detail}
         activePane={pane}
-        onShowChat={() => setActivePane("chat")}
         onTaskUpdated={data.refresh}
       />
     );

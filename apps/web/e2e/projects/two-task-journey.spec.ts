@@ -75,7 +75,7 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
       page.getByRole("button", { name: "Send message", exact: true }),
       "devWorkspace/tasks/create",
     );
-    await expect(inspector(page).getByText(`Create ${task.file} containing`)).toBeVisible();
+    await expect(planCard(page).getByText(`Create ${task.file} containing`)).toBeVisible();
   }
 
   for (const task of [alpha, beta]) {
@@ -83,12 +83,7 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
     await expect(inspector(page).getByRole("tab", { name: "Changes (0)" })).toBeVisible();
     await clickAndWaitForRpc(
       page,
-      inspector(page).getByRole("button", { name: "Approve plan v1", exact: true }),
-      "devWorkspace/plans/approve",
-    );
-    await clickAndWaitForRpc(
-      page,
-      inspector(page).getByRole("button", { name: "Continue implementing", exact: true }),
+      planCard(page).getByRole("button", { name: "Approve", exact: true }),
       "threads/send",
     );
     await inspector(page).getByRole("tab", { name: "Changes (1)" }).click();
@@ -109,12 +104,6 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
   await expect(conversation(page).getByText(`Noted on ${alpha.file}: ${feedback}`)).toBeVisible();
   await expectFeedbackAnchored(page, alpha, feedback);
 
-  await inspector(page).getByRole("tab", { name: "Plan" }).click();
-  await clickAndWaitForRpc(
-    page,
-    inspector(page).getByRole("button", { name: "Approve checks", exact: true }),
-    "devWorkspace/plans/approve",
-  );
   await runBuiltInCheck(page, 1);
 
   const patchBeforeRestart = await exportPatch(page);
@@ -142,6 +131,10 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
 
 function inspector(page: Page) {
   return page.getByRole("complementary", { name: "Task workspace" });
+}
+
+function planCard(page: Page) {
+  return page.getByRole("region", { name: "Plan", exact: true });
 }
 
 function conversation(page: Page) {

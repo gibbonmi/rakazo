@@ -31,7 +31,6 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
-  ShieldCheck,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -45,7 +44,6 @@ import {
   useRetryKeyPool,
 } from "./inspector-helpers";
 import { useProjectLabels } from "./project-labels";
-import { TaskPlanTab } from "./TaskPlanTab";
 
 interface FeedbackDraft {
   candidateId: string;
@@ -60,14 +58,12 @@ export function TaskWorkspaceInspector({
   className = "flex w-[400px] xl:w-[460px]",
   onTaskUpdated,
   onThreadUpdated,
-  onShowChat,
 }: {
   task: DevTaskDetail;
   activeOnNarrow?: boolean;
   className?: string;
   onTaskUpdated: () => void;
   onThreadUpdated: () => void;
-  onShowChat: () => void;
 }) {
   const { t } = useLingui();
   const queries = useSpaceQueries();
@@ -160,13 +156,9 @@ export function TaskWorkspaceInspector({
         </div>
       ) : null}
 
-      <Tabs defaultValue="plan" className="flex min-h-0 flex-1 flex-col">
+      <Tabs defaultValue="changes" className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
           <TabsList>
-            <TabsTrigger value="plan">
-              <ShieldCheck className="size-3.5" />
-              <Trans>Plan</Trans>
-            </TabsTrigger>
             <TabsTrigger value="changes">
               <FileDiff className="size-3.5" />
               <Trans>Changes ({task.changedFileCount})</Trans>
@@ -186,16 +178,6 @@ export function TaskWorkspaceInspector({
             <RefreshCw className="size-4" />
           </Button>
         </div>
-
-        <TabsContent value="plan" className="min-h-0 flex-1 overflow-y-auto p-4">
-          <TaskPlanTab
-            key={task.workspaceGeneration}
-            task={task}
-            onTaskUpdated={onTaskUpdated}
-            onThreadUpdated={onThreadUpdated}
-            onShowChat={onShowChat}
-          />
-        </TabsContent>
 
         <TabsContent value="changes" className="min-h-0 flex-1 overflow-y-auto p-4">
           <DiffReviewTab

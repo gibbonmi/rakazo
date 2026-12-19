@@ -1,6 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import { Spinner, Textarea } from "@rakazo/ui-web";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, Square } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 import { IconAction } from "../IconAction";
 
@@ -15,6 +15,7 @@ export function TaskComposer({
   chips,
   footer,
   inputRef,
+  stop,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -26,6 +27,8 @@ export function TaskComposer({
   chips: ReactNode;
   footer: ReactNode;
   inputRef: Ref<HTMLTextAreaElement>;
+  /** Present while the agent has the turn: Stop takes Send's place until there are words to send. */
+  stop?: { run: () => void; pending: boolean };
 }) {
   const { t } = useLingui();
   const sendable = Boolean(value.trim()) && !pending && !disabled;
@@ -59,7 +62,7 @@ export function TaskComposer({
         />
         {pending ? (
           <Spinner className="m-2" />
-        ) : (
+        ) : stop && !value.trim() ? null : (
           <IconAction
             icon={ArrowUp}
             name={t`Send message`}
@@ -68,6 +71,15 @@ export function TaskComposer({
             disabled={!sendable}
           />
         )}
+        {stop ? (
+          <IconAction
+            icon={Square}
+            name={t`Stop`}
+            variant="secondary"
+            disabled={stop.pending}
+            onClick={stop.run}
+          />
+        ) : null}
       </div>
       {footer}
     </form>

@@ -1,0 +1,251 @@
+import { i18n } from "@lingui/core";
+import { Trans, useLingui } from "@lingui/react/macro";
+import { ChatMarkdown } from "@rakazo/chat-ui/web";
+import type { DevTaskDetail } from "@rakazo/contracts";
+import { canRetryRun, normalizeRunError, runErrorOffersRetry } from "@rakazo/core";
+import { translateRunError } from "@rakazo/i18n/run-error";
+import { Button, Disclosure, FormActions, Spinner } from "@rakazo/ui-web";
+import { RotateCw, StepForward } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { AskCard } from "../../../components/messages/AskCard";
+import { SubagentCard } from "../../../components/messages/SubagentCard";
+import {
+  ThinkingDisclosure,
+  ToolActivityDisclosure,
+  ToolSteps,
+} from "../../../components/messages/ToolActivityDisclosure";
+import { ToolQuestionCard } from "../../../components/messages/ToolQuestionCard";
+import { Notice } from "../../../components/Notice";
+import { toolStepCount } from "../../../lib/chat/tool-activity-view";
+import { useQueryUserId } from "../../../lib/query/query";
+import { threadRunError } from "../../../lib/query/thread-events";
+import { useRefusal } from "../screen/task-refusals";
+import type { TaskThread } from "../screen/use-task-thread";
+import { PlanCard } from "./PlanCard";
+import { TaskComposer } from "./TaskComposer";
+import type { TaskView } from "./task-view";
+import type { TimelineItem } from "./timeline";
+
+type Approval = { run: () => void; pending: boolean };
+
+function Message({
+  task,
+  item,
+  thread,
+}: {
+  task: DevTaskDetail;
+  item: Extract<TimelineItem, { kind: "message" }>;
+  thread: TaskThread;
+}) {
+  const { block, message, live } = item;
+  switch (block.kind) {
+    case "text":
+    case "progress":
+      return message.role === "user" ? (
+        <div className="flex justify-end">
+          <div className="max-w-[85%] rounded-xl bg-chat-user px-3.5 py-2 text-body break-words text-chat-user-foreground">
+            <ChatMarkdown>{block.text}</ChatMarkdown>
+          </div>
+        </div>
+      ) : (
+        <div className="min-w-0 text-body break-words">
+          <ChatMarkdown streaming={block.kind === "progress"}>{block.text}</ChatMarkdown>
+        </div>
+      );
+    case "thinking":
+      return (
+        <ThinkingDisclosure text={block.text} live={live && block === message.blocks.at(-1)} />
+      );
+    case "subagent":
+      return (
+        <SubagentCard
+          block={block}
+          onStop={
+            block.status === "running" && !message.id.startsWith("subagent:")
+              ? () => thread.stopHelper(message.id)
+              : undefined
+          }
+        />
+      );
+    case "ask": {
+      const runId = message.runId ?? "";
+      return (
+        <AskCard
+          block={block}
+          canAnswer={block.status === "pending"}
+          canDismiss={block.status === "pending"}
+          onAnswer={(answer, fields, remember) =>
+            thread.answer(runId, message.id, answer, {
+              ...(fields ? { fields } : {}),
+              ...(remember === false ? { remember: false } : {}),
+            })
+          }
+          onDismiss={() => thread.answer(runId, message.id, "", { dismiss: true })}
+        />
+      );
+    }
+    case "tool_question":
+      return (
+        <ToolQuestionCard
+          block={block}
+          messageId={message.id}
+          target={{ devTaskId: task.id }}
+          canAnswer={block.status === "pending"}
+          onAnswered={() => void thread.moved()}
+        />
+      );
+  }
+}
+
+function RunError({ task, thread }: { task: DevTaskDetail; thread: TaskThread }) {
+  const { t } = useLingui();
+  const viewerUserId = useQueryUserId() ?? task.ownerUserId;
+  const error = threadRunError(thread.snapshot);
+  if (!error) return null;
+  const run = thread.snapshot?.run;
+  const normalized = normalizeRunError(error, translateRunError, i18n.locale || "en");
+  const retryable =
+    run && canRetryRun(run, viewerUserId) && (!normalized || runErrorOffersRetry(normalized));
+  return (
+    <div data-testid="task-run-error" className="mb-3 space-y-2">
+      <Notice tone="error">{normalized?.summary ?? error}</Notice>
+      {normalized?.details ? (
+        <Disclosure key={error} summary={t`Details`}>
+          <pre className="mt-2 max-h-40 overflow-auto break-words whitespace-pre-wrap text-label text-muted-foreground">
+            {normalized.details}
+          </pre>
+        </Disclosure>
+      ) : null}
+      {retryable ? (
+        <FormActions>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={thread.retry.pending || thread.send.pending}
+            onClick={() => thread.retry.run(run.id)}
+          >
+            <RotateCw className="size-3.5" data-icon="inline-start" aria-hidden="true" />
+            <Trans>Try again</Trans>
+          </Button>
+        </FormActions>
+      ) : null}
+    </div>
+  );
+}
+
+export function TaskTimeline({
+  task,
+  view,
+  items,
+  thread,
+  approval,
+  activeOnNarrow,
+}: {
+  task: DevTaskDetail;
+  view: TaskView;
+  items: readonly TimelineItem[];
+  thread: TaskThread;
+  approval: Approval;
+  activeOnNarrow: boolean;
+}) {
+  const { t } = useLingui();
+  const refusal = useRefusal(task.id);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [items.length]);
+
+  // The button leaves with the draft, so the cursor goes to where the person can steer.
+  const approve = () => {
+    approval.run();
+    composer.current?.focus();
+  };
+  const offersApproval = view.phase === "plan_ready" || view.phase === "failed";
+
+  return (
+    <section
+      aria-label={t`Task conversation`}
+      data-pane="chat"
+      data-pane-active={activeOnNarrow ? "true" : "false"}
+      className={`${activeOnNarrow ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col border-e border-border bg-background`}
+    >
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4">
+          {thread.loading ? <Spinner className="mx-auto" /> : null}
+          {thread.loadError ? <Notice tone="error">{thread.loadError}</Notice> : null}
+          {items.map((item) =>
+            item.kind === "plan" ? (
+              <PlanCard
+                key={item.key}
+                task={task}
+                item={item}
+                approve={
+                  offersApproval
+                    ? { run: approve, pending: approval.pending, primary: view.next === "approve" }
+                    : null
+                }
+                editable={view.turn === "you"}
+              />
+            ) : item.kind === "activity" ? (
+              <ToolActivityDisclosure
+                key={item.key}
+                live={item.live}
+                stepCount={toolStepCount(item.steps)}
+                durationMs={item.durationMs}
+              >
+                <ToolSteps
+                  steps={item.steps}
+                  currentIndex={item.live ? item.steps.length - 1 : undefined}
+                />
+              </ToolActivityDisclosure>
+            ) : (
+              <Message key={item.key} task={task} item={item} thread={thread} />
+            ),
+          )}
+          {view.next === "continue" ? (
+            <div className="flex justify-end">
+              <Button type="button" disabled={approval.pending} onClick={approve}>
+                <StepForward data-icon="inline-start" aria-hidden />
+                <Trans>Continue</Trans>
+              </Button>
+            </div>
+          ) : null}
+          {view.turn === "agent" ? (
+            <div className="flex items-center gap-2 text-body-sm text-muted-foreground">
+              <Spinner className="size-3.5" />
+              <Trans>{task.bot.name} is working...</Trans>
+            </div>
+          ) : null}
+          <div ref={end} />
+        </div>
+      </div>
+      <div className="border-t border-border p-3">
+        <RunError task={task} thread={thread} />
+        {refusal ? (
+          <Notice tone="error" className="mb-3">
+            {refusal}
+          </Notice>
+        ) : null}
+        <TaskComposer
+          value={thread.draft}
+          onChange={thread.setDraft}
+          onSend={() => thread.send.run(thread.draft)}
+          label={t`Message for ${task.title}`}
+          placeholder={t`Ask ${task.bot.name} to plan, revise, or implement...`}
+          pending={thread.send.pending}
+          disabled={view.turn === "closed"}
+          chips={null}
+          footer={null}
+          inputRef={composer}
+          stop={
+            view.turn === "agent" && view.phase !== "checking"
+              ? { run: () => thread.stop.run(undefined), pending: thread.stop.pending }
+              : undefined
+          }
+        />
+      </div>
+    </section>
+  );
+}

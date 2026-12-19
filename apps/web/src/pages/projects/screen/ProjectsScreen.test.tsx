@@ -26,6 +26,7 @@ import {
 } from "../../../../e2e/fixtures/projects-fixtures";
 import { clearComposerDrafts } from "../../../lib/composer/composer-draft";
 import { ProjectsScreen } from "./ProjectsScreen";
+import { clearRefusals } from "./task-refusals";
 
 type Input = Record<string, unknown>;
 type Read = (input: Input) => unknown;
@@ -113,6 +114,7 @@ beforeEach(() => {
   i18n.activate("en");
   Element.prototype.scrollIntoView = () => {};
   clearComposerDrafts();
+  clearRefusals();
   reads = {};
   sent = {};
   failures = {};
@@ -855,18 +857,21 @@ describe("The open task", () => {
 
   it("takes plan approval, diff line feedback and a named check run", async () => {
     await open();
-    expect(host.textContent).toContain("Drafted plan v1 for petabyte formatting.");
     expect(host.textContent).toContain("Add PB formatting branch and unit test");
+    expect(host.textContent).toContain("Update src/format.js");
 
-    await click("Approve plan");
-    expect(sentTo("devWorkspace/plans/approve")[0]).toMatchObject({
-      taskId: "task-1",
-      planVersion: 1,
-      workspaceGeneration: 1,
-      operation: "workspace.write",
-      operationKey: "approve:v1:g1:write",
-    });
-    await click("Approve checks");
+    await click("Approve");
+    expect(sentTo("devWorkspace/plans/approve").map((input) => input.operationKey)).toEqual([
+      "approve:v1:g1:write",
+      "approve:v1:g1:check",
+    ]);
+    expect(sentTo("threads/send")).toEqual([
+      expect.objectContaining({
+        devTaskId: "task-1",
+        expectedThreadId: "thread-1",
+        text: "Plan v1 is approved. Continue implementing the approved plan.",
+      }),
+    ]);
 
     await clickTab("Changes");
     expect(host.textContent).toContain("src/format.js");
@@ -896,111 +901,6 @@ describe("The open task", () => {
       candidateId: "cand-1",
       checkName: "test",
     });
-  });
-
-  it("saves a first plan on a fresh task, approves its checks and continues implementing", async () => {
-    let fresh: DevTaskDetail = {
-      ...sampleTaskDetail,
-      id: "task-fresh",
-      threadId: "thread-fresh",
-      title: "Fresh task",
-      status: "planning",
-      activePlanVersion: 0,
-      approvedPlanVersion: null,
-      approvedWorkspaceGeneration: null,
-      plans: [],
-      grants: [],
-      activeCandidateId: null,
-      activeCandidate: null,
-      candidates: [],
-      changedFileCount: 0,
-      checks: [],
-    };
-    const saved: DevTaskDetail["plans"][number] = {
-      id: "plan-fresh-1",
-      taskId: fresh.id,
-      version: 1,
-      workspaceGeneration: 1,
-      baseCommit: fresh.baseCommit,
-      summary: "Implement parser changes",
-      planSteps: [{ id: "step-1", title: "Add parser rule" }],
-      writeScope: ["src/parser.ts"],
-      namedChecks: ["patch-whitespace", "test"],
-      status: "draft",
-      createdByActor: "user",
-      approvedByUserId: null,
-      approvedAt: null,
-      createdAt: now,
-    };
-    answer("devWorkspace/tasks/list", [sampleTaskSummary, summaryOf(fresh)]);
-    answer("devWorkspace/tasks/get", ({ taskId }: Input) =>
-      taskId === fresh.id ? fresh : sampleTaskDetail,
-    );
-    answer("devWorkspace/plans/save", () => {
-      fresh = { ...fresh, activePlanVersion: 1, plans: [saved] };
-      return saved;
-    });
-    answer("devWorkspace/plans/approve", (input: Input) => {
-      const plan = { ...saved, status: "approved" as const };
-      const grant: DevTaskDetail["grants"][number] = {
-        id: `grant-${input.operation}`,
-        taskId: fresh.id,
-        planRevisionId: plan.id,
-        planVersion: 1,
-        workspaceGeneration: 1,
-        operation: input.operation as "workspace.write",
-        operationKey: input.operationKey as string,
-        status: "granted",
-        grantedAt: now,
-        consumedAt: null,
-        invalidatedAt: null,
-        invalidationReason: null,
-      };
-      fresh = {
-        ...fresh,
-        status: "ready",
-        approvedPlanVersion: 1,
-        approvedWorkspaceGeneration: 1,
-        plans: [plan],
-        grants: [grant, ...fresh.grants],
-      };
-      return { plan, grant };
-    });
-
-    await open();
-    expect(host.textContent).toContain("Plan v1");
-
-    await openTask("Fresh task");
-    expect(field("#plan-summary")?.value).toBe("");
-    await enterText("#plan-summary", "Implement parser changes");
-    await enterText("#plan-steps", "Add parser rule");
-    await enterText("#plan-scope", "src/parser.ts");
-    await click("Save plan");
-    expect(sentTo("devWorkspace/plans/save")).toEqual([
-      {
-        taskId: "task-fresh",
-        summary: "Implement parser changes",
-        planSteps: [{ id: "step-1", title: "Add parser rule" }],
-        writeScope: ["src/parser.ts"],
-        namedChecks: ["patch-whitespace", "test"],
-      },
-    ]);
-    expect(host.textContent).toContain("Implement parser changes");
-
-    await click("Approve plan v1");
-    await click("Approve checks");
-    expect(sentTo("devWorkspace/plans/approve").at(-1)).toMatchObject({
-      taskId: "task-fresh",
-      operation: "workspace.check",
-      operationKey: "approve:v1:g1:check",
-    });
-
-    dropNext("threads/send");
-    await click("Continue implementing");
-    await click("Continue implementing");
-    const [first, retried] = sentTo("threads/send");
-    expect(first).toMatchObject({ devTaskId: "task-fresh", expectedThreadId: "thread-fresh" });
-    expect(retried?.clientNonce).toBe(first?.clientNonce);
   });
 
   const drifted: DevTaskDetail = {
@@ -1038,8 +938,7 @@ describe("The open task", () => {
     expect(recovered?.operationKey).toBeTruthy();
     expect(recoveredAgain?.operationKey).toBe(recovered?.operationKey);
 
-    await click("Approve plan");
-    await click("Approve checks");
+    await click("Approve");
     await clickTab("Checks");
     dropNext("devWorkspace/checks/run");
     await runCheck("test");
@@ -1201,5 +1100,290 @@ describe("The open task", () => {
     expect(sentTo("threads/send")).toHaveLength(2);
     expect(first?.clientNonce).toBeTruthy();
     expect(retried?.clientNonce).toBe(first?.clientNonce);
+  });
+});
+
+const plannedTask: DevTaskDetail = {
+  ...sampleTaskDetail,
+  phase: "plan_ready",
+  status: "planning",
+  activeCandidateId: null,
+  activeCandidate: null,
+  candidates: [],
+  checks: [],
+  changedFileCount: 0,
+};
+
+/** A server holding one task whose plan it grants operation by operation. */
+function servePlanned(first: DevTaskDetail = plannedTask) {
+  const server = { task: first, refuse: new Set<string>() };
+  answer("devWorkspace/tasks/list", () => [summaryOf(server.task)]);
+  answer("devWorkspace/tasks/get", () => server.task);
+  answer("devWorkspace/plans/approve", (input: Input) => {
+    if (server.refuse.delete(input.operation as string)) throw new TypeError("offline");
+    const current = server.task.plans.find(
+      (plan) => plan.version === server.task.activePlanVersion,
+    )!;
+    if (input.planVersion !== current.version) throw new TypeError("plan changed");
+    const plan = { ...current, status: "approved" as const };
+    const grant = {
+      id: `grant-${input.operation}`,
+      taskId: server.task.id,
+      planRevisionId: plan.id,
+      planVersion: plan.version,
+      workspaceGeneration: 1,
+      operation: input.operation as string,
+      operationKey: input.operationKey as string,
+      status: "granted" as const,
+      grantedAt: now,
+      consumedAt: null,
+      invalidatedAt: null,
+      invalidationReason: null,
+    };
+    server.task = {
+      ...server.task,
+      phase: "stopped",
+      plans: [plan],
+      grants: [...server.task.grants, grant],
+      approvedPlanVersion: plan.version,
+      approvedWorkspaceGeneration: 1,
+    };
+    return { plan, grant };
+  });
+  return server;
+}
+
+const permissions = () =>
+  document.body.querySelector('[aria-label="Agent permissions"]')?.textContent;
+
+const composerForm = () => composer()?.closest("form") ?? undefined;
+
+const operations = () => sentTo("devWorkspace/plans/approve").map((input) => input.operation);
+
+describe("Approving a plan", () => {
+  it("says what the agent may do before and after the one approval", async () => {
+    servePlanned();
+    await open();
+    expect(permissions()).toContain("Read only");
+
+    await click("Approve");
+
+    expect(permissions()).not.toContain("Read only");
+    expect(permissions()).toContain("src/format.js");
+    expect(permissions()).toContain("node --test test/format.test.js");
+  });
+
+  it("shows where a failed approval stopped and finishes it on continue", async () => {
+    const server = servePlanned();
+    server.refuse.add("workspace.check");
+    await open();
+
+    await click("Approve");
+
+    expect(sentTo("threads/send")).toEqual([]);
+    expect(host.textContent).toContain("Stopped");
+    expect(permissions()).toContain("src/format.js");
+    expect(permissions()).not.toContain("node --test");
+
+    await click("Continue");
+
+    expect(operations()).toEqual(["workspace.write", "workspace.check", "workspace.check"]);
+    const [, refused, retried] = sentTo("devWorkspace/plans/approve");
+    expect(retried?.operationKey).toBe(refused?.operationKey);
+    expect(sentTo("threads/send")).toHaveLength(1);
+  });
+
+  it("keeps one key for the go-ahead until it lands", async () => {
+    servePlanned();
+    dropNext("threads/send");
+    await open();
+
+    await click("Approve");
+    await click("Continue");
+
+    const [first, retried] = sentTo("threads/send");
+    expect(retried?.clientNonce).toBe(first?.clientNonce);
+  });
+
+  it("sends nothing more when the plan changed, and shows the plan there is now", async () => {
+    const server = servePlanned();
+    await open();
+    server.task = {
+      ...plannedTask,
+      activePlanVersion: 2,
+      plans: [
+        { ...plannedTask.plans[0]!, id: "plan-2", version: 2, summary: "Also label exabytes" },
+      ],
+    };
+
+    await click("Approve");
+
+    expect(operations()).toEqual(["workspace.write"]);
+    expect(sentTo("threads/send")).toEqual([]);
+    expect(host.textContent).toContain("Also label exabytes");
+    expect(control("Approve")).toBeTruthy();
+  });
+
+  it("finishes the approval it started on the task it was started on", async () => {
+    const server = servePlanned();
+    const held = deferred<void>();
+    const approve = reads["devWorkspace/plans/approve"]!;
+    answer("devWorkspace/plans/approve", async (input: Input) => {
+      if (input.operation === "workspace.write") await held.promise;
+      return approve(input);
+    });
+    answer("devWorkspace/tasks/list", () => [summaryOf(server.task), summaryOf(formatTask)]);
+    answer("devWorkspace/tasks/get", ({ taskId }: Input) =>
+      taskId === formatTask.id ? formatTask : server.task,
+    );
+    await open();
+
+    await click("Approve");
+    await openTask(formatTask.title);
+    held.resolve();
+    await settle();
+
+    expect(operations()).toEqual(["workspace.write", "workspace.check"]);
+    expect(sentTo("threads/send")).toEqual([
+      expect.objectContaining({ devTaskId: "task-1", expectedThreadId: "thread-1" }),
+    ]);
+  });
+
+  it.each(["devWorkspace/plans/approve", "threads/send"])(
+    "says why %s was refused on coming back to the task",
+    async (refused) => {
+      const server = servePlanned();
+      const held = deferred<void>();
+      answer(refused, async () => {
+        await held.promise;
+        throw new TypeError("offline");
+      });
+      answer("devWorkspace/tasks/list", () => [summaryOf(server.task), summaryOf(formatTask)]);
+      answer("devWorkspace/tasks/get", ({ taskId }: Input) =>
+        taskId === formatTask.id ? formatTask : server.task,
+      );
+      await open();
+
+      await click("Approve");
+      await openTask(formatTask.title);
+      held.resolve();
+      await settle();
+      expect(host.textContent).not.toContain("offline");
+      await openTask(sampleTaskDetail.title);
+
+      expect(host.textContent).toContain("offline");
+    },
+  );
+
+  it("approves the revision saved from the plan's card", async () => {
+    const server = servePlanned();
+    answer("devWorkspace/plans/save", (input: Input) => {
+      const saved = {
+        ...plannedTask.plans[0]!,
+        id: "plan-2",
+        version: 2,
+        summary: input.summary as string,
+        planSteps: input.planSteps as DevTaskDetail["plans"][number]["planSteps"],
+      };
+      server.task = { ...server.task, activePlanVersion: 2, plans: [saved] };
+      return saved;
+    });
+    await open();
+
+    await click("Edit plan");
+    await enterText("#plan-summary", "Label petabytes and exabytes");
+    await enterText("#plan-steps", "Add both units");
+    await rereadEverything();
+    expect(field("#plan-summary")?.value).toBe("Label petabytes and exabytes");
+    await click("Save plan");
+
+    expect(sentTo("devWorkspace/plans/save")).toEqual([
+      {
+        taskId: "task-1",
+        summary: "Label petabytes and exabytes",
+        planSteps: [{ id: "step-1", title: "Add both units" }],
+        writeScope: ["src/format.js"],
+        namedChecks: ["test"],
+      },
+    ]);
+    await click("Approve");
+    expect(sentTo("devWorkspace/plans/approve")[0]).toMatchObject({ planVersion: 2 });
+  });
+
+  it("keeps the words of a plan edit that fails to save", async () => {
+    servePlanned();
+    answer("devWorkspace/plans/save", () => {
+      throw new TypeError("offline");
+    });
+    await open();
+
+    await click("Edit plan");
+    await enterText("#plan-summary", "Label exabytes too");
+    await click("Save plan");
+
+    expect(field("#plan-summary")?.value).toBe("Label exabytes too");
+  });
+});
+
+describe("Watching a run", () => {
+  const working: DevTaskDetail = { ...plannedTask, phase: "working" };
+
+  const queued = {
+    ...sampleSnapshot,
+    run: { id: "run-1", status: "queued", trigger: "user", userId: "user-1" },
+  } as unknown as ThreadSnapshot;
+
+  it("offers Stop where Send was as soon as a run is queued", async () => {
+    serveTasks(working);
+    answer("threads/get", queued);
+    answer("threads/stop", { ok: true });
+    await open();
+
+    await click("Stop", composerForm());
+
+    expect(sentTo("threads/stop")).toEqual([{ devTaskId: "task-1" }]);
+  });
+
+  it("still sends words typed while the agent works", async () => {
+    serveTasks(working);
+    await open();
+
+    await enterText("textarea[aria-label^='Message for']", "Keep it to one file");
+    await click("Send message", composerForm());
+
+    expect(sentTo("threads/send")[0]).toMatchObject({ text: "Keep it to one file" });
+  });
+
+  it("keeps words the server refused, and says so until they are sent", async () => {
+    serveTasks(plannedTask);
+    dropNext("threads/send");
+    await open();
+
+    await enterText("textarea[aria-label^='Message for']", "Also label exabytes");
+    await click("Send message", composerForm());
+
+    expect(composer()?.value).toBe("Also label exabytes");
+    expect(host.textContent).toContain("offline");
+
+    await click("Send message", composerForm());
+    expect(host.textContent).not.toContain("offline");
+  });
+
+  const readsOfTask = () => sentTo("devWorkspace/tasks/get").map((input) => input.taskId);
+
+  it("reads the open task again when a run changes, and no other", async () => {
+    serveTasks(working, formatTask);
+    await open();
+    await openTask(formatTask.title);
+    await openTask(working.title);
+    expect(control("Stop", composerForm())).toBeTruthy();
+    const before = readsOfTask().length;
+
+    serveTasks({ ...working, phase: "stopped" }, formatTask);
+    await signal("runs");
+
+    expect(readsOfTask().slice(before)).toEqual(["task-1"]);
+    expect(control("Stop", composerForm())).toBeUndefined();
+    expect(host.textContent).toContain("Stopped");
   });
 });

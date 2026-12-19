@@ -73,7 +73,7 @@ Shared Tabs does the same with `dark:data-active:bg-input/30` and a border.
 | Disabled                            | `opacity-50`, or `primary-disabled` for the primary button             |
 | Invalid                             | `destructive` border and ring                                          |
 
-Selection may move to purple: [DESIGN.md](../../../../DESIGN.md#purple) holds that measurement.
+Purple marks the main action, not selection: [DESIGN.md](../../../../DESIGN.md#purple) says why.
 
 ### Ink
 
