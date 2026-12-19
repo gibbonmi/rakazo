@@ -26,7 +26,7 @@ prop only (`control-size.ts`), so controls side by side line up:
 
 | Variant                 | Use                                                                                      |
 | ----------------------- | ---------------------------------------------------------------------------------------- |
-| `default`               | The one primary action on a screen (ink fill)                                            |
+| `default`               | The one primary action on a screen (`primary` fill)                                      |
 | `secondary`             | Row actions, header actions, Edit, Rename, Change password. The usual choice             |
 | `outline`               | Rare: a secondary action that needs an edge on a busy surface                            |
 | `ghost`                 | Toolbars and icon-only actions                                                           |
@@ -150,6 +150,7 @@ media variant sits on `bg-muted`.
 
 ### Bot identity
 
-Bots carry the only hue in app chrome, from `botColors`. Use the avatar components in
+Bots carry their own hue, from `BOT_COLOR_LIST`. Use the avatar components in
 `packages/ui-web/src` (`bot-avatar`, `group-avatar`, `logo-avatar`, `notification-avatar`).
-Never tint other UI with a bot colour.
+Never tint other UI with a bot colour. The app's purple reaches the chrome only through its
+tokens, in the role [DESIGN.md](../../../../DESIGN.md#purple) gives it.

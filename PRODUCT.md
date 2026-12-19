@@ -2,6 +2,7 @@
 
 [VISION.md](VISION.md) defines Rakazo's purpose, principles, and boundaries.
 This document defines behavior by capability so feature work has one shared product reference across web, desktop, mobile, and messaging wherever applicable.
+The task flow runs on web and desktop only. Its absence on mobile and messaging is a stated gap.
 It is a maintained definition, not an exhaustive feature inventory, roadmap, implementation plan, or release checklist.
 Update the relevant section when a product decision changes; Git history preserves replaced decisions.
 
@@ -9,18 +10,34 @@ Update the relevant section when a product decision changes; Git history preserv
 
 The recorded decisions below carry forward the existing product requirements from VISION.md without a new implementation audit.
 They define expected behavior, not proof that every path already conforms.
-The subagent section identifies the implemented scope and remaining limitations.
+The task and subagent sections identify the implemented scope and remaining limitations.
 Keep implementation gaps explicit when adding a capability, and keep technical plans and verification evidence in the relevant PR or technical documentation.
+
+## Tasks
+
+Status: Projects, behind the Labs gate, implements repositories, task threads, plan approval, diffs and checks on web and desktop. Today a server operator lists the repositories; adding one from the app, accept, redo and undo are not built yet. The [first-change map](docs/context/first-change.md) holds the working assumptions this section depends on.
+
+A task is one scoped change to one of the person's local Git repositories, with one thread from the request to the accepted change.
+The bot that does the task keeps one identity, memory and computer across tasks; the task is the bounded unit, not the bot.
+Before it edits anything, the agent shows its plan: the steps, the files it may change and the checks it will run. The person approves that plan before any edit.
+The task view shows the work as it happens: each command while it runs, its output, every attempt, each failed check, and the diff.
+The task view always shows whether the agent is working, waiting for the person, or stuck, without the person opening anything.
+Every check result shows its output, and a status colour always comes with an icon or a label.
+Accepting or undoing a change is explicit and reversible, and never discards the person's work.
+What accept, redo and undo do to the repository and the thread is a [working assumption](docs/context/first-change.md#working-assumptions).
+Within the approved plan, the approval mode decides what else the agent may do without asking, as in every other run.
 
 ## Conversation
 
-One bot has one continuous visible thread because continuity is part of its identity, while internal runs and attempts remain implementation detail.
+A bot's own chat is one continuous visible thread because continuity is part of its identity.
+In a bot chat, internal runs and attempts stay behind the tool activity setting; in the task view they always show.
 A pending question or approval card never blocks a chat: the user can always keep chatting and new work still runs, and the card stays answerable until someone replies.
 A bot's model and thinking level belong to the bot and change in its settings. A Chat setting, off by default and kept per device, also shows them in the message box of a one-to-one chat, where a pick saves to the bot the same way. It is opt-in because most people rarely change models and the message box stays minimal, and group chats leave it out because each bot in a group can use a different model.
 
 ## Activity
 
-The chat list has a regular view and an Activity view and shows one at a time on every surface, because listing the same chats in both only repeats them.
+The chat list has a regular view and an Activity view and shows one at a time wherever the chat list appears, because listing the same chats in both only repeats them.
+The current working assumption, until maintainers decide, is that on web and desktop the task thread is the home screen and the chat list sits behind it with the bots. Mobile keeps the chat list as its home.
 Activity replaces the whole regular list, including pinned chats and the archived and snoozed shelves, which return when the user leaves Activity.
 
 ## Subagents
@@ -103,7 +120,7 @@ Access checks and action approvals enforce these boundaries. Labeling text as de
 
 ## Approvals
 
-The approval mode is the one thing that decides whether a bot asks before acting. Ask asks you before anything that changes something, costs money or sends something out, and before reading a site you didn't name. Auto hands those to an approval model, which passes what fits your request and asks you about the rest. Never ask runs everything without waiting.
+The approval mode is the one thing that decides whether a bot asks before acting, with one gate in front of it for a task: no mode lets the agent edit a repository before the person approves the task's plan. Ask asks you before anything that changes something, costs money or sends something out, and before reading a site you didn't name. Auto hands those to an approval model, which passes what fits your request and asks you about the rest. Never ask runs everything without waiting.
 Your own runs are the same wherever they start: a message in the app or from a linked chat app, and a routine you set up. Text the bot read from a page, an email or another bot never refuses a call or adds a question; it only tells the approval model that outside words are in play, which it never treats as your request.
 A few limits hold in every mode, because asking would not help: Block rules and your spending limit, limits that stop bots looping, anything that acts for another person (accepting another owner's bot connection, another chat's routines), and runs someone or something else started (another person, a webhook, another bot), which cannot use your private chats, account settings or bot management.
 A run nobody is watching (a routine, webhook, ticket or another bot) still posts its approval card and notifies you; if nobody answers within 30 minutes the card expires and the action is not done.
