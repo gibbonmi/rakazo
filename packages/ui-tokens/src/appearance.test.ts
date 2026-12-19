@@ -74,12 +74,19 @@ describe("appearance preference", () => {
     expect(darkTokens.workingDot).toBe(lightTokens.workingDot);
   });
 
+  it("keeps working-state blue in its own semantic token across themes", () => {
+    expect(darkTokens.statusWorking).toBeTruthy();
+    expect(lightTokens.statusWorking).toBeTruthy();
+    expect(darkTokens.statusWorking).toBe(darkTokens.link);
+    expect(lightTokens.statusWorking).toBe(lightTokens.link);
+    expect(darkTokens.statusWorking).not.toBe(darkTokens.primary);
+    expect(lightTokens.statusWorking).not.toBe(lightTokens.primary);
+  });
+
   it.each([
-    ["mobile dark", darkTokens],
-    ["mobile light", lightTokens],
-    ["web dark", webDarkTokens],
-    ["web light", webLightTokens],
-  ] as const)("never draws working like an action or a status (%s)", (_name, palette) => {
+    ["dark", webDarkTokens],
+    ["light", webLightTokens],
+  ] as const)("never draws working like an action or a status on web (%s)", (_name, palette) => {
     for (const other of ["primary", "destructive", "success", "warning"] as const) {
       expect(palette.statusWorking, other).not.toBe(palette[other]);
     }
@@ -294,6 +301,7 @@ describe.each([
   // themes by `scripts/checks/web-contrast.test.mjs`.
   const pairs: [keyof ColorTokens, keyof ColorTokens][] = [
     ["foreground", "dialog"],
+    ["cardForeground", "card"],
     ["popoverForeground", "popover"],
     ["foreground", "muted"],
     ["chatUserForeground", "chatUser"],

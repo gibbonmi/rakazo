@@ -47,15 +47,31 @@ const luminance = (rgb) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 
+const byte = (c) =>
+  Math.round(c * 255)
+    .toString(16)
+    .padStart(2, "0");
+
+/** The opaque colour a stack of layers shows, painted bottom first over an opaque bottom. */
+export function composite(...layers) {
+  const [bottom, ...above] = layers.map(parseHex);
+  if (bottom.alpha !== 1) throw new Error(`the bottom layer must be opaque: ${layers[0]}`);
+  // A screen composites to whole 8-bit steps.
+  const rgb = above.reduce(
+    (back, { rgb, alpha }) =>
+      rgb.map((c, i) => Math.round((c * alpha + back[i] * (1 - alpha)) * 255) / 255),
+    bottom.rgb,
+  );
+  return `#${rgb.map(byte).join("")}`;
+}
+
 /** WCAG 2 contrast of a colour, which may be translucent, on an opaque surface. */
 export function contrast(colour, surface) {
-  const front = parseHex(colour);
-  const back = parseHex(surface).rgb;
-  // A screen composites to whole 8-bit steps.
-  const shown = front.rgb.map(
-    (c, i) => Math.round((c * front.alpha + back[i] * (1 - front.alpha)) * 255) / 255,
-  );
-  const [light, dark] = [luminance(shown), luminance(back)].sort((a, b) => b - a);
+  if (parseHex(surface).alpha !== 1) {
+    throw new Error(`${surface} is translucent: composite it over what it sits on first`);
+  }
+  const shown = parseHex(composite(surface, colour)).rgb;
+  const [light, dark] = [luminance(shown), luminance(parseHex(surface).rgb)].sort((a, b) => b - a);
   return (light + 0.05) / (dark + 0.05);
 }
 
@@ -94,39 +110,72 @@ const TEXT = [
   "success",
   "warning",
 ];
-const STATUS = ["destructive", "success", "warning"];
+// Text the app draws on a tint or a fill of its own, where the app draws it. Each surface is
+// painted bottom first, and `token/10` is the token at 10% opacity, as in Tailwind's
+// `bg-success/10`; on text it is the opacity of the element.
+const DRAWN = [
+  ["text in your chat bubble", "chat-user-foreground", ["chat-user"]],
+  ["a quote in your reply", "chat-user-foreground/90", ["chat-user", "chat-user-foreground/15"]],
+  ["a selected row", "muted-foreground", ["sidebar", "sidebar-accent"]],
+  ["a timestamp on a selected row", "faint-foreground", ["sidebar", "sidebar-accent"]],
+  ["a timestamp on a hovered row", "faint-foreground", ["sidebar", "accent"]],
+  ["a hovered row", "muted-foreground", ["background", "accent"]],
+  ["a line number on a hovered diff line", "muted-foreground", ["card", "accent"]],
+  ["an added diff line", "foreground", ["card", "success/10"]],
+  ["the sign on an added diff line", "muted-foreground", ["card", "success/10"]],
+  ["the sign on a removed diff line", "muted-foreground", ["card", "destructive/10"]],
+  ["a diff's added-line count", "success", ["card", "muted/40"]],
+  ["a diff's removed-line count", "destructive", ["card", "muted/40"]],
+];
+const PURPLES = ["primary", "link", "ring"];
+// Unread is the one other hue that marks state in the chrome, so it is kept apart like a status.
+const STATUS = ["destructive", "success", "warning", "unread"];
+
+/** A token as drawn: `name`, or `name/10` for the token at that opacity. */
+function paint(palette, drawn) {
+  const [name, percent] = drawn.split("/");
+  if (!percent) return palette[name];
+  return `${palette[name].slice(0, 7)}${byte((parseHex(palette[name]).alpha * Number(percent)) / 100)}`;
+}
 
 /** Every floor one theme misses, each named with what was measured. */
 export function paletteFailures(palette, botViolet) {
   const failures = [];
-  const readable = (colour, surface, floor) => {
-    const ratio = contrast(palette[colour], palette[surface]);
+  const readable = (text, layers, floor, where) => {
+    const surface = composite(...layers.map((layer) => paint(palette, layer)));
+    const ratio = contrast(paint(palette, text), surface);
     if (ratio < floor) {
-      failures.push(`${colour} on ${surface} is ${ratio.toFixed(2)}:1, needs ${floor}:1`);
+      const on = layers.toReversed().join(" over ");
+      failures.push(
+        `${text} on ${on}${where ? `, ${where},` : ""} is ${ratio.toFixed(2)}:1, needs ${floor}:1`,
+      );
     }
   };
-  const apart = (name, other, vision, floor) => {
-    const measured = distance(palette.primary, other, vision);
+  const apart = (purple, name, other, vision, floor) => {
+    const measured = distance(palette[purple], other, vision);
     if (measured < floor) {
       failures.push(
-        `primary against ${name} is ${measured.toFixed(2)} apart in ${vision} vision, needs ${floor}`,
+        `${purple} against ${name} is ${measured.toFixed(2)} apart in ${vision} vision, needs ${floor}`,
       );
     }
   };
 
   for (const surface of SURFACES) {
-    for (const text of TEXT) readable(text, surface, 4.5);
-    readable("ring", surface, 3);
+    for (const text of TEXT) readable(text, [surface], 4.5);
+    readable("ring", [surface], 3);
   }
-  readable("primary-foreground", "primary", 4.5);
-  for (const vision of VISIONS) {
-    for (const status of STATUS) {
-      apart(status, palette[status], vision, vision === "normal" ? 15 : 8);
+  readable("primary-foreground", ["primary"], 4.5);
+  for (const [where, text, layers] of DRAWN) readable(text, layers, 4.5, where);
+  for (const purple of PURPLES) {
+    for (const vision of VISIONS) {
+      for (const status of STATUS) {
+        apart(purple, status, palette[status], vision, vision === "normal" ? 15 : 8);
+      }
+      // A lower floor than for status, in normal vision too: the dark theme's purple is 14.4 from
+      // this bot colour. That is accepted because a bot is always also identified by its avatar
+      // and name.
+      apart(purple, "the default bot violet", botViolet, vision, 8);
     }
-    // A lower floor than for status, in normal vision too: the dark theme's purple is 14.4 from
-    // this bot colour. That is accepted because a bot is always also identified by its avatar and
-    // name.
-    apart("the default bot violet", botViolet, vision, 8);
   }
   return failures;
 }

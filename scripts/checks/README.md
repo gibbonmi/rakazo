@@ -50,7 +50,7 @@ Code kept only so the previous release keeps working during a deploy carries `co
 
 ## Web palette contrast
 
-`web-contrast.test.mjs` reads both themes from the generated `packages/ui-tokens/src/tokens.css` and holds them to the floors in `web-contrast.mjs`: text at 4.5:1 and the focus ring at 3:1 on the page, card and sidebar surfaces, the label on the primary fill at 4.5:1, and the primary purple far enough from each status colour and from the violet bot colour to tell apart, with and without colour blindness. A failure names the pair, the measured value and the floor. Fix the token in the web overrides and regenerate the CSS rather than lowering a floor.
+`web-contrast.test.mjs` reads both themes from the generated `packages/ui-tokens/src/tokens.css` and holds them to the floors in `web-contrast.mjs`: text at 4.5:1 and the focus ring at 3:1 on the page, card and sidebar surfaces, the label on the primary fill at 4.5:1, text on the tints and fills the app draws it on (its `DRAWN` list, each translucent layer composited over the one below), and the primary, link and focus purples far enough from each status colour, the unread blue and the violet bot colour to tell apart, with and without colour blindness. A failure names the pair, the measured value and the floor. Fix the token in the web overrides and regenerate the CSS rather than lowering a floor. When a component draws text on a new tint, add the pair to `DRAWN`.
 
 ## Pull request metadata
 

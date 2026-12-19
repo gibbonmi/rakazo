@@ -3,7 +3,14 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { contrast, distance, paletteFailures, parseThemes, VISIONS } from "./web-contrast.mjs";
+import {
+  composite,
+  contrast,
+  distance,
+  paletteFailures,
+  parseThemes,
+  VISIONS,
+} from "./web-contrast.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (file) => readFileSync(path.join(root, file), "utf8");
@@ -39,6 +46,13 @@ test("contrast matches WCAG, over the surface when translucent", () => {
   );
 });
 
+test("layers composite bottom first, in whole 8-bit steps", () => {
+  assert.equal(composite("#ffffff", "#00000080"), "#7f7f7f");
+  assert.equal(composite("#000000", "#ffffff80", "#ff000080"), "#c04040");
+  assert.throws(() => composite("#ffffff80", "#000000"), /bottom layer must be opaque/);
+  assert.throws(() => contrast("#000000", "#ffffff80"), /composite it over what it sits on/);
+});
+
 test("distance is measured in OKLab, as each kind of vision sees it", () => {
   assert.equal(distance("#336699", "#336699"), 0);
   assert.equal(distance("#000000", "#ffffff").toFixed(1), "100.0");
@@ -59,5 +73,14 @@ test("a missed floor names the pair, the measurement and the floor", () => {
   const failing = { ...themes.dark, "faint-foreground": "#f5f5f58a" };
   assert.deepEqual(paletteFailures(failing, botViolet), [
     "faint-foreground on card is 4.06:1, needs 4.5:1",
+    "faint-foreground on sidebar-accent over sidebar, a timestamp on a selected row, is 4.44:1, needs 4.5:1",
+    "faint-foreground on accent over sidebar, a timestamp on a hovered row, is 4.27:1, needs 4.5:1",
+  ]);
+});
+
+test("text on a translucent surface is measured on what that surface shows", () => {
+  const failing = { ...themes.light, "sidebar-accent": "#1c1c1c33" };
+  assert.deepEqual(paletteFailures(failing, botViolet), [
+    "faint-foreground on sidebar-accent over sidebar, a timestamp on a selected row, is 4.08:1, needs 4.5:1",
   ]);
 });
