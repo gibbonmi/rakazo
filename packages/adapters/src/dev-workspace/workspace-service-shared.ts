@@ -74,9 +74,16 @@ function taskWriterLeaseKey(taskId: string): string {
   return `dev-task-writer:${taskId}`;
 }
 
+export async function activeTaskWriters(
+  prisma: PrismaClient,
+  taskIds: readonly string[],
+): Promise<Set<string>> {
+  const held = await heldLeases(prisma, taskIds.map(taskWriterLeaseKey));
+  return new Set(taskIds.filter((taskId) => held.has(taskWriterLeaseKey(taskId))));
+}
+
 export async function isTaskWriterActive(prisma: PrismaClient, taskId: string) {
-  const key = taskWriterLeaseKey(taskId);
-  return (await heldLeases(prisma, [key])).has(key);
+  return (await activeTaskWriters(prisma, [taskId])).has(taskId);
 }
 
 export function workspaceStateDir(dataDir: string, override?: string): string {

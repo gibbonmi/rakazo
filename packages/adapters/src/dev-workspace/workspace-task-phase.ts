@@ -25,6 +25,14 @@ export function latestNamedCheckReceipts(
   return [...latest.values()];
 }
 
+export function isUnfinishedCheck(check: { status: string }): boolean {
+  return check.status === "queued" || check.status === "running";
+}
+
+export function liveCheckStatus(check: { status: string }, writerActive: boolean): string {
+  return isUnfinishedCheck(check) && !writerActive ? "interrupted" : check.status;
+}
+
 export const taskPhasePlanRead = {
   select: {
     id: true,
@@ -120,6 +128,7 @@ export interface TaskPhaseFacts {
   grants: readonly Prisma.DevPlanGrantGetPayload<typeof taskPhaseGrantRead>[];
   candidate: { planVersion: number; createdAt: Date } | null;
   checks: readonly CheckReceipt[];
+  writerActive: boolean;
   turn: ThreadTurn;
 }
 
@@ -167,9 +176,11 @@ export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
   if (turn.kind === "asking") return "asking";
   const plan = currentPlan(facts);
   if (turn.kind === "working") return plan?.mayWrite ? "working" : "planning";
-  if (facts.checks.some((check) => check.status === "queued" || check.status === "running")) {
-    return "checking";
-  }
+  const checks = facts.checks.map((check) => ({
+    ...check,
+    status: liveCheckStatus(check, facts.writerActive),
+  }));
+  if (checks.some(isUnfinishedCheck)) return "checking";
   if (task.status === "interrupted") return "interrupted";
   if (task.status === "drifted") return "drifted";
   if (turn.kind === "failed" && !movedOnSince(facts, plan, turn.endedAt)) return "failed";
@@ -177,7 +188,7 @@ export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
   if (plan && candidate) {
     if (candidate.planVersion < plan.version && plan.mayWrite) return "stopped";
     if (task.status === "verified") return "verified";
-    const receipts = latestNamedCheckReceipts(facts.checks, plan);
+    const receipts = latestNamedCheckReceipts(checks, plan);
     if (receipts.some((check) => check.status === "failed")) return "check_failed";
     if (receipts.some((check) => check.status === "interrupted")) return "check_interrupted";
     return "changed";

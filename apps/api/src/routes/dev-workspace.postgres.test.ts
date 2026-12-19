@@ -1252,13 +1252,9 @@ describePostgres(
       await expectPhase(taskId, "drifted");
     });
 
-    it("keeps the turn with the agent while a check runs on a task still marked drifted", async (test) => {
-      if (!hasLocalDockerImage(LOCAL_CHECK_IMAGE)) test.skip();
-      const ctx = await seedChangedTask({ workspaceCheckImage: LOCAL_CHECK_IMAGE });
-      const { taskId, edit, editOnDisk, check, taskRow, phases, expectPhase } = ctx;
-      const slowTest =
-        'import { test } from "node:test";\ntest("slow", () => new Promise((done) => setTimeout(done, 1500)));\n';
-      const candidate = await edit(taskId, 1, slowTest, "formatter.test.mjs");
+    it("keeps the turn with the agent while a check runs on a task still marked drifted", async () => {
+      const ctx = await seedChangedTask();
+      const { taskId, candidate, editOnDisk, check, taskRow, phases, expectPhase } = ctx;
       await editOnDisk(taskId);
       await expectPhase(taskId, "drifted");
       const { workspacePath } = await taskRow(taskId);
@@ -1269,7 +1265,7 @@ describePostgres(
         whenTold.push(await phases(taskId));
       });
       try {
-        await check(taskId, candidate.id, "test");
+        await check(taskId, candidate.id);
       } finally {
         changes.mockRestore();
       }
@@ -1277,6 +1273,18 @@ describePostgres(
         { list: "checking", detail: "checking" },
         { list: "changed", detail: "changed" },
       ]);
+    });
+
+    it("gives the person the turn in the task list for a check left running with no writer", async () => {
+      const { taskId, candidate, client, project, recordCheck, expectPhase } =
+        await seedChangedTask();
+      await recordCheck(taskId, candidate.id, "test", "running");
+      const [listed] = await client.devWorkspace.tasks.list({ projectId: project.id });
+      expect({ phase: listed?.phase, latestCheckStatus: listed?.latestCheckStatus }).toEqual({
+        phase: "check_interrupted",
+        latestCheckStatus: "interrupted",
+      });
+      await expectPhase(taskId, "check_interrupted");
     });
 
     it("hands the turn to the same side as the task chat for every mix of runs", async () => {
