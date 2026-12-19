@@ -191,7 +191,7 @@ export function portsProblems(ports) {
   return problems;
 }
 
-function manifestProblems(manifest, base) {
+export function manifestProblems(manifest, base) {
   if (!manifest || typeof manifest !== "object" || Array.isArray(manifest))
     return ["it is not a JSON object"];
   const keys = Object.keys(manifest);
@@ -231,42 +231,10 @@ function manifestProblems(manifest, base) {
   return problems;
 }
 
-export function readManifest(base) {
-  const file = buildPaths(base).manifest;
-  const stat = lstatOrNull(file);
-  if (!stat)
-    throw new KitError(
-      `${base} exists and holds no ${MANIFEST_FILE}, so this kit did not make it. Give --dir a path that does not exist yet; the kit makes the directory.`,
-    );
-  if (!stat.isFile())
-    throw new KitError(
-      `${file} is not a regular file. Put back the file the kit wrote; until then the kit changes nothing here.`,
-    );
-  if (stat.uid !== process.getuid())
-    throw new KitError(
-      `${file} belongs to user ${stat.uid}, not to you. Run the kit as the user who made the build.`,
-    );
-  const mode = stat.mode & 0o777;
-  if (mode !== 0o600)
-    throw new KitError(
-      `${file} has mode ${mode.toString(8)}, and it holds the build's passwords. Make it readable by you alone, then run the kit again: chmod 600 ${shellWord(file)}`,
-    );
-  let manifest;
-  try {
-    manifest = JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    throw new KitError(
-      `${file} is not valid JSON. Put back the file the kit wrote; until then the kit changes nothing here.`,
-    );
-  }
+/** So every line the kit prints has them replaced, even when the manifest is refused. */
+export function rememberSecrets(manifest) {
   for (const secret of Object.values(manifest?.secrets ?? {}))
     if (typeof secret === "string" && secret.length >= 16) secretsSeen.add(secret);
-  const problems = manifestProblems(manifest, base);
-  if (problems.length)
-    throw new KitError(
-      `${file} is not as this kit wrote it: ${problems.join("; ")}. Put back the file the kit wrote, or edit it back; until then the kit changes nothing here.`,
-    );
-  return manifest;
 }
 
 export function writeManifest(base, manifest) {
@@ -325,27 +293,6 @@ export function makeFolders(base, manifest) {
   }
 }
 
-export function folderProblems(base, manifest) {
-  const problems = [];
-  for (const folder of FOLDERS) {
-    const dir = buildPaths(base)[folder];
-    const stat = lstatOrNull(dir);
-    const marker = path.join(dir, MARKER_FILE);
-    const markerStat = stat?.isDirectory() ? lstatOrNull(marker) : null;
-    if (!stat)
-      problems.push(
-        `${dir} is missing. If you moved it, move it back; the build keeps its data there`,
-      );
-    else if (!stat.isDirectory())
-      problems.push(`${dir} is not a folder. See it: ls -ld ${shellWord(dir)}`);
-    else if (!markerStat?.isFile() || readFileSync(marker, "utf8").trim() !== manifest.token)
-      problems.push(
-        `${dir} does not hold this build's marker, so the kit did not make it. If you moved the build's folder, move it back. See it: ls -A ${shellWord(dir)}`,
-      );
-  }
-  return problems;
-}
-
 function processAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -373,10 +320,11 @@ export function acquireLock(base) {
       `${file} was left by ${Number.isInteger(pid) ? `process ${pid}, which has ended` : "a run that ended"}. Check that no run of the kit works on this build (ps -p ${Number.isInteger(pid) ? pid : "<id>"}), then clear the lock: rm ${shellWord(file)}`,
     );
   }
+  const held = () => lstatOrNull(file)?.isFile() && readFileSync(file, "utf8") === mine;
   return {
+    held,
     release() {
-      const stat = lstatOrNull(file);
-      if (stat?.isFile() && readFileSync(file, "utf8") === mine) unlinkSync(file);
+      if (held()) unlinkSync(file);
     },
   };
 }

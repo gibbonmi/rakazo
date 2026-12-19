@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -12,15 +10,27 @@ import {
   renameSync,
   rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { LABEL, TOKEN_LABEL } from "./build-docker.mjs";
+import {
+  base,
+  deletingCommands,
+  gitOk,
+  ISOLATED_GIT,
+  kitDir,
+  makeClone,
+  manifestPath,
+  printed,
+  readJson,
+  registered,
+  tree,
+  withStudy,
+} from "./build-fixture.test-support.mjs";
 import {
   acquireLock,
   LOCK_FILE,
@@ -29,136 +39,7 @@ import {
   manifestMismatches,
   redactingWriter,
 } from "./build-manifest.mjs";
-import { docker } from "./docker-stand-in.mjs";
-import { buildEnvironment, startBuild, stopBuild } from "./start-build.mjs";
-
-const kitDir = path.dirname(fileURLToPath(import.meta.url));
-const ISOLATED_GIT = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
-const IDENTITY = {
-  GIT_AUTHOR_NAME: "Kit",
-  GIT_AUTHOR_EMAIL: "kit@example.com",
-  GIT_AUTHOR_DATE: "2026-01-05T09:00:00Z",
-  GIT_COMMITTER_NAME: "Kit",
-  GIT_COMMITTER_EMAIL: "kit@example.com",
-  GIT_COMMITTER_DATE: "2026-01-05T09:00:00Z",
-};
-
-function git(cwd, ...args) {
-  return spawnSync("git", ["-C", cwd, ...args], {
-    encoding: "utf8",
-    env: { PATH: process.env.PATH, ...ISOLATED_GIT, ...IDENTITY },
-  });
-}
-
-function gitOk(cwd, ...args) {
-  const result = git(cwd, ...args);
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim();
-}
-
-function makeClone(clone, files = {}) {
-  mkdirSync(clone, { recursive: true });
-  const all = {
-    ".gitignore": "node_modules/\n.env.local\n*.log\n",
-    ".env.example": "DATABASE_URL=\n",
-    "apps/web/main.js": "export {};\n",
-    ...files,
-  };
-  for (const [file, text] of Object.entries(all)) {
-    mkdirSync(path.dirname(path.join(clone, file)), { recursive: true });
-    writeFileSync(path.join(clone, file), text);
-  }
-  gitOk(clone, "init", "--quiet", "--initial-branch=main");
-  gitOk(clone, "add", "--all");
-  gitOk(clone, "commit", "--quiet", "-m", "Start");
-  return gitOk(clone, "rev-parse", "HEAD");
-}
-
-function standInTools(clone, state, output) {
-  const exec = (file, args, options = {}) => {
-    state.executed.push([file, ...args]);
-    if (file === "docker") return docker(state, args, options.env ?? {});
-    if (file === "pnpm") {
-      state.pnpm.push(args.join(" "));
-      return { status: 0, stdout: "", stderr: "" };
-    }
-    return spawnSync(file, args, {
-      cwd: options.cwd,
-      encoding: "utf8",
-      env: { ...(options.env ?? process.env), ...ISOLATED_GIT },
-    });
-  };
-  return {
-    clone,
-    exec,
-    run: async (file, args, options) => exec(file, args, options),
-    portFree: async () => true,
-    wait: async () => {},
-    write: (text) => output.push(text),
-  };
-}
-
-async function withStudy(body, files) {
-  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "first-change-build-")));
-  try {
-    const clone = path.join(dir, "clone");
-    const commit = makeClone(clone, files);
-    const study = path.join(dir, "study");
-    mkdirSync(study);
-    const state = { containers: [], volumes: [], calls: [], pnpm: [], executed: [] };
-    const output = [];
-    const tools = standInTools(clone, state, output);
-    const request = (fields = {}) => ({
-      name: "build-1",
-      ref: commit,
-      dir: path.join(study, "build-1"),
-      ports: { web: 5320, api: 3250, supervisor: 3251, db: 3252 },
-      checkImage: "",
-      run: true,
-      ...fields,
-    });
-    const start = async (fields, withTools = tools) => {
-      const started = await startBuild(request(fields), withTools);
-      started?.lock.release();
-      return started;
-    };
-    await body({ dir, clone, commit, study, state, output, tools, request, start });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-const base = (study) => path.join(study, "build-1");
-const manifestPath = (study) => path.join(base(study), MANIFEST_FILE);
-const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
-const writeJson = (file, value) => {
-  writeFileSync(file, JSON.stringify(value));
-  chmodSync(file, 0o600);
-};
-const editManifest = (study, edit) => {
-  const manifest = readJson(manifestPath(study));
-  edit(manifest);
-  writeJson(manifestPath(study), manifest);
-};
-const registered = (clone, dir) =>
-  gitOk(clone, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${dir}`);
-const printed = (output) => output.join("");
-const tree = (dir) =>
-  readdirSync(dir, { recursive: true })
-    .sort()
-    .map((entry) => {
-      const stat = lstatSync(path.join(dir, entry));
-      return `${entry} ${stat.isDirectory() ? "dir" : stat.isSymbolicLink() ? "link" : "file"}`;
-    });
-const deletingCommands = (state) =>
-  state.executed.filter(
-    ([file, ...args]) =>
-      ["rm", "rmdir", "unlink", "mv"].includes(file) ||
-      (file === "git" &&
-        args.includes("worktree") &&
-        !args.includes("add") &&
-        !args.includes("list")),
-  );
+import { buildEnvironment, stopBuild } from "./start-build.mjs";
 
 test("a build makes one new directory and restarts in it; --stop removes its container and volume, and nothing on disk", async () => {
   await withStudy(async ({ clone, study, state, output, start, tools }) => {
@@ -247,17 +128,15 @@ test("review 3, critical 1: ignored files, the checkout and every folder stay af
   });
 });
 
-test("review 3, critical 1: a worktree swapped in at the checkout's path is refused, and both worktrees stay", async () => {
+test("--stop leaves a worktree swapped in at the checkout's path alone, and says so", async () => {
   await withStudy(async ({ clone, commit, study, output, start, tools }) => {
     await start();
     const checkout = path.join(base(study), "checkout");
     const moved = path.join(base(study), "initial");
-    // Git keeps the kit's checkout locked, so it must be unlocked before it can be moved.
     gitOk(clone, "worktree", "unlock", checkout);
     gitOk(clone, "worktree", "move", checkout, moved);
     gitOk(clone, "worktree", "add", "--quiet", "--detach", checkout, commit);
     writeFileSync(path.join(checkout, "notes.log"), "mine\n");
-    await assert.rejects(start(), /Git holds no lock on it with this build's token/);
     assert.equal(stopBuild(base(study), tools), 0);
     assert.match(printed(output), /is not the checkout the kit made, and the kit left it alone/);
     assert.doesNotMatch(printed(output), /worktree remove/);
@@ -265,100 +144,15 @@ test("review 3, critical 1: a worktree swapped in at the checkout's path is refu
     assert.ok(existsSync(path.join(moved, "apps/web/main.js")));
   });
 });
-
-test("a folder at the checkout's path that is not the kit's worktree is refused, even when Git's record is the kit's", async () => {
-  await withStudy(async ({ study, start }) => {
-    await start();
-    const checkout = path.join(base(study), "checkout");
-    renameSync(checkout, path.join(base(study), "elsewhere"));
-    mkdirSync(checkout);
-    await assert.rejects(start(), /the folder there is not the worktree the kit made/);
-    assert.deepEqual(readdirSync(checkout), []);
-  });
-});
-
-test("review 3, critical 1: a data folder swapped in at the same path is refused, empty or not", async () => {
-  await withStudy(async ({ study, start }) => {
-    await start();
-    const data = path.join(base(study), "data");
-    renameSync(data, path.join(base(study), "saved"));
-    mkdirSync(data);
-    await assert.rejects(
-      start(),
-      /data does not hold this build's marker, so the kit did not make it/,
-    );
-    writeFileSync(path.join(data, "someone-else.txt"), "keep\n");
-    await assert.rejects(start(), /data does not hold this build's marker/);
-    assert.equal(readFileSync(path.join(data, "someone-else.txt"), "utf8"), "keep\n");
-    rmSync(data, { recursive: true });
-    await assert.rejects(start(), /data is missing\. If you moved it, move it back/);
-  });
-});
-
-test("review 3, high 4: --stop finds the container in Docker, never from the stage, and refuses a contradictory record", async () => {
-  const refusedAndUnchanged = async (edit, said) =>
-    withStudy(async ({ study, state, output, start, tools }) => {
-      await start();
-      edit({ study, state });
-      const manifest = readFileSync(manifestPath(study), "utf8");
-      const containers = JSON.stringify(state.containers);
-      let code;
-      try {
-        code = stopBuild(base(study), tools);
-      } catch (error) {
-        code = 2;
-        output.push(error.message);
-      }
-      assert.notEqual(code, 0);
-      assert.match(printed(output), said);
-      assert.equal(
-        readFileSync(manifestPath(study), "utf8"),
-        manifest,
-        "the manifest is unchanged",
-      );
-      assert.equal(JSON.stringify(state.containers), containers, "the container is untouched");
-      assert.equal(state.volumes.length, 1, "the volume is untouched");
-    });
-  await refusedAndUnchanged(
-    ({ study }) => editManifest(study, (m) => Object.assign(m, { stage: "worktree" })),
-    /its stage is worktree, but it records a container id/,
-  );
-  await refusedAndUnchanged(
-    ({ study }) =>
-      editManifest(study, (m) => {
-        m.stage = "creating-container";
-        m.container.id = null;
-      }),
-    /Refused, and nothing changed\..*the manifest records none: an interrupted start may have made it/s,
-  );
-  await refusedAndUnchanged(
-    ({ study }) => editManifest(study, (m) => Object.assign(m.container, { id: "2".repeat(64) })),
-    /Docker's container first-change-build-1-\w+ is \w{12}, but the manifest records 222222222222/,
-  );
-  await refusedAndUnchanged(
-    ({ state }) => Object.assign(state.containers[0].Config.Labels, { [LABEL]: "/elsewhere" }),
-    /does not carry the label rakazo\.first-change-kit=/,
-  );
-  await refusedAndUnchanged(
-    ({ state }) => Object.assign(state, { answering: false }),
-    /Refused, and nothing changed: Docker did not answer/,
-  );
-  await refusedAndUnchanged(({ state }) => {
-    state.containers[0].Name = "/renamed";
-  }, /container \w{12}, named renamed, carries this build's label but not its name/);
-  await refusedAndUnchanged(
-    ({ state }) => Object.assign(state.volumes[0].Labels, { [TOKEN_LABEL]: "0".repeat(64) }),
-    /volume first-change-build-1-\w+-data does not carry this build's labels/,
-  );
-});
-
 test("a container a failed start left behind is adopted by the next start, and --stop refuses it until then", async () => {
   await withStudy(async ({ study, state, output, start, tools }) => {
     state.failRun = "after-create";
     await assert.rejects(start(), /Step 4 failed/);
     assert.equal(readJson(manifestPath(study)).stage, "creating-container");
-    assert.equal(stopBuild(base(study), tools), 1);
-    assert.match(printed(output), /Run the build's start command again to adopt it, then --stop/);
+    assert.throws(
+      () => stopBuild(base(study), tools),
+      /Run the build's start command again to adopt it, then --stop/,
+    );
     assert.equal(state.containers.length, 1);
     state.failRun = null;
     await start();
@@ -405,71 +199,36 @@ test("a checkout made just before an interruption carries its token, so the next
   });
 });
 
-test("a restart refuses a checkout whose tracked files differ from the build's commit", async () => {
+test("only a tracked .env file whose name ends in .example may be in the checkout, outside node_modules", async () => {
   await withStudy(async ({ study, start }) => {
     await start();
-    const file = path.join(base(study), "checkout", "apps/web/main.js");
-    writeFileSync(file, "export const changed = true;\n");
-    await assert.rejects(
-      start(),
-      /has changes to tracked files, so it is not the build's commit: apps\/web\/main\.js/,
-    );
+    const checkout = path.join(base(study), "checkout");
+    writeFileSync(path.join(checkout, ".env.production"), "DATABASE_URL=postgres://elsewhere\n");
+    writeFileSync(path.join(checkout, "apps/web/.env.local"), "\n");
+    writeFileSync(path.join(checkout, "apps/web/.env.example"), "\n");
+    mkdirSync(path.join(checkout, "node_modules/some-package"), { recursive: true });
+    writeFileSync(path.join(checkout, "node_modules/some-package/.env"), "\n");
+    await assert.rejects(start(), (error) => {
+      for (const file of [".env.production", "apps/web/.env.local", "apps/web/.env.example"])
+        assert.match(
+          error.message,
+          new RegExp(`checkout/${file.replaceAll(".", "\\.")} is a \\.env file`),
+        );
+      assert.doesNotMatch(error.message, /node_modules|checkout\/\.env\.example /);
+      return true;
+    });
   });
 });
-
-test("only a tracked .env file whose name ends in .example may be in the checkout, outside node_modules", async () => {
-  await withStudy(
-    async ({ study, start }) => {
-      await start().catch(() => {});
-      await assert.rejects(start(), (error) => {
-        assert.match(error.message, /checkout\/\.env\.development is a \.env file/);
-        return true;
-      });
-      const checkout = path.join(base(study), "checkout");
-      writeFileSync(path.join(checkout, ".env.production"), "DATABASE_URL=postgres://elsewhere\n");
-      writeFileSync(path.join(checkout, "apps/web/.env.local"), "\n");
-      writeFileSync(path.join(checkout, "apps/web/.env.example"), "\n");
-      mkdirSync(path.join(checkout, "node_modules/some-package"), { recursive: true });
-      writeFileSync(path.join(checkout, "node_modules/some-package/.env"), "\n");
-      await assert.rejects(start(), (error) => {
-        for (const file of [".env.production", "apps/web/.env.local", "apps/web/.env.example"])
-          assert.match(
-            error.message,
-            new RegExp(`checkout/${file.replaceAll(".", "\\.")} is a \\.env file`),
-          );
-        assert.doesNotMatch(error.message, /node_modules|checkout\/\.env\.example /);
-        return true;
-      });
-    },
-    { ".env.development": "PORT=1\n" },
-  );
-});
-
-test("one run works on a build at a time, and a lock left by an ended run is named, never cleared", async () => {
-  await withStudy(async ({ study, start, tools }) => {
+test("a run's release leaves a lock that another run wrote since", async () => {
+  await withStudy(async ({ study, start }) => {
     await start();
-    const held = acquireLock(base(study));
-    await assert.rejects(
-      start(),
-      new RegExp(`Another run of the kit, process ${process.pid}, holds .*${LOCK_FILE}`),
-    );
-    assert.throws(() => stopBuild(base(study), tools), /Another run of the kit/);
-    held.release();
-    const ended = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], {
-      encoding: "utf8",
-    }).stdout;
     const lock = path.join(base(study), LOCK_FILE);
-    writeFileSync(lock, `${ended} 00\n`);
-    await assert.rejects(
-      start(),
-      new RegExp(
-        `was left by process ${ended}, which has ended\\..*then clear the lock: rm ${lock}`,
-      ),
-    );
-    assert.equal(readFileSync(lock, "utf8"), `${ended} 00\n`, "the kit leaves the lock alone");
+    const held = acquireLock(base(study));
+    writeFileSync(lock, "1 another-run\n");
+    held.release();
+    assert.equal(readFileSync(lock, "utf8"), "1 another-run\n");
   });
 });
-
 test("a --dir with a control character is refused before anything is made", async () => {
   await withStudy(async ({ study, state, start }) => {
     for (const name of ["new\nline", "tab\there"]) {
@@ -488,34 +247,11 @@ test("a --dir with a control character is refused before anything is made", asyn
   });
 });
 
-test("a manifest that is a link is refused, as is one that others can read", async () => {
-  await withStudy(async ({ study, state, start, tools }) => {
-    await start();
-    const manifest = manifestPath(study);
-    const real = path.join(study, "real-manifest.json");
-    renameSync(manifest, real);
-    symlinkSync(real, manifest);
-    await assert.rejects(start(), /first-change-build\.json is not a regular file/);
-    assert.throws(() => stopBuild(base(study), tools), /is not a regular file/);
-    rmSync(manifest);
-    renameSync(real, manifest);
-    chmodSync(manifest, 0o644);
-    const fix = new RegExp(`has mode 644.*chmod 600 ${manifest}`, "s");
-    await assert.rejects(start(), fix);
-    assert.throws(() => stopBuild(base(study), tools), fix);
-    assert.equal(state.containers.length, 1);
-  });
-});
-
-test("a checkout whose folder is missing is named, with the look at what prune would forget", async () => {
+test("--stop names a checkout whose folder is missing, with the look at what prune would forget", async () => {
   await withStudy(async ({ clone, study, output, start, tools }) => {
     await start();
     const checkout = path.join(base(study), "checkout");
     renameSync(checkout, path.join(study, "moved-checkout"));
-    await assert.rejects(
-      start(),
-      /is registered in .*, but its folder is missing\. If you moved it, move it back/,
-    );
     assert.equal(stopBuild(base(study), tools), 0);
     const said = printed(output);
     assert.match(said, new RegExp(`git -C ${clone} worktree prune --dry-run --verbose\n`));
@@ -586,34 +322,6 @@ test("the build's commands see only its own settings and a few of the parent's",
     assert.equal(env.RAKAZO_WORKSPACE_ROOTS, path.join(base(study), "repos"));
     assert.equal(env.OBJECT_STORAGE_BUCKET, undefined);
   });
-});
-
-test("the launcher deletes nothing on disk: no recursive delete, no unlink but its own lock, no rmdir, no worktree remove or prune", () => {
-  for (const file of ["start-build.mjs", "build-manifest.mjs", "build-docker.mjs"]) {
-    const text = readFileSync(path.join(kitDir, file), "utf8");
-    assert.doesNotMatch(
-      text,
-      /\brmSync\b|\brmdirSync\b|\brmdir\(|\bfs\.rm\b|recursive|--force|"-f"|force:|rimraf/,
-      file,
-    );
-    assert.doesNotMatch(
-      text,
-      /["'](remove|prune|move)["']/,
-      `${file} runs a Git worktree command that deletes`,
-    );
-    assert.doesNotMatch(
-      text,
-      /worktree prune(?! --dry-run)/,
-      `${file} prints a prune that forgets`,
-    );
-    const unlinks = text.match(/\bunlink\w*\([^)]*\)/g) ?? [];
-    assert.deepEqual(unlinks, file === "build-manifest.mjs" ? ["unlinkSync(file)"] : [], file);
-  }
-  const manifestModule = readFileSync(path.join(kitDir, "build-manifest.mjs"), "utf8");
-  assert.match(
-    manifestModule,
-    /if \(stat\?\.isFile\(\) && readFileSync\(file, "utf8"\) === mine\) unlinkSync\(file\);/,
-  );
 });
 
 function freePorts(count) {

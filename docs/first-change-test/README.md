@@ -157,18 +157,21 @@ A test runs every shell block in this guide, the starts without `--run`, from a 
 
 The build has a random token. The script writes it into the manifest, into a marker file in each of `data`, `workspaces` and `repos`, and into the lock Git keeps on the checkout, all as it makes them. A restart runs only in what carries the token, so a folder or a worktree swapped in at the same path is refused, even when it is empty.
 
-One run of the script works on a build at a time. A second run exits with 2 and names the lock. If a run ended without clearing its lock, for example because the machine stopped, the script says so and gives the command to clear it after you have checked; it never clears a lock itself.
+One run of the script works on a build at a time. A second start or `--stop` exits with 2 and names the lock. `--enable-projects` runs while the app's own run holds it. If a run ended without clearing its lock, for example because the machine stopped, the script says so and gives the command to clear it after you have checked; it never clears a lock itself.
 
 The script records each stage before it acts. If a run is interrupted, the next run adopts what the interrupted run made, when it carries the build's token: the checkout, or a container and volume with the build's names and labels.
 
-A second `--run` with the same arguments restarts the build with its data. Before it changes anything, the script checks what it finds. It refuses and names the problem, with a command to look at it where one helps, in these cases:
+A second `--run` with the same arguments restarts the build with its data.
 
-- A folder or the checkout is missing, or does not carry the build's token.
-- The checkout is not at the build's commit, or a tracked file in it differs from that commit: the commit the script shows must be the code that runs.
-- The checkout holds a `.env` file outside `node_modules`. The only exception is a file the commit tracks whose name ends in `.example`, such as `.env.example`. The script writes no `.env` file.
-- Docker does not answer, or the container's id, name, labels, image, port or volume differ from the build's, or Docker holds a container or volume with the build's label and another name.
-- The arguments differ from the manifest, for example another port.
-- The build was stopped with `--stop`. A stopped build never starts again: start a new one in a new folder.
+Every command checks the build before it changes anything, with one gate: what a command is about to touch decides what it checks. When a check fails, the command changes nothing, exits with 2, and names each problem, with a command to look at it where one helps:
+
+- The manifest is missing, a link, readable by others, or not as the kit wrote it, or a temporary copy of it is left from an interrupted write. Every command checks this.
+- Another run holds the lock, or a run that ended left it. Start and `--stop` check this.
+- A folder is missing, is a link, or does not carry the build's token. Start and `--enable-projects` check this, as they run the app with those folders.
+- The checkout is missing, is not the worktree the kit made, is not at the build's commit, or has a changed tracked file: the commit the script shows must be the code that runs. Or it holds a `.env` file outside `node_modules`; the only exception is a file the commit tracks whose name ends in `.example`, such as `.env.example`. Start and `--enable-projects` check this. A bad checkout never blocks `--stop`, which runs nothing in it.
+- Docker does not answer; the container's id is not the one the manifest records; the container or the volume lacks either of the build's two labels, its folder and its token; the container's name, image, port or volume differ from the build's; or Docker holds a container or volume with the build's label and another name. Every command checks this. A start adopts a container that carries both labels when the manifest records none yet, after an interrupted start; the other commands refuse it until then.
+
+A first start checks the files of the commit before it makes anything, and checks the checkout again once Git has made it, before it installs anything. A start also refuses when its arguments differ from the manifest, for example another port, when a part it made is gone, and when the build was stopped with `--stop`: a stopped build never starts again, so start a new one in a new folder.
 
 Docker gets the database password by name, from the script's environment, never in its arguments. Every line the script prints, its own and those of the commands it runs (pnpm and the app's services), has the build's passwords replaced by `<secret>`.
 
@@ -180,11 +183,11 @@ The model key goes into a build only through the app's onboarding screen. The ki
 
 `start-build.mjs` exits with:
 
-| Exit | Meaning                                                                                                                                                            |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 0    | It listed the steps, you stopped the app with Ctrl-C, or `--stop` removed the database. For `--enable-projects`, Projects is on.                                   |
-| 1    | The app stopped on its own with an error, or `--stop` refused or Docker failed. Nothing was removed that the line does not name.                                   |
-| 2    | It refused before it changed anything, or a step failed: wrong arguments, not a build of the kit, a manifest or a lock it names, or a problem from the list above. |
+| Exit | Meaning                                                                                                                                              |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | It listed the steps, you stopped the app with Ctrl-C, or `--stop` removed the database. For `--enable-projects`, Projects is on.                     |
+| 1    | The app stopped on its own with an error, or Docker failed to remove the container or the volume. Nothing was removed that the output does not name. |
+| 2    | It refused before it changed anything, or a step failed: wrong arguments, not a build of the kit, or a problem from the list above.                  |
 
 ### Prepare T3 Code
 
@@ -428,7 +431,7 @@ node scripts/first-change/test-kit/start-build.mjs --dir "$SESSIONS/$OLD" --stop
 node scripts/first-change/test-kit/start-build.mjs --dir "$SESSIONS/$NEW" --stop
 ```
 
-The kit removes its own database container and volume on `--stop`, and nothing else. It finds both in Docker each time, by the build's names and the kit's label, and removes the container only when Docker's id for it is the id the manifest records. If anything else is there, for example a container under the build's name with another id, or Docker does not answer, it refuses: it exits with 1, changes nothing, and says what it found.
+The kit removes its own database container and volume on `--stop`, and nothing else. It finds both in Docker each time, by the build's names and the kit's label, and passes them through the same gate as a start: it removes the container only when Docker's id for it is the id the manifest records, and either only when it carries both of the build's labels. If anything else is there, for example a container under the build's name with another id or token, or Docker does not answer, it refuses: it exits with 2, changes nothing, and says what it found.
 
 It deletes no file and no folder. When it is done, it lists what is left: the checkout, `data`, `workspaces`, `repos` and the manifest, with commands to look at them, starting with `git -C <checkout> status --ignored --short`. `data` and `workspaces` hold the app's files, `repos` may hold a practice copy, and the manifest holds the build's passwords. Keep what the study needs in `$SESSIONS/done`, then delete the rest by hand. `git worktree remove` deletes ignored files in the checkout, such as `.env.local`, without asking, so look first. The script prints the two commands that delete the checkout: `git worktree unlock`, then `git worktree remove`.
 

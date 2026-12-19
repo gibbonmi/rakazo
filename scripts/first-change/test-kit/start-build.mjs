@@ -1,26 +1,19 @@
 #!/usr/bin/env node
 // The kit deletes nothing on disk.
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import {
-  dockerCommands,
-  dockerState,
-  removeDatabase,
-  startFacts,
-  stopProblems,
-  volumeName,
-} from "./build-docker.mjs";
+import { dockerCommands, removeDatabase, volumeName } from "./build-docker.mjs";
+import { checkoutState, guard } from "./build-guard.mjs";
 import {
   APP_SECRETS,
   acquireLock,
   buildDirProblems,
   buildPaths,
   FOLDERS,
-  folderProblems,
   KitError,
   lockReason,
   lstatOrNull,
@@ -30,7 +23,6 @@ import {
   newManifest,
   PORT_NAMES,
   portsProblems,
-  readManifest,
   redact,
   redactingWriter,
   STAGES,
@@ -92,15 +84,6 @@ export function buildEnvironment(manifest, base, parent = process.env) {
   };
 }
 
-function git(tools, args) {
-  const result = tools.exec("git", ["-C", tools.clone, ...args]);
-  if (result.error || result.status !== 0)
-    throw new KitError(
-      `git ${args.join(" ")} failed in ${tools.clone}: ${(result.stderr || result.error?.message || "").trim()}`,
-    );
-  return result.stdout;
-}
-
 function resolveCommit(tools, ref) {
   const result = tools.exec("git", [
     "-C",
@@ -118,152 +101,33 @@ function resolveCommit(tools, ref) {
   return result.stdout.trim();
 }
 
-function worktreeRecords(tools) {
-  const records = [];
-  let record = null;
-  for (const field of git(tools, ["worktree", "list", "--porcelain", "-z"]).split("\0")) {
-    if (field === "") {
-      if (record) records.push(record);
-      record = null;
-      continue;
-    }
-    const space = field.indexOf(" ");
-    record ??= {};
-    if (space < 0) record[field] = true;
-    else record[field.slice(0, space)] = field.slice(space + 1);
-  }
-  if (record) records.push(record);
-  return records;
-}
-
-function checkoutState(manifest, base, tools) {
-  const { checkout } = buildPaths(base);
-  const record = worktreeRecords(tools).find((candidate) => candidate.worktree === checkout);
-  const folder = lstatOrNull(checkout);
-  const look = `See it: git -C ${shellWord(checkout)} status --ignored --short`;
-  if (!record && !folder) return { state: "absent" };
-  if (!folder) return { state: "missing" };
-  if (!record)
-    return {
-      state: "other",
-      why: `it is not a worktree of ${tools.clone}. See what it holds: ls -A ${shellWord(checkout)}`,
-    };
-  if (!folder.isDirectory())
-    return { state: "other", why: `it is not a folder. See it: ls -ld ${shellWord(checkout)}` };
-  if (record.locked !== lockReason(manifest))
-    return {
-      state: "other",
-      why: `Git holds no lock on it with this build's token, so the kit did not make it. ${look}`,
-    };
-  const gitDir = tools.exec("git", ["-C", checkout, "rev-parse", "--absolute-git-dir"]);
-  const locked = gitDir.status === 0 ? path.join(gitDir.stdout.trim(), "locked") : null;
-  if (
-    !locked ||
-    !lstatOrNull(locked)?.isFile() ||
-    readFileSync(locked, "utf8").trim() !== lockReason(manifest)
-  )
-    return {
-      state: "other",
-      why: `the folder there is not the worktree the kit made: its Git directory holds no lock with this build's token. ${look}`,
-    };
-  if (record.HEAD !== manifest.commit || record.detached !== true)
-    return {
-      state: "other",
-      why: `it is not at the build's commit ${manifest.commit.slice(0, 9)}, detached. ${look}`,
-    };
-  return { state: "ours" };
-}
-
-export function envFileProblems(manifest, base, tools) {
-  const { checkout } = buildPaths(base);
-  const tracked = new Set(
-    git(tools, ["ls-tree", "-r", "--name-only", "-z", manifest.commit]).split("\0"),
-  );
-  const found = [];
-  const walk = (dir, relative) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const file = relative ? `${relative}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        if (entry.name !== "node_modules" && entry.name !== ".git")
-          walk(path.join(dir, entry.name), file);
-      } else if (
-        entry.name.startsWith(".env") &&
-        !(entry.name.endsWith(".example") && tracked.has(file))
-      )
-        found.push(file);
-    }
-  };
-  walk(checkout, "");
-  return found
-    .sort()
-    .map(
-      (file) =>
-        `${path.join(checkout, file)} is a .env file, and only a tracked one whose name ends in .example may be in the checkout. It would change the build's settings: move it out of the checkout`,
-    );
-}
-
-function changedFiles(base, tools) {
-  const { checkout } = buildPaths(base);
-  const result = tools.exec("git", [
-    "-C",
-    checkout,
-    "-c",
-    "core.fsmonitor=false",
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "--untracked-files=no",
-  ]);
-  if (result.status !== 0)
-    return [`git status failed in ${checkout}: ${(result.stderr ?? "").trim()}`];
-  const changed = result.stdout
-    .split("\0")
-    .filter(Boolean)
-    .map((entry) => entry.slice(3));
-  return changed.length
-    ? [
-        `the checkout ${checkout} has changes to tracked files, so it is not the build's commit: ${changed.join(", ")}. Put them back. See them: git -C ${shellWord(checkout)} status --short`,
-      ]
-    : [];
-}
-
-function buildFacts(manifest, base, tools, fresh) {
-  const paths = buildPaths(base);
-  const reached = (stage) => STAGES.indexOf(manifest.stage) >= STAGES.indexOf(stage);
-  const problems = [];
-  const facts = { problems, adoptCheckout: false };
-  if (manifest.stage === "stopped") {
-    problems.push(
+/** What a start needs besides the guard: the build it asks for, and the parts a run left. */
+function startProblems(build, wanted) {
+  const { manifest, docker, checkout } = build;
+  const { container } = manifest;
+  if (manifest.stage === "stopped")
+    return [
       "this build was stopped with --stop, and its database is gone. Start a new build in a new folder",
-    );
-    return facts;
-  }
-  if (!fresh) problems.push(...folderProblems(base, manifest));
-
-  const checkout = checkoutState(manifest, base, tools);
-  const where = `the checkout ${paths.checkout}`;
-  if (checkout.state === "missing")
-    problems.push(
-      `${where} is registered in ${tools.clone}, but its folder is missing. If you moved it, move it back`,
-    );
-  else if (checkout.state === "other") problems.push(`${where}: ${checkout.why}`);
-  else if (!reached("creating-worktree") && checkout.state === "ours")
-    problems.push(`${paths.checkout} exists, and this build did not make it`);
-  else if (manifest.stage === "creating-worktree" && checkout.state === "ours")
-    facts.adoptCheckout = true;
-  else if (reached("worktree") && checkout.state === "absent")
-    problems.push(
-      `the build's checkout ${paths.checkout} is gone. Take this build down with --stop and start a new one in a new folder`,
-    );
-  if (checkout.state === "ours")
-    problems.push(...envFileProblems(manifest, base, tools), ...changedFiles(base, tools));
-
-  const { problems: dockerProblems, ...docker } = startFacts(manifest, base, tools);
-  problems.push(...dockerProblems);
-  return { ...facts, ...docker };
+    ];
+  const reached = (stage) => STAGES.indexOf(manifest.stage) >= STAGES.indexOf(stage);
+  const gone = (what) =>
+    `${what} is gone. Take this build down with --stop and start a new one in a new folder`;
+  return [
+    ...manifestMismatches(manifest, wanted),
+    ...(reached("worktree") && checkout.state === "absent"
+      ? [gone(`the build's checkout ${buildPaths(build.base).checkout}`)]
+      : []),
+    ...(manifest.stage === "container" && !docker.container
+      ? [gone(`the build's container ${container.name} (${container.id.slice(0, 12)})`)]
+      : []),
+    ...(manifest.stage === "container" && !docker.volume
+      ? [gone(`the build's database volume ${volumeName(manifest)}`)]
+      : []),
+  ];
 }
 
-function buildSteps(manifest, base, tools, facts) {
+function buildSteps(build) {
+  const { manifest, base, tools } = build;
   const paths = buildPaths(base);
   const env = buildEnvironment(manifest, base);
   const { name } = manifest.container;
@@ -307,7 +171,7 @@ function buildSteps(manifest, base, tools, facts) {
       command: worktreeAdd,
       done: () => reached("worktree"),
       run: () => {
-        if (facts.adoptCheckout) {
+        if (manifest.stage === "creating-worktree" && build.checkout.state === "ours") {
           record("worktree");
           tools.write("Adopted the checkout that an interrupted run made.\n");
           return;
@@ -315,6 +179,9 @@ function buildSteps(manifest, base, tools, facts) {
         record("creating-worktree");
         capture(worktreeAdd);
         record("worktree");
+        // The commit's hooks or Git's settings may have written into the checkout.
+        const problems = guard("start", build);
+        if (problems.length) throw refusal(base, problems);
       },
     },
     {
@@ -332,14 +199,15 @@ function buildSteps(manifest, base, tools, facts) {
       command: [...docker.volume, "\n", ...docker.run],
       done: () => reached("container"),
       run: () => {
-        if (facts.adoptContainer) {
-          manifest.container.id = facts.adoptContainer;
+        const found = build.docker.container;
+        if (found) {
+          manifest.container.id = found.Id;
           record("container");
           tools.write(`Adopted container ${name}, which an interrupted run made.\n`);
           return;
         }
         record("creating-container");
-        if (!facts.volumeMade) capture(docker.volume);
+        if (!build.docker.volume) capture(docker.volume);
         const output = capture(docker.run, {
           env: { ...process.env, POSTGRES_PASSWORD: manifest.secrets.postgresPassword },
         });
@@ -351,12 +219,7 @@ function buildSteps(manifest, base, tools, facts) {
       title: "Wait until it accepts connections",
       run: async () => {
         const { id } = manifest.container;
-        const state = dockerState(manifest, base, tools);
-        if (!state.answered || state.container?.Id !== id)
-          throw new Error(
-            `Docker does not show container ${name} as ${id.slice(0, 12)}: ${state.reason ?? "no such container"}`,
-          );
-        if (state.container.State?.Running !== true) capture(["docker", "start", id]);
+        capture(["docker", "start", id]);
         for (let attempt = 0; attempt < 60; attempt += 1) {
           const ready = tools.exec("docker", [
             "exec",
@@ -438,9 +301,10 @@ container and volume, and nothing on disk:
 `;
 }
 
-async function busyPorts(ports, facts, tools) {
+async function busyPorts(ports, build) {
+  const { tools } = build;
   for (const portName of PORT_NAMES) {
-    if (portName === "db" && facts.running) continue;
+    if (portName === "db" && build.docker.container?.State?.Running === true) continue;
     if (!(await tools.portFree(ports[portName])))
       return [`Port ${ports[portName]} (--${portName}-port) is in use. Pick another.`];
   }
@@ -457,26 +321,18 @@ export async function startBuild(request, tools = defaultTools()) {
   const dirProblems = buildDirProblems(base);
   if (dirProblems.length) throw refusal(base, dirProblems);
   const commit = resolveCommit(tools, ref);
-  const exists = lstatOrNull(base) !== null;
   const wanted = { name, commit, ports, checkImage };
-  const ownManifest = () => {
-    const found = readManifest(base);
-    const mismatches = manifestMismatches(found, wanted);
-    if (mismatches.length) throw refusal(base, mismatches);
-    return found;
-  };
-  let manifest = exists
-    ? ownManifest()
-    : newManifest(base, { name, ref, commit, ports, checkImage });
   const header = `# Rakazo "${name}" build: ${ref} at ${commit}
 # Record the name and this commit id in the sheet's build column.
 # Build directory: ${base}
 `;
-  const serve = serveStep(manifest, base);
+  const build = { base, tools, fresh: lstatOrNull(base) === null };
+  if (build.fresh || !request.run)
+    build.manifest = newManifest(base, { name, ref, commit, ports, checkImage });
 
   if (!request.run) {
     tools.write(header);
-    for (const [index, step] of [...buildSteps(manifest, base, tools, {}), serve].entries())
+    for (const [index, step] of [...buildSteps(build), serveStep(build.manifest, base)].entries())
       tools.write(
         `\n# ${index + 1}. ${step.title}\n${step.command ? `${shown(step.command)}\n` : ""}`,
       );
@@ -486,14 +342,12 @@ export async function startBuild(request, tools = defaultTools()) {
     return null;
   }
 
-  // Every check comes before the first change.
-  let lock = null;
-  let facts;
   try {
-    if (!exists) {
-      facts = buildFacts(manifest, base, tools, true);
-      facts.problems.push(...(await busyPorts(ports, facts, tools)));
-      if (facts.problems.length) throw refusal(base, facts.problems);
+    const problems = guard("start", build);
+    if (!problems.length) problems.push(...startProblems(build, wanted));
+    if (!problems.length) problems.push(...(await busyPorts(ports, build)));
+    if (problems.length) throw refusal(base, problems);
+    if (build.fresh) {
       try {
         mkdirSync(base, { mode: 0o700 });
       } catch (error) {
@@ -503,19 +357,15 @@ export async function startBuild(request, tools = defaultTools()) {
         );
       }
       chmodSync(base, 0o700);
-      lock = acquireLock(base);
-      makeFolders(base, manifest);
-      writeManifest(base, manifest);
-    } else {
-      lock = acquireLock(base);
-      manifest = ownManifest();
-      facts = buildFacts(manifest, base, tools, false);
-      if (!facts.problems.length) facts.problems.push(...(await busyPorts(ports, facts, tools)));
-      if (facts.problems.length) throw refusal(base, facts.problems);
+      build.lock = acquireLock(base);
+      makeFolders(base, build.manifest);
+      writeManifest(base, build.manifest);
+      build.fresh = false;
     }
 
     tools.write(header);
-    const steps = buildSteps(manifest, base, tools, facts);
+    const steps = buildSteps(build);
+    const serve = serveStep(build.manifest, base);
     for (const [index, step] of steps.entries()) {
       tools.write(`\n# ${index + 1}. ${step.title}\n`);
       if (step.done?.()) {
@@ -526,33 +376,35 @@ export async function startBuild(request, tools = defaultTools()) {
       try {
         await step.run();
       } catch (error) {
+        if (error instanceof KitError) throw error;
         throw new KitError(`Step ${index + 1} failed: ${error.message}`);
       }
     }
     tools.write(
-      `\n${operatorSteps(manifest, base, tools.clone)}\n# ${steps.length + 1}. ${serve.title}\n${shown(serve.command)}\n`,
+      `\n${operatorSteps(build.manifest, base, tools.clone)}\n# ${steps.length + 1}. ${serve.title}\n${shown(serve.command)}\n`,
     );
-    return { serve, lock };
+    return { serve, lock: build.lock };
   } catch (error) {
-    lock?.release();
+    build.lock?.release();
     throw error;
   }
 }
 
-function ownBuild(dir) {
+function ownBuild(dir, tools) {
   const base = path.resolve(dir);
   const problems = buildDirProblems(base);
   if (problems.length) throw refusal(base, problems);
   if (!lstatOrNull(base)) throw new KitError(`${base} does not exist. Nothing was changed.`);
-  return { base, manifest: readManifest(base) };
+  return { base, tools, fresh: false };
 }
 
 export async function enableProjects(dir, tools = defaultTools()) {
-  const { base, manifest } = ownBuild(dir);
-  if (manifest.stage !== "container")
+  const build = ownBuild(dir, tools);
+  const problems = guard("enable", build);
+  if (problems.length) throw refusal(build.base, problems);
+  const { base, manifest } = build;
+  if (manifest.stage !== "container" || build.docker.container?.State?.Running !== true)
     throw new KitError(`The build in ${base} is not running. Start it with --run first.`);
-  const facts = buildFacts(manifest, base, tools, false);
-  if (facts.problems.length) throw refusal(base, facts.problems);
   const query = tools.exec("docker", [
     "exec",
     manifest.container.id,
@@ -632,25 +484,12 @@ function leftovers(manifest, base, tools) {
 }
 
 export function stopBuild(dir, tools = defaultTools()) {
-  const { base } = ownBuild(dir);
-  const lock = acquireLock(base);
+  const build = ownBuild(dir, tools);
+  const problems = guard("stop", build);
+  if (problems.length) throw refusal(build.base, problems);
+  const { base, manifest, docker } = build;
   try {
-    const manifest = readManifest(base);
-    const state = dockerState(manifest, base, tools);
-    if (!state.answered) {
-      tools.write(
-        `Refused, and nothing changed: Docker did not answer (${redact(state.reason)}). Start Docker, then run --stop again. See why: docker info\n`,
-      );
-      return 1;
-    }
-    const problems = stopProblems(manifest, base, state);
-    if (problems.length) {
-      tools.write(
-        `Refused, and nothing changed. Docker holds this under the build's names or label:\n${problems.map((line) => `  - ${line}\n`).join("")}`,
-      );
-      return 1;
-    }
-    const { removed, failed } = removeDatabase(manifest, state, tools);
+    const { removed, failed } = removeDatabase(manifest, docker, tools);
     for (const line of removed) tools.write(`${line}\n`);
     if (failed.length) {
       tools.write(
@@ -658,14 +497,14 @@ export function stopBuild(dir, tools = defaultTools()) {
       );
       return 1;
     }
-    if (!state.container && !state.volume)
+    if (!docker.container && !docker.volume)
       tools.write("The build's container and volume were already gone.\n");
     manifest.stage = "stopped";
     writeManifest(base, manifest);
     tools.write(leftovers(manifest, base, tools));
     return 0;
   } finally {
-    lock.release();
+    build.lock.release();
   }
 }
 
