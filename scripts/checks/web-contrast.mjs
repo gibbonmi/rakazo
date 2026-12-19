@@ -22,7 +22,6 @@ const SIMULATIONS = {
   ],
 };
 
-/** The custom properties of each theme block in the generated `tokens.css`, by name. */
 export function parseThemes(css) {
   const themes = {};
   for (const [, theme, body] of css.matchAll(/\[data-theme="(dark|light)"\] \{([^}]*)\}/g)) {
@@ -33,7 +32,6 @@ export function parseThemes(css) {
   return themes;
 }
 
-/** `#rrggbb` or `#rrggbbaa` as channels from 0 to 1. */
 function parseHex(hex) {
   if (!/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(hex ?? "")) throw new Error(`not a colour: ${hex}`);
   const channel = (i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255;
@@ -52,11 +50,9 @@ const byte = (c) =>
     .toString(16)
     .padStart(2, "0");
 
-/** The opaque colour a stack of layers shows, painted bottom first over an opaque bottom. */
 export function composite(...layers) {
   const [bottom, ...above] = layers.map(parseHex);
   if (bottom.alpha !== 1) throw new Error(`the bottom layer must be opaque: ${layers[0]}`);
-  // A screen composites to whole 8-bit steps.
   const rgb = above.reduce(
     (back, { rgb, alpha }) =>
       rgb.map((c, i) => Math.round((c * alpha + back[i] * (1 - alpha)) * 255) / 255),
@@ -65,7 +61,6 @@ export function composite(...layers) {
   return `#${rgb.map(byte).join("")}`;
 }
 
-/** WCAG 2 contrast of a colour, which may be translucent, on an opaque surface. */
 export function contrast(colour, surface) {
   if (parseHex(surface).alpha !== 1) {
     throw new Error(`${surface} is translucent: composite it over what it sits on first`);
@@ -75,7 +70,6 @@ export function contrast(colour, surface) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-/** An opaque colour in OKLab, as the given kind of vision sees it. */
 function oklab(hex, vision) {
   let rgb = parseHex(hex).rgb.map(linear);
   if (vision !== "normal") {
@@ -94,7 +88,6 @@ function oklab(hex, vision) {
   ];
 }
 
-/** How far apart two opaque colours look: OKLab distance times 100. */
 export function distance(a, b, vision = "normal") {
   const [p, q] = [oklab(a, vision), oklab(b, vision)];
   return 100 * Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
@@ -110,11 +103,6 @@ const TEXT = [
   "success",
   "warning",
 ];
-// Text the app draws on a tint or a fill of its own, where the app draws it. Each surface is
-// painted bottom first, and `token/10` is the token at 10% opacity, as in Tailwind's
-// `bg-success/10`; on text it is the opacity of the element. A fourth entry names the one theme
-// that draws the pair. Tints are measured over card, where text on them reads worst of the
-// three plain surfaces.
 const DRAWN = [
   ["text in your chat bubble", "chat-user-foreground", ["chat-user"]],
   ["a quote in your reply", "chat-user-foreground/90", ["chat-user", "chat-user-foreground/15"]],
@@ -142,8 +130,6 @@ const DRAWN = [
   ["a warning button", "foreground", ["card", "warning/15"]],
   ["a hovered warning button", "foreground", ["card", "warning/25"]],
 ];
-// The purple fill marks a pressed button, today's date and a checked box with no edge of its own,
-// so it is held to 3:1 against every surface and quiet fill it sits on or beside.
 const MARKS = [
   ["the purple fill on the page", "primary", ["background"]],
   ["the purple fill on a card", "primary", ["card"]],
@@ -159,17 +145,19 @@ const MARKS = [
   ["the current find match beside the other matches", "foreground", ["card", "foreground/18"]],
 ];
 const PURPLES = ["primary", "link", "ring"];
-// Unread is the one other hue that marks state in the chrome, so it is kept apart like a status.
-const STATUS = ["destructive", "success", "warning", "unread"];
+const OTHER_HUES = ["destructive", "success", "warning", "unread"];
+const TEXT_CONTRAST = 4.5;
+const MARK_CONTRAST = 3;
+const HUES_APART = 15;
+const HUES_APART_COLOUR_BLIND = 8;
+const BOT_VIOLET_APART = 8;
 
-/** A token as drawn: `name`, or `name/10` for the token at that opacity. */
 function paint(palette, drawn) {
   const [name, percent] = drawn.split("/");
   if (!percent) return palette[name];
   return `${palette[name].slice(0, 7)}${byte((parseHex(palette[name]).alpha * Number(percent)) / 100)}`;
 }
 
-/** Every floor one theme (`"dark"` or `"light"`) misses, each named with what was measured. */
 export function paletteFailures(palette, botViolet, theme) {
   const failures = [];
   const readable = (text, layers, floor, where) => {
@@ -192,23 +180,19 @@ export function paletteFailures(palette, botViolet, theme) {
   };
 
   for (const surface of SURFACES) {
-    for (const text of TEXT) readable(text, [surface], 4.5);
-    readable("ring", [surface], 3);
+    for (const text of TEXT) readable(text, [surface], TEXT_CONTRAST);
+    readable("ring", [surface], MARK_CONTRAST);
   }
-  readable("primary-foreground", ["primary"], 4.5);
+  readable("primary-foreground", ["primary"], TEXT_CONTRAST);
   for (const [where, text, layers, only] of DRAWN) {
-    if (!only || only === theme) readable(text, layers, 4.5, where);
+    if (!only || only === theme) readable(text, layers, TEXT_CONTRAST, where);
   }
-  for (const [where, mark, layers] of MARKS) readable(mark, layers, 3, where);
+  for (const [where, mark, layers] of MARKS) readable(mark, layers, MARK_CONTRAST, where);
   for (const purple of PURPLES) {
     for (const vision of VISIONS) {
-      for (const status of STATUS) {
-        apart(purple, status, palette[status], vision, vision === "normal" ? 15 : 8);
-      }
-      // A lower floor than for status, in normal vision too: the dark theme's purple is 14.4 from
-      // this bot colour. That is accepted because a bot is always also identified by its avatar
-      // and name.
-      apart(purple, "the default bot violet", botViolet, vision, 8);
+      const floor = vision === "normal" ? HUES_APART : HUES_APART_COLOUR_BLIND;
+      for (const hue of OTHER_HUES) apart(purple, hue, palette[hue], vision, floor);
+      apart(purple, "the default bot violet", botViolet, vision, BOT_VIOLET_APART);
     }
   }
   return failures;

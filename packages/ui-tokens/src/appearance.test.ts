@@ -297,8 +297,6 @@ describe.each([
   ["dark", webDarkTokens],
   ["light", webLightTokens],
 ] as const)("web %s palette contrast", (theme, palette: ColorTokens) => {
-  // Pairs of fills and their own text. Text and marks on the page surfaces are held for both
-  // themes by `scripts/checks/web-contrast.test.mjs`.
   const pairs: [keyof ColorTokens, keyof ColorTokens][] = [
     ["foreground", "dialog"],
     ["cardForeground", "card"],

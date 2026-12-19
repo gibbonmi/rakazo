@@ -1,4 +1,5 @@
-import { writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 import type { Page, TestInfo } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import type { TaskPhase } from "../src/pages/projects/task-phase";
@@ -8,6 +9,11 @@ import { SETUP_FIXTURES, TASK_PHASE_FIXTURES } from "./fixtures/projects-fixture
 import { captureScreenshot } from "./helpers/helpers";
 
 test.use({ viewport: { width: 1440, height: 900 } });
+
+const OTHER_TABS = [
+  { id: "changes", name: /^Changes/ },
+  { id: "checks", name: "Checks" },
+] as const;
 
 const SETUP_TEXT: Record<SetupState, string> = {
   "space-not-enabled": "Development workspaces are disabled by this Space policy.",
@@ -23,23 +29,36 @@ for (const theme of ["dark", "light"] as const) {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
 
+    const looks = new Map<string, TaskPhase[]>();
     for (const phase of TASK_PHASES) {
       const scenario = `projects-task-${phase}`;
       await open(page, scenario, theme);
       await settledTask(page, phase);
-      await picture(page, testInfo, scenario, theme);
+      const pictures = [await picture(page, testInfo, scenario, theme)];
       await writeFile(
         testInfo.outputPath(`${scenario}.json`),
         `${JSON.stringify({ waitingFor: TASK_PHASE_TURN[phase], ...(await visibleForm(page)) }, null, 2)}\n`,
       );
+      const tabs = TASK_PHASE_FIXTURES[phase].task.archivedAt ? [] : OTHER_TABS;
+      for (const { id, name } of tabs) {
+        const tab = inspector(page).getByRole("tab", { name });
+        await tab.click();
+        await expect(tab).toHaveAttribute("aria-selected", "true");
+        pictures.push(await picture(page, testInfo, `${scenario}-${id}`, theme));
+      }
+      const look = pictures.join(" ");
+      looks.set(look, [...(looks.get(look) ?? []), phase]);
       expect(errors, scenario).toEqual([]);
     }
+    expect(
+      [...looks.values()].filter((phases) => phases.length > 1),
+      "task phases that look the same on every tab",
+    ).toEqual([]);
 
     for (const state of Object.keys(SETUP_FIXTURES) as SetupState[]) {
       const scenario = `projects-setup-${state}`;
       await open(page, scenario, theme);
       await expect(page.getByText(SETUP_TEXT[state], { exact: true })).toBeVisible();
-      // With the Space off the page never reads its projects, so the task list stays loading.
       await expect(spinners(page)).toHaveCount(state === "space-not-enabled" ? 1 : 0);
       await picture(page, testInfo, scenario, theme);
       expect(errors, scenario).toEqual([]);
@@ -52,10 +71,8 @@ async function open(page: Page, scenario: string, theme: "dark" | "light") {
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
 }
 
-/** Waits until the task's row, conversation and inspector show what the fixture holds. */
 async function settledTask(page: Page, phase: TaskPhase) {
   const { task, snapshot } = TASK_PHASE_FIXTURES[phase];
-  // The task list leaves archived tasks out, so its page has no task to show.
   if (task.archivedAt) {
     await expect(page.getByText("Task unavailable", { exact: true })).toBeVisible();
     await expect(spinners(page)).toHaveCount(0);
@@ -63,27 +80,26 @@ async function settledTask(page: Page, phase: TaskPhase) {
   }
   await expect(selectedRow(page)).toBeVisible();
   await expect(inspector(page).getByRole("tabpanel")).toBeVisible();
-  // The header names the model once the catalog and credentials have loaded.
   await expect(conversation(page).getByText("Claude Sonnet 4.6")).toBeVisible();
   const last = snapshot.messages.at(-1)!.blocks.at(-1)!;
   if (last.kind === "text" || last.kind === "progress" || last.kind === "ask") {
     await expect(conversation(page).getByText(last.text)).toBeVisible();
   }
-  // A working agent's own spinner stays; only loading spinners have to finish.
   if (snapshot.run?.status !== "running") await expect(spinners(page)).toHaveCount(0);
 }
 
 async function picture(page: Page, testInfo: TestInfo, scenario: string, theme: "dark" | "light") {
   await page.evaluate(() => document.fonts.ready);
   await captureScreenshot(page, testInfo, `${scenario}-${theme}`);
+  const png = await readFile(testInfo.outputPath(`${scenario}-${theme}.png`));
   await writeFile(
     testInfo.outputPath(`${scenario}.txt`),
     // biome-ignore lint/performance/useDomNodeTextContent: only text a reader can see counts
     await page.evaluate(() => document.body.innerText),
   );
+  return createHash("sha256").update(png).digest("hex");
 }
 
-/** What a person has to tell this task's state by. Empty where the page shows no task. */
 async function visibleForm(page: Page) {
   const header = conversation(page).locator("header");
   const panel = inspector(page).getByRole("tabpanel");
@@ -96,7 +112,6 @@ async function visibleForm(page: Page) {
     inspectorBadges: await inspector(page).locator('[data-slot="badge"]').allInnerTexts(),
     openTab: shown ? await renderedText(tab) : null,
     openTabButtons: await enabledButtons(panel),
-    // Buttons on the warning above the tabs, shown for an interrupted or drifted workspace.
     warningButtons: await enabledButtons(
       inspector(page).locator(':scope > div:not([data-slot="tabs"])'),
     ),
@@ -111,7 +126,6 @@ async function enabledButtons(within: ReturnType<Page["locator"]>) {
   return names;
 }
 
-/** The text a reader sees in one element, on one line. */
 async function renderedText(element: ReturnType<Page["locator"]>) {
   const [text = ""] = await element.allInnerTexts();
   return text.replace(/\s+/g, " ").trim();

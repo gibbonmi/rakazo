@@ -1,6 +1,3 @@
-// Every phase the server names for a task has sample data carrying that phase, a Projects gallery
-// scenario and a place in the loop that takes the pictures, so each one stays pictured.
-
 import { stripCommentsAndStrings } from "./source-text.mjs";
 
 export const PHASES_FILE = "packages/contracts/src/dev-workspace/dev-workspace.ts";
@@ -47,11 +44,6 @@ export function webUsesContractPhases(source) {
   );
 }
 
-/**
- * The bracket or brace that `opening` ends with: its code with nested brackets blanked (`body`),
- * the same span untouched (`raw`, equal in length), where it starts (`from`) and the code after it
- * (`rest`). `form` is how the declaration has to be written, for the message when it is not.
- */
 function topLevel(code, opening, file, form) {
   const start = opening.exec(code);
   if (!start) throw new Error(`Cannot read ${file}: write it as \`${form}\`.`);
@@ -72,7 +64,6 @@ function topLevel(code, opening, file, form) {
 
 const CAPTURE_LOOP = /\bfor\s*\(\s*const\s+\w+\s+of\s+TASK_PHASES\s*\)\s*\{/;
 
-/** Whether the spec that takes the pictures loops over the whole of TASK_PHASES, skipping none. */
 export function specCapturesPhases(source) {
   const code = stripCommentsAndStrings(source);
   if (!CAPTURE_LOOP.test(code)) return false;
@@ -85,7 +76,6 @@ export function specCapturesPhases(source) {
   return !/\b(?:continue|break|return)\b/.test(raw);
 }
 
-/** Whether one whole entry of the exported scenario list is the spread mapping of TASK_PHASES. */
 export function galleryMapsPhases(source) {
   const { body, raw, rest } = topLevel(
     stripCommentsAndStrings(source),
@@ -93,7 +83,6 @@ export function galleryMapsPhases(source) {
     GALLERY_FILE,
     "export const projectsScenarios = [ ... ];",
   );
-  // A call chained on the list (a slice, a filter) could drop phases.
   if (!/^\s*;/.test(rest)) return false;
   let at = 0;
   for (const blanked of body.split(",")) {
@@ -125,7 +114,6 @@ export function fixturePhases(source) {
   return entries;
 }
 
-/** What keeps a phase out of the gallery, one line each, naming the file to edit. */
 export function galleryProblems({ phases, web, gallery, fixtures, spec }) {
   const all = taskPhases(phases);
   const problems = webUsesContractPhases(web)
