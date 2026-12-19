@@ -16,6 +16,7 @@ import {
 import { ClientError } from "@rakazo/core";
 import { assertLeaseHeld, canViewBot, IsolationError, isUniqueViolation } from "@rakazo/db";
 import * as z from "zod";
+import { readAcceptedRefState } from "./workspace-accept-git.js";
 import { publishTaskCandidateSnapshot } from "./workspace-candidates.js";
 import { interruptRunningChecks, recoverOrphanedChecks } from "./workspace-check-recovery.js";
 import {
@@ -371,7 +372,20 @@ export async function getDevTaskDetail(
       }),
       resolveEffectiveModelForTask(deps, task),
     ]);
-  const mappedCandidates = candidates.map(mapCandidate);
+  const mappedCandidates = await Promise.all(
+    candidates.map(async (row) => ({
+      ...mapCandidate(row),
+      acceptedRefState:
+        row.acceptedAt && row.acceptedRef && row.acceptedCommit
+          ? await readAcceptedRefState({
+              repoPath: task.project.repositoryPath,
+              ref: row.acceptedRef,
+              commit: row.acceptedCommit,
+              candidateId: row.id,
+            })
+          : null,
+    })),
+  );
   const activeCandidate = freshTask.activeCandidateId
     ? (mappedCandidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null)
     : null;

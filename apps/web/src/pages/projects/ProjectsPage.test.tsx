@@ -314,6 +314,7 @@ const sampleCandidate = {
   acceptedRef: null,
   acceptedCommit: null,
   acceptedAt: null,
+  acceptedRefState: null,
   createdAt: now,
 };
 

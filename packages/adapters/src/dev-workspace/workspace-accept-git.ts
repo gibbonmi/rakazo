@@ -385,6 +385,17 @@ export async function inspectAcceptedBranch(input: {
     : "ours";
 }
 
+/** What the repository holds now for an accepted branch, as the task detail reports it. */
+export async function readAcceptedRefState(input: {
+  repoPath: string;
+  ref: string;
+  commit: string;
+  candidateId: string;
+}): Promise<"present" | "moved" | "gone"> {
+  const state = await inspectAcceptedBranch(input);
+  return state === "ours" ? "present" : state === "gone" ? "gone" : "moved";
+}
+
 /**
  * Creates `ref` at `commit` with the candidate's receipt; false if anything already sits there.
  * Never overwrites.

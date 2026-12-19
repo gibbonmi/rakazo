@@ -164,6 +164,11 @@ export const DevTaskCandidateSchema = z.object({
   acceptedRef: z.string().nullable().default(null),
   acceptedCommit: z.string().nullable().default(null),
   acceptedAt: z.string().nullable().default(null),
+  /**
+   * Whether that branch is still the one accept made ("present"), now holds something else
+   * ("moved") or no longer exists ("gone"). Read from the repository; set on the task detail.
+   */
+  acceptedRefState: z.enum(["present", "moved", "gone"]).nullable().default(null),
   createdAt: z.string(),
 });
 export type DevTaskCandidate = z.infer<typeof DevTaskCandidateSchema>;

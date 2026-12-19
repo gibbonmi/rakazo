@@ -333,6 +333,7 @@ export function mapCandidate(row: {
     acceptedRef: row.acceptedAt ? row.acceptedRef : null,
     acceptedCommit: row.acceptedAt ? row.acceptedCommit : null,
     acceptedAt: row.acceptedAt?.toISOString() ?? null,
+    acceptedRefState: null,
     createdAt: row.createdAt.toISOString(),
   };
 }

@@ -1919,6 +1919,16 @@ describePostgres(
       expect(branches()).toBe(branch);
 
       await expect(fixture.undo("accept-2")).rejects.toThrow(/already used/);
+
+      // The person merges and deletes the branch: still accepted, now gone, never recreated.
+      fixture.git("update-ref", "-d", branch);
+      const merged = await client.devWorkspace.tasks.get({ taskId: task.id });
+      expect(merged.acceptedRef).toBe(branch);
+      expect(merged.activeCandidate?.acceptedRefState).toBe("gone");
+      const [listed] = await client.devWorkspace.tasks.list({ projectId: fixture.project.id });
+      expect(listed!.acceptedRef).toBe(branch);
+      expect((await fixture.accept("accept-3")).activeCandidate?.acceptedRefState).toBe("gone");
+      expect(branches()).toBe("");
       const next = await client.devWorkspace.workspace.applyEdit({
         taskId: task.id,
         planVersion: 1,
@@ -1934,7 +1944,7 @@ describePostgres(
           operationKey: "accept-2",
         }),
       ).rejects.toThrow(/already used/);
-      expect(branches()).toBe(branch);
+      expect(branches()).toBe("");
       expect(candidate.id).not.toBe(next.id);
     });
 
@@ -1954,7 +1964,7 @@ describePostgres(
       git("branch", "rakazo/add-petabyte-formatting", commit);
       const replayed = await fixture.accept("accept-1");
       expect(replayed.acceptedRef).toBeNull();
-      expect(replayed.activeCandidate?.acceptedRef).toBeNull();
+      expect(replayed.activeCandidate).toMatchObject({ acceptedRef: null, acceptedRefState: null });
       expect(git("rev-parse", branch)).toBe(commit);
       expect(theirs(branch)).toMatch(/^branch: Created from/);
 
@@ -1963,6 +1973,7 @@ describePostgres(
       expect(accepted.activeCandidate).toMatchObject({
         acceptedRef: `${branch}-2`,
         acceptedCommit: commit,
+        acceptedRefState: "present",
       });
       expect(branches()).toBe(`${branch}\n${branch}-2`);
 
@@ -1971,6 +1982,11 @@ describePostgres(
       await expect(fixture.undo("undo-1")).rejects.toThrow();
       await restore();
       expect(branches()).toBe(branch);
+      const undone = await client.devWorkspace.tasks.get({ taskId: task.id });
+      expect(undone.activeCandidate).toMatchObject({
+        acceptedRef: `${branch}-2`,
+        acceptedRefState: "gone",
+      });
       git("branch", "rakazo/add-petabyte-formatting-2", commit);
       const replayedUndo = await fixture.undo("undo-1");
       expect(replayedUndo.activeCandidate?.acceptedRef).toBe(`${branch}-2`);
@@ -1981,7 +1997,10 @@ describePostgres(
       expect(theirs(`${branch}-2`)).toMatch(/^branch: Created from/);
       expect(git("rev-parse", `${branch}-2`)).toBe(commit);
       const detail = await client.devWorkspace.tasks.get({ taskId: task.id });
-      expect(detail.acceptedRef).toBe(`${branch}-2`);
+      expect(detail.activeCandidate).toMatchObject({
+        acceptedRef: `${branch}-2`,
+        acceptedRefState: "moved",
+      });
     });
   },
 );
