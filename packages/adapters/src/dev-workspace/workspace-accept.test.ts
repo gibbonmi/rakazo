@@ -338,7 +338,6 @@ describe("accepting a task change into the person's repository", () => {
     git(repoPath, ["commit", "-qam", "Latin-1 text"]);
     const base = git(repoPath, ["rev-parse", "HEAD"]);
     git(worktree, ["checkout", "-q", "--detach", base]);
-    // An edit that writes a string back, as the agent's tools do, saves the file as UTF-8.
     writeFileSync(path.join(worktree, "src/a.txt"), "// caf\u00e9\nTWO\n", "utf8");
     const latin1 = await captureWorkspaceSnapshot({ worktreePath: worktree, baseCommit: base });
     await expect(accept({ ...candidate, ...latin1, baseCommit: base })).rejects.toThrow(
@@ -351,7 +350,6 @@ describe("accepting a task change into the person's repository", () => {
     git(repoPath, ["update-ref", "refs/heads/rakazo/theirs", head]);
     const before = refs(repoPath);
     const { commit, ref } = await accept(candidate);
-    // Undo's job is to drop a change no other branch has: Git's own -d refuses it as unmerged.
     expect(() => git(repoPath, ["branch", "-d", NAME])).toThrow(/not fully merged/);
 
     expect(await deleteAcceptedBranch({ repoPath, ref, commit })).toBe("deleted");
@@ -536,7 +534,6 @@ describe("accepting a task change into the person's repository", () => {
       finish();
     }
 
-    // Git would delete the branch during a rebase of another branch; undo still waits.
     git(repoPath, ["worktree", "add", "-q", "-b", "other", sibling, head]);
     writeFileSync(path.join(sibling, "src/a.txt"), "another edit\n");
     git(sibling, ["commit", "-qam", "another edit"]);
@@ -560,7 +557,6 @@ describe("accepting a task change into the person's repository", () => {
     git(repoPath, ["config", "hook.Planted guard.v2.command", `echo config >> '${marker}' #`]);
     git(repoPath, ["config", "hook.Planted guard.v2.event", "reference-transaction"]);
     git(repoPath, ["config", "--add", "hook.Planted guard.v2.event", "post-index-change"]);
-    // Control: at least one planted hook fires, though not necessarily each.
     git(repoPath, ["update-ref", "refs/heads/probe", "HEAD"]);
     expect(existsSync(marker)).toBe(true);
     rmSync(marker);
@@ -587,7 +583,6 @@ describe("accepting a task change into the person's repository", () => {
     });
     git(repoPath, ["config", "remote.origin.uploadpack", program]);
     const missing = "0123456789abcdef0123456789abcdef01234567";
-    // Control: Git itself fetches it.
     expect(() => git(repoPath, ["cat-file", "-e", missing])).toThrow();
     expect(existsSync(marker)).toBe(true);
     rmSync(marker);

@@ -1931,7 +1931,6 @@ describePostgres(
       );
     }
 
-    /** I4: a direct ref at exactly the recorded commit, in use nowhere. */
     function undoMayDelete(
       repoPath: string,
       git: (...args: string[]) => string,
@@ -2007,7 +2006,6 @@ describePostgres(
       }
     }
 
-    /** Stops the first Git command whose arguments contain `pattern`: it fails, or waits for release. */
     function gateGit(pattern: string, mode: "fail" | "pause") {
       const dir = mkdtempSync(path.join(rootTmp, "git-gate-"));
       const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
@@ -2024,7 +2022,6 @@ describePostgres(
       process.env.PATH = `${dir}:${outer}`;
       return {
         reached: () => existsSync(reached),
-        /** Whether the stopped command's process still runs. */
         running: () => {
           try {
             process.kill(Number(readFileSync(pid, "utf8")), 0);
@@ -2156,7 +2153,6 @@ describePostgres(
     const waitFor = (waitingFor: string, done: () => boolean) =>
       pollUntil(done, { intervalMs: 20, timeoutMs: 10_000, waitingFor });
 
-    /** Deps whose task lease lapses a second after its last renewal. */
     const shortLease = (repoPath: string) => ({
       prisma: db.prisma,
       events,
@@ -2738,7 +2734,6 @@ describePostgres(
         name: "accept-sparse",
         repositoryKey: repository!.repositoryKey,
       });
-      // The task's sparse worktree reads as drift until that drift is captured.
       await expect(
         startAcceptTask(client, project.id, bot.id, "Add petabyte formatting"),
       ).rejects.toThrow(/drift/i);
@@ -2981,7 +2976,6 @@ describePostgres(
           accepted: Boolean(acceptedAt),
           tip: acceptedRef && tipOf(acceptedRef),
         });
-        /** A new accept that succeeds leaves its name holding the change, unless the person moved an accepted branch. */
         const acceptWith = async (
           taskId: string,
           candidateId: string | null,
@@ -3009,7 +3003,6 @@ describePostgres(
           }
           return `accept ${candidateId} ${key}: ${outcome}`;
         };
-        /** A new undo of a branch I4 lets it delete deletes it. */
         const undoWith = async (
           taskId: string,
           candidateId: string | null,

@@ -87,7 +87,6 @@ const CREDENTIAL_TEXT_PATTERNS: readonly RegExp[] = [
   /\b(Bearer\s+[A-Za-z0-9._-]{24,})\b/,
 ];
 
-// All events Git documents, not just those our commands fire: choosing per event fails open.
 // Git 2.56 and later run no hook for an event switched off here; earlier versions ignore it.
 const GIT_HOOK_EVENTS: readonly string[] = [
   "applypatch-msg",

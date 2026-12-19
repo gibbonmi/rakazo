@@ -94,7 +94,6 @@ interface AcceptanceChange {
   lease: HeldLease;
 }
 
-/** `change` resolves false when it changed nothing. */
 async function changeAcceptance<T>(
   deps: DevWorkspaceDeps,
   actor: WorkspaceActor,
@@ -122,8 +121,6 @@ async function changeAcceptance<T>(
       }
       return false as const;
     }
-    // Bound before accept or undo decides, so a call they refuse stays refused when replayed. A
-    // refusal above this line binds nothing.
     writeAcceptReceipt(receiptsPath, input.operationKey, { candidateId: candidate.id, action });
     const save: AcceptanceChange["save"] = async (data, expected) => {
       lease.signal.throwIfAborted();
@@ -142,16 +139,11 @@ async function changeAcceptance<T>(
   return { detail: await getDevTaskDetail(deps, actor, input.taskId), result };
 }
 
-/**
- * The branch name and commit are recorded before the branch is written, and never cleared: a
- * write that lands after this call lost the task lands on a name the record already holds.
- */
 export async function acceptDevTaskCandidate(
   deps: DevWorkspaceDeps,
   actor: WorkspaceActor,
   input: AcceptanceInput,
 ): Promise<DevTaskDetail> {
-  // Records drift that no read has noticed yet. It cannot do so while this holds the lease.
   await reconcileTaskWorkspace(deps, actor, input.taskId);
   const accepted = await changeAcceptance(deps, actor, input, "accept", async (context) => {
     const { task, candidate, save } = context;
@@ -161,7 +153,6 @@ export async function acceptDevTaskCandidate(
       candidate.acceptedRef ?? acceptedBranchName(taskTitleSlug(task.title), candidate.id);
     const branches = await readBranches(repoPath, signal);
     const atName = branches.some((branch) => branch.name === ref);
-    // Accepted already: whatever is at the name now is the person's to keep.
     if (candidate.acceptedAt && atName) return false;
     if (task.activeCandidateId !== candidate.id) {
       throw new ClientError(
@@ -181,10 +172,8 @@ export async function acceptDevTaskCandidate(
         "The task's files changed outside Rakazo. Capture those changes or reset the workspace, then accept.",
       );
     }
-    // With nothing recorded, anything at the name or in its way cannot hold this change.
     if (!candidate.acceptedCommit) await assertNameFree(repoPath, branches, ref, signal);
     let commit = candidate.acceptedCommit;
-    // Replaced only while its object is gone and its branch absent: Git refuses a late write of it.
     if (
       !commit ||
       (!atName &&
@@ -238,7 +227,6 @@ export async function undoDevTaskAccept(
   actor: WorkspaceActor,
   input: AcceptanceInput,
 ): Promise<DevTaskDetail & { undone: "deleted" | "already_gone" | null }> {
-  // Before the lease, so a caller without access cannot learn that the task exists or is busy.
   await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
     authorizedRoots: deps.config.authorizedRoots,
   });

@@ -137,7 +137,6 @@ export async function execGit(
     timeoutMs?: number;
     extraEnv?: Record<string, string>;
     literalPathspecs?: boolean;
-    /** Kills the child when it aborts. */
     signal?: AbortSignal;
   } = {},
 ): Promise<{ stdout: string; stderr: string }> {

@@ -6,17 +6,19 @@ import { readAcceptedBranch, readBranches } from "./workspace-accept-git.js";
 import type { AuthorizedDevTask, DevWorkspaceDeps } from "./workspace-service-shared.js";
 import { ifTaskWriterFree } from "./workspace-service-shared.js";
 
-// Accept stopped between recording the branch and finishing: the branch may or may not exist.
-const PENDING = { acceptedAt: null, acceptedRef: { not: null }, acceptedCommit: { not: null } };
+const INTERRUPTED_ACCEPT = {
+  acceptedAt: null,
+  acceptedRef: { not: null },
+  acceptedCommit: { not: null },
+};
 
-/** Pending records whose name now holds their commit, the only ones a read has a time to write for. */
 async function settleable(
   deps: DevWorkspaceDeps,
   task: AuthorizedDevTask,
   signal?: AbortSignal,
 ): Promise<string[]> {
   const pending = await deps.prisma.devTaskCandidate.findMany({
-    where: { taskId: task.id, ...PENDING },
+    where: { taskId: task.id, ...INTERRUPTED_ACCEPT },
     select: { id: true, acceptedRef: true, acceptedCommit: true },
   });
   if (pending.length === 0) return [];
@@ -56,7 +58,6 @@ export async function settlePendingAcceptances(
   if (ids.length > 0) await deps.events?.publishSpaceChange?.(task.spaceId, "projects");
 }
 
-/** Takes the task's writer lease only to record a time, so other reads leave it to the person. */
 export async function settlePendingAcceptancesIfIdle(
   deps: DevWorkspaceDeps,
   task: AuthorizedDevTask,

@@ -4385,17 +4385,12 @@ model DevTaskCandidate {
   planVersion         Int
   baseCommit          String
   treeDigest          String
-  /// The Git tree the workspace was captured as; accept commits exactly this tree.
   treeId              String?
   patchText           String            @db.Text
   changedFiles        Json              @default("[]")
   summary             String?
   operationKey        String?
   artifactId          String?
-  /// The person's accept. acceptedRef is the one branch name the change owns, written once and never
-  /// cleared. acceptedCommit is replaced only while the branch is absent and the commit object is
-  /// missing. acceptedAt is set when the name is found holding the commit or a branch built on it,
-  /// and cleared by undo.
   acceptedRef         String?
   acceptedCommit      String?
   acceptedAt          DateTime?

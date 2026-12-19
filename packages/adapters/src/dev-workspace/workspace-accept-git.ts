@@ -1,6 +1,3 @@
-// Git writes into the person's own repository: new objects and branches under rakazo/.
-// Their HEAD, index, working tree and other refs are never written.
-
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -40,7 +37,6 @@ function notReproducible(): ClientError {
   );
 }
 
-/** Capture reads files outside a sparse checkout as deleted, so such a change cannot be rebuilt. */
 export async function assertNotSparse(worktreePath: string | null, signal?: AbortSignal) {
   if (!worktreePath || !existsSync(path.join(worktreePath, ".git"))) return;
   const args = ["config", "--type=bool", "--default=false", "core.sparseCheckout"];
@@ -167,7 +163,6 @@ function assertAcceptedBranchName(ref: string): void {
   }
 }
 
-/** Candidates whose tokens clash get one name. */
 export function acceptedBranchName(titleSlug: string, candidateId: string): string {
   const token = createHash("sha256").update(candidateId).digest("hex").slice(0, 8);
   return `${BRANCH_NAMESPACE}/${titleSlug.replace(/-+$/, "") || "task"}-${token}`;
@@ -292,10 +287,6 @@ async function rebaseOrBisectInProgress(repoPath: string, signal?: AbortSignal):
   );
 }
 
-/**
- * "unrelated": a name not yet accepted holds something that does not contain the commit. Once
- * accepted, any other tip is "moved" without asking Git.
- */
 export async function readAcceptedBranch(input: {
   repoPath: string;
   branches: Branches;
@@ -376,7 +367,6 @@ async function createBranch(input: {
   }
 }
 
-/** Leaves the name holding the commit, or a branch built on it, or refuses. */
 export async function placeAcceptedBranch(input: {
   repoPath: string;
   branches: Branches;
