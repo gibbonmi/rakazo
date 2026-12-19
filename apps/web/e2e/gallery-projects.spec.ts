@@ -83,7 +83,6 @@ async function settledTask(page: Page, phase: TaskPhase) {
   if (last.kind === "text" || last.kind === "progress" || last.kind === "ask") {
     await expect(conversation(page).getByText(last.text)).toBeVisible();
   }
-  // A working agent's own spinner stays; only loading spinners have to finish.
   if (TASK_PHASE_TURN[phase] !== "agent" && snapshot.run?.status !== "running") {
     await expect(spinners(page)).toHaveCount(0);
   }

@@ -16,7 +16,6 @@ const capabilityListeners = new Set<() => void>();
 export function getLabs() {
   return labs;
 }
-/** Whether this page load has read the account yet. Until then an empty Labs list means unknown. */
 export function hasReadAccount() {
   return accountRead;
 }

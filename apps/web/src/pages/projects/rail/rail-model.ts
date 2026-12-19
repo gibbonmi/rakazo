@@ -9,14 +9,12 @@ import { devWorkspaceRpc } from "@rakazo/contracts";
 import type { TaskPhase } from "../task-phase";
 import { TASK_PHASE_TURN } from "../task-phase";
 
-/** Whose move a task is, as the server's phase says. */
 export type RowTurn = (typeof TASK_PHASE_TURN)[TaskPhase] | "unknown";
 
 export type RailTask = {
   id: string;
   title: string;
   turn: RowTurn;
-  /** Lines added and removed by the current change, which only the full task carries. */
   stats: { additions: number; deletions: number } | null;
   checks: "passed" | "failed" | null;
 };
@@ -30,8 +28,7 @@ export type RailRepository = {
 };
 
 function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask {
-  // compat-shim(after v0.32.0): a server one release older sends no phase, and the row claims no
-  // turn rather than guess one.
+  // compat-shim(after v0.32.0): a server one release older sends no phase.
   const phase: TaskPhase | undefined = summary.phase;
   const files = open?.id === summary.id ? open.activeCandidate?.changedFiles : undefined;
   return {

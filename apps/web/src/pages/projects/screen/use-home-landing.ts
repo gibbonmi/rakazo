@@ -4,7 +4,6 @@ import { hasReadAccount, subscribeLabs } from "../../../lib/bootstrap";
 import { useLab } from "../../../lib/use-lab";
 import { createHomeLanding } from "./home-landing";
 
-// Made as the module loads, while the address is still the one the page was opened at.
 const landsOnProjects = createHomeLanding(window.location);
 
 export function useHomeLanding() {
