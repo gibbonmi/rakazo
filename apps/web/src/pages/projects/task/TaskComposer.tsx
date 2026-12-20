@@ -1,7 +1,8 @@
 import { useLingui } from "@lingui/react/macro";
-import { Spinner, Textarea } from "@rakazo/ui-web";
+import { FieldError, Spinner, Textarea } from "@rakazo/ui-web";
 import { ArrowUp, Square } from "lucide-react";
 import type { ReactNode, Ref } from "react";
+import { useId } from "react";
 import { IconAction } from "../IconAction";
 
 export function TaskComposer({
@@ -14,6 +15,7 @@ export function TaskComposer({
   disabled,
   chips,
   footer,
+  error,
   inputRef,
   stop,
 }: {
@@ -26,11 +28,13 @@ export function TaskComposer({
   disabled: boolean;
   chips: ReactNode;
   footer: ReactNode;
+  error: string | null;
   inputRef: Ref<HTMLTextAreaElement>;
   /** Present while the agent has the turn: Stop takes Send's place until there are words to send. */
   stop?: { run: () => void; pending: boolean };
 }) {
   const { t } = useLingui();
+  const errorId = useId();
   const sendable = Boolean(value.trim()) && !pending && !disabled;
   const send = () => {
     if (sendable) onSend();
@@ -48,6 +52,8 @@ export function TaskComposer({
         <Textarea
           ref={inputRef}
           aria-label={label}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
           placeholder={placeholder}
           rows={2}
           value={value}
@@ -58,7 +64,7 @@ export function TaskComposer({
               send();
             }
           }}
-          className="min-w-0 flex-1 resize-none"
+          className="max-h-64 min-w-0 flex-1 resize-none overflow-y-auto"
         />
         {pending ? (
           <Spinner className="m-2" />
@@ -81,6 +87,11 @@ export function TaskComposer({
           />
         ) : null}
       </div>
+      {error ? (
+        <FieldError id={errorId} className="px-1 text-body-sm">
+          {error}
+        </FieldError>
+      ) : null}
       {footer}
     </form>
   );

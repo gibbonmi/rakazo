@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   composite,
   contrast,
+  DRAWN_IN_SOURCE,
   distance,
   paletteFailures,
   parseThemes,
@@ -20,6 +21,12 @@ const botViolet = read("packages/contracts/src/bots/bot-avatar.ts").match(
   /id: "violet",[^}]*?\bhex: "(#[0-9a-f]{6})"/i,
 )?.[1];
 
+const drawnInSource = DRAWN_IN_SOURCE.map(({ where, file, colour, layers }) => [
+  where,
+  read(file).match(colour)?.[1],
+  layers,
+]);
+
 for (const theme of ["dark", "light"]) {
   test(`the ${theme} web palette is readable and keeps its purple distinct`, () => {
     assert.ok(
@@ -27,8 +34,11 @@ for (const theme of ["dark", "light"]) {
       "bot-avatar.ts no longer declares the violet bot colour; update this check",
     );
     assert.ok(themes[theme], `tokens.css has no ${theme} block; update this check`);
+    for (const [where, text] of drawnInSource) {
+      assert.ok(text, `the source no longer names the colour of ${where}; update this check`);
+    }
     assert.deepEqual(
-      paletteFailures(themes[theme], botViolet, theme),
+      paletteFailures(themes[theme], botViolet, theme, drawnInSource),
       [],
       `Fix these ${theme} tokens in webDarkOverrides or webLightOverrides (packages/ui-tokens/src/index.ts), then run \`pnpm --filter @rakazo/ui-tokens generate\`.`,
     );

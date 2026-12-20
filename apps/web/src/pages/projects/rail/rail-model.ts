@@ -23,6 +23,7 @@ export type RailRepository = {
   key: string;
   projectId: string | null;
   name: string;
+  label: string;
   branch: string;
   tasks: RailTask[];
 };
@@ -45,6 +46,17 @@ function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask
   };
 }
 
+const keyEnd = (key: string, segments: number) => key.split("/").slice(-segments).join("/");
+
+function apart(key: string, others: readonly string[]) {
+  const segments = key.split("/").length;
+  for (let length = 1; length < segments; length += 1) {
+    const end = keyEnd(key, length);
+    if (others.every((other) => keyEnd(other, length) !== end)) return end;
+  }
+  return key;
+}
+
 export function railRepositories(
   projects: readonly DevProject[],
   tasks: readonly DevTaskSummary[],
@@ -52,7 +64,7 @@ export function railRepositories(
   authorized: readonly AuthorizedRepository[],
 ): RailRepository[] {
   const opened = new Set(projects.map((project) => project.repositoryKey));
-  return [
+  const rows = [
     ...projects.map((project) => ({
       key: project.repositoryKey,
       projectId: project.id,
@@ -72,6 +84,12 @@ export function railRepositories(
         tasks: [],
       })),
   ];
+  return rows.map((row) => {
+    const alike = rows
+      .filter((other) => other !== row && other.name === row.name && other.branch === row.branch)
+      .map((other) => other.key);
+    return { ...row, label: alike.length > 0 ? apart(row.key, alike) : row.name };
+  });
 }
 
 const NAME_LIMIT =
@@ -87,27 +105,28 @@ export function projectToCreate(repository: RailRepository) {
   return { name, repositoryKey: repository.key, defaultBaseRef: repository.branch };
 }
 
-export type SetupLine = {
-  kind: "env" | "command";
-  text: string;
-  substitution?: { value: string; displayAs: string };
-};
+export type SetupLine =
+  | { kind: "env"; text: string }
+  | { kind: "command"; before: string; space: { id: string; name: string }; after: string }
+  | { kind: "eligibility" };
 
 export function setupLines(
   capabilities: DevWorkspaceCapabilities,
   space: { id: string; name: string } | undefined,
 ): SetupLine[] {
   const lines: SetupLine[] = [];
-  const allowedButNoRepositoryListed =
-    capabilities.spaceAllowed && capabilities.authorizedRepositories.length === 0;
-  if (!capabilities.workspaceConfigured || allowedButNoRepositoryListed) {
+  if (!capabilities.workspaceConfigured) {
     lines.push({ kind: "env", text: "RAKAZO_WORKSPACE_ROOTS=/path/to/your/repository" });
+  } else if (capabilities.spaceAllowed && capabilities.authorizedRepositories.length === 0) {
+    lines.push({ kind: "eligibility" });
   }
   if (!capabilities.spaceAllowed && space) {
     lines.push({
       kind: "command",
-      text: `pnpm --filter @rakazo/api exec node --env-file="$PWD/.env" --import tsx src/cli/admin.ts space projects ${space.id} enable`,
-      substitution: { value: space.id, displayAs: space.name },
+      before:
+        'pnpm --filter @rakazo/api exec node --env-file="$PWD/.env" --import tsx src/cli/admin.ts space projects ',
+      space,
+      after: " enable",
     });
   }
   return lines;

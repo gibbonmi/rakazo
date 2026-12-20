@@ -1,0 +1,622 @@
+#!/usr/bin/env node
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, realpathSync } from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+import { createCommand, said } from "./build-docker.mjs";
+import { checkoutState, guard } from "./build-guard.mjs";
+import {
+  APP_SECRETS,
+  acquireLock,
+  buildDirProblems,
+  buildPaths,
+  FOLDERS,
+  KitError,
+  lockReason,
+  lstatOrNull,
+  makeFolders,
+  manifestMismatches,
+  NAMES,
+  newManifest,
+  PORT_NAMES,
+  portsProblems,
+  redactingWriter,
+  STAGES,
+  shellWord,
+  shownPath,
+  writeManifest,
+} from "./build-manifest.mjs";
+import { gitArgs, git as runGit } from "./kit-git.mjs";
+
+const SERVICES = ["@rakazo/api", "@rakazo/worker", "@rakazo/web", "@rakazo/sandbox-supervisor"];
+const PARENT_SETTINGS =
+  /^(PATH|HOME|TMPDIR|TZ|LANG|LANGUAGE|LC_[A-Z]+|(HTTPS?|NO|ALL)_PROXY|(https?|no|all)_proxy)$/;
+const CLONE = realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.."));
+
+const USAGE = `Usage:
+  start-build.mjs <build-1|build-2|build-3> <commit> --dir <new-directory>
+    --web-port <port> --api-port <port> [--supervisor-port <port>] [--db-port <port>]
+    [--check-image <image> | --no-check-image] [--run]
+  start-build.mjs --dir <build-directory> --enable-projects
+  start-build.mjs --dir <build-directory> --stop`;
+
+function refusal(base, problems) {
+  return new KitError(
+    `Refusing to touch the build in ${shownPath(base)}:\n${problems.map((line) => `  - ${line}`).join("\n")}`,
+  );
+}
+
+export function buildEnvironment(manifest, base, parent = process.env) {
+  const { web, api, supervisor, db } = manifest.ports;
+  const { secrets } = manifest;
+  const paths = buildPaths(base);
+  const database = (user, password) => `postgres://${user}:${password}@127.0.0.1:${db}/rakazo`;
+  const appDatabase = database("rakazo_app", secrets.appPassword);
+  return {
+    ...Object.fromEntries(Object.entries(parent).filter(([name]) => PARENT_SETTINGS.test(name))),
+    NODE_ENV: "development",
+    RAKAZO_ENV_FILE: "none",
+    RAKAZO_DEV_HOST: "127.0.0.1",
+    RAKAZO_WEB_BIND: "127.0.0.1",
+    WEB_PORT: String(web),
+    WEB_ORIGIN: `http://127.0.0.1:${web}`,
+    BETTER_AUTH_URL: `http://127.0.0.1:${web}`,
+    API_HOST: "127.0.0.1",
+    API_PORT: String(api),
+    API_URL: `http://127.0.0.1:${api}`,
+    API_PROXY_TARGET: `http://127.0.0.1:${api}`,
+    SUPERVISOR_HOST: "127.0.0.1",
+    SUPERVISOR_PORT: String(supervisor),
+    SANDBOX_SUPERVISOR_URL: `http://127.0.0.1:${supervisor}`,
+    DATABASE_MIGRATION_URL: database("rakazo", secrets.postgresPassword),
+    DATABASE_URL: appDatabase,
+    REALTIME_DATABASE_URL: appDatabase,
+    DATA_DIR: paths.data,
+    RAKAZO_WORKSPACE_ROOTS: paths.repos,
+    RAKAZO_WORKSPACE_STATE_DIR: paths.workspaces,
+    RAKAZO_WORKSPACE_CHECK_IMAGE: manifest.checkImage,
+    SIGNUPS_ENABLED: "true",
+    ...Object.fromEntries(APP_SECRETS.map((name) => [name, secrets[name]])),
+  };
+}
+
+function resolveCommit(tools, ref) {
+  const result = runGit(
+    tools.clone,
+    ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
+    { exec: tools.exec },
+  );
+  if (result.status !== 0)
+    throw new KitError(
+      `${ref} is not a commit in ${tools.clone}. Fetch it, then pass its commit id: git rev-parse --verify 'origin/<branch>^{commit}'`,
+    );
+  return result.stdout.trim();
+}
+
+function startProblems(build, wanted) {
+  const { manifest, docker } = build;
+  if (manifest.stage === "stopped")
+    return [
+      "this build was stopped with --stop, and its database is gone. Start a new build in a new folder",
+    ];
+  return [
+    ...manifestMismatches(manifest, wanted),
+    ...(manifest.stage === "container" && !docker.container
+      ? [
+          `the build's container ${manifest.containerId.slice(0, 12)} is gone, and its database with it. Take this build down with --stop and start a new one in a new folder`,
+        ]
+      : []),
+  ];
+}
+
+function buildSteps(build) {
+  const { manifest, base, tools } = build;
+  const paths = buildPaths(base);
+  const env = buildEnvironment(manifest, base);
+  const create = createCommand(manifest, base);
+  const reached = (stage) => STAGES.indexOf(manifest.stage) >= STAGES.indexOf(stage);
+  const record = (stage) => {
+    manifest.stage = stage;
+    writeManifest(base, manifest);
+  };
+  const capture = ([file, ...args], options = {}) => {
+    const result = tools.exec(file, args, options);
+    if (result.error) throw result.error;
+    if (result.status !== 0)
+      throw new Error(
+        `${[file, ...args].join(" ")} exited with ${result.status}: ${(result.stderr ?? "").trim()}`,
+      );
+    return result.stdout ?? "";
+  };
+  const show = async ([file, ...args], options = {}) => {
+    const result = await tools.run(file, args, options);
+    if (result.status !== 0)
+      throw new Error(`${[file, ...args].join(" ")} exited with ${result.status ?? result.signal}`);
+  };
+  const worktreeAdd = [
+    "worktree",
+    "add",
+    "--detach",
+    "--lock",
+    "--reason",
+    lockReason(manifest),
+    paths.checkout,
+    manifest.commit,
+  ];
+  return [
+    {
+      title: `Check out ${manifest.commit.slice(0, 9)} on its own, in ${paths.checkout}`,
+      command: ["git", ...gitArgs(tools.clone, worktreeAdd)],
+      done: () => reached("worktree"),
+      run: () => {
+        if (manifest.stage === "creating-worktree" && build.checkout.state === "ours") {
+          record("worktree");
+          tools.write("Adopted the checkout that an interrupted run made.\n");
+          return;
+        }
+        record("creating-worktree");
+        const added = runGit(tools.clone, worktreeAdd, { exec: tools.exec });
+        if (added.error) throw added.error;
+        if (added.status !== 0)
+          throw new Error(`git worktree add exited with ${added.status}: ${said(added)}`);
+        record("worktree");
+        const problems = guard("start", build);
+        if (problems.length) throw refusal(base, problems);
+      },
+    },
+    {
+      title: "Install its dependencies",
+      command: ["pnpm", "install", "--frozen-lockfile"],
+      run: () => show(["pnpm", "install", "--frozen-lockfile"], { cwd: paths.checkout, env }),
+    },
+    {
+      title: "Generate its database client",
+      command: ["pnpm", "--filter", "@rakazo/db", "generate"],
+      run: () => show(["pnpm", "--filter", "@rakazo/db", "generate"], { cwd: paths.checkout, env }),
+    },
+    {
+      title: `Make a Postgres container that only this build uses, on 127.0.0.1:${manifest.ports.db}. Its database lives in the container's own volume`,
+      command: create,
+      done: () => reached("container"),
+      run: () => {
+        const found = build.docker.container;
+        if (found) {
+          manifest.containerId = found.Id;
+          record("container");
+          tools.write(
+            `Adopted the container ${found.Id.slice(0, 12)}, which an interrupted run made.\n`,
+          );
+          return;
+        }
+        record("creating-container");
+        const output = capture(create, {
+          env: { ...process.env, POSTGRES_PASSWORD: manifest.secrets.postgresPassword },
+        });
+        manifest.containerId = output.trim();
+        record("container");
+      },
+    },
+    {
+      title: "Start it, and wait until it accepts connections",
+      run: async () => {
+        const id = manifest.containerId;
+        capture(["docker", "start", id]);
+        for (let attempt = 0; attempt < 60; attempt += 1) {
+          const ready = tools.exec("docker", [
+            "exec",
+            id,
+            "pg_isready",
+            "-q",
+            "-U",
+            "rakazo",
+            "-d",
+            "rakazo",
+          ]);
+          if (ready.status === 0) return;
+          await tools.wait(1000);
+        }
+        throw new Error(
+          `the container ${id.slice(0, 12)} did not accept connections within 60 seconds`,
+        );
+      },
+    },
+    ...(manifest.checkImage
+      ? [
+          {
+            title: "Load the image repository checks run in",
+            command: ["docker", "pull", manifest.checkImage],
+            run: () => show(["docker", "pull", manifest.checkImage]),
+          },
+        ]
+      : []),
+    {
+      title: "Create the tables and the app's database login",
+      command: ["pnpm", "db:migrate"],
+      run: () => show(["pnpm", "db:migrate"], { cwd: paths.checkout, env }),
+    },
+  ];
+}
+
+function serveStep(manifest, base) {
+  return {
+    title: `Start the app at http://127.0.0.1:${manifest.ports.web} (Ctrl-C stops it)`,
+    command: [
+      "pnpm",
+      "exec",
+      "turbo",
+      "dev",
+      "--env-mode=loose",
+      ...SERVICES.map((service) => `--filter=${service}`),
+    ],
+    cwd: buildPaths(base).checkout,
+    env: buildEnvironment(manifest, base),
+  };
+}
+
+const shown = (command) => command.map(shellWord).join(" ");
+
+function operatorSteps(manifest, base, clone) {
+  const copy = path.join(buildPaths(base).repos, "report-helpers");
+  const kit = (file) => shellWord(path.join(clone, "scripts/first-change/test-kit", file));
+  return `Before each participant:
+  1. Open http://127.0.0.1:${manifest.ports.web} in this build's own browser profile. Sign out of the
+     last participant's account, then sign up with a placeholder account, such as
+     p1-${manifest.name}@example.com for P1. Step 4 enables Projects for the newest account's Space.
+  2. In onboarding, connect the session's model.
+  3. Open Settings, then Labs, and turn on Projects. Skip this if the build has no such switch.
+  4. Enable Projects for the account's Space:
+       node ${kit("start-build.mjs")} --dir ${shellWord(base)} --enable-projects
+  5. Make the participant's practice copy, with the variant the plan gives (A, B or C):
+       node ${kit("make-practice-repo.mjs")} <variant> ${shellWord(copy)}
+  6. Reload the page and close every other tab.
+
+When the person says "done", and at the cap:
+  node ${kit("verify-accepted.mjs")} ${shellWord(copy)}
+After the condition, move the copy out of the build, for example:
+  mv ${shellWord(copy)} "$SESSIONS/done/P<n>-${manifest.name}"
+
+When the study is over, stop the app with Ctrl-C, then stop the build's database. That removes its
+container, and the database with it, and nothing on disk:
+  node ${kit("start-build.mjs")} --dir ${shellWord(base)} --stop
+`;
+}
+
+async function busyPorts(ports, build) {
+  const { tools } = build;
+  for (const portName of PORT_NAMES) {
+    if (portName === "db" && build.docker.container?.State?.Running === true) continue;
+    if (!(await tools.portFree(ports[portName])))
+      return [`Port ${ports[portName]} (--${portName}-port) is in use. Pick another.`];
+  }
+  return [];
+}
+
+export async function startBuild(request, tools = defaultTools()) {
+  const { name, ref, ports, checkImage } = request;
+  if (!NAMES.includes(name))
+    throw new KitError(`The name must be one of ${NAMES.join(", ")}.\n${USAGE}`);
+  const badPorts = portsProblems(ports);
+  if (badPorts.length) throw new KitError(badPorts.join("\n"));
+  const base = path.resolve(request.dir);
+  const dirProblems = buildDirProblems(base);
+  if (dirProblems.length) throw refusal(base, dirProblems);
+  const commit = resolveCommit(tools, ref);
+  const wanted = { name, commit, ports, checkImage };
+  const header = `# Rakazo "${name}" build: ${ref} at ${commit}
+# Record the name and this commit id in the sheet's build column.
+# Build directory: ${base}
+`;
+  const build = { base, tools, fresh: lstatOrNull(base) === null };
+  if (build.fresh || !request.run)
+    build.manifest = newManifest({ name, ref, commit, ports, checkImage });
+
+  if (!request.run) {
+    tools.write(header);
+    for (const [index, step] of [...buildSteps(build), serveStep(build.manifest, base)].entries())
+      tools.write(
+        `\n# ${index + 1}. ${step.title}\n${step.command ? `${shown(step.command)}\n` : ""}`,
+      );
+    tools.write(
+      `\nNothing was changed. Run again with --run to do these steps. Every pnpm command then runs\nwith only the build's own settings, which --run keeps in ${buildPaths(base).manifest}.\n`,
+    );
+    return null;
+  }
+
+  try {
+    const problems = guard("start", build);
+    if (!problems.length) problems.push(...startProblems(build, wanted));
+    if (!problems.length) problems.push(...(await busyPorts(ports, build)));
+    if (problems.length) throw refusal(base, problems);
+    if (build.fresh) {
+      try {
+        mkdirSync(base, { mode: 0o700 });
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+        throw new KitError(
+          `${base} appeared while this run was starting: another run may be making it. Wait for it, then run this again.`,
+        );
+      }
+      chmodSync(base, 0o700);
+      build.lock = acquireLock(base);
+      makeFolders(base, build.manifest);
+      writeManifest(base, build.manifest);
+      build.fresh = false;
+    }
+
+    tools.write(header);
+    const steps = buildSteps(build);
+    const serve = serveStep(build.manifest, base);
+    for (const [index, step] of steps.entries()) {
+      tools.write(`\n# ${index + 1}. ${step.title}\n`);
+      if (step.done?.()) {
+        tools.write("# Already done.\n");
+        continue;
+      }
+      if (step.command) tools.write(`${shown(step.command)}\n`);
+      try {
+        await step.run();
+      } catch (error) {
+        if (error instanceof KitError) throw error;
+        throw new KitError(`Step ${index + 1} failed: ${error.message}`);
+      }
+    }
+    tools.write(
+      `\n${operatorSteps(build.manifest, base, tools.clone)}\n# ${steps.length + 1}. ${serve.title}\n${shown(serve.command)}\n`,
+    );
+    return { serve, lock: build.lock };
+  } catch (error) {
+    build.lock?.release();
+    throw error;
+  }
+}
+
+function ownBuild(dir, tools) {
+  const base = path.resolve(dir);
+  const problems = buildDirProblems(base);
+  if (problems.length) throw refusal(base, problems);
+  if (!lstatOrNull(base)) throw new KitError(`${base} does not exist. Nothing was changed.`);
+  return { base, tools, fresh: false };
+}
+
+export async function enableProjects(dir, tools = defaultTools()) {
+  const build = ownBuild(dir, tools);
+  const problems = guard("enable", build);
+  if (problems.length) throw refusal(build.base, problems);
+  const { base, manifest } = build;
+  if (manifest.stage !== "container" || build.docker.container?.State?.Running !== true)
+    throw new KitError(`The build in ${base} is not running. Start it with --run first.`);
+  const query = tools.exec("docker", [
+    "exec",
+    manifest.containerId,
+    "psql",
+    "-U",
+    "rakazo",
+    "-d",
+    "rakazo",
+    "-Atc",
+    'select id from spaces order by "createdAt" desc limit 1',
+  ]);
+  if (query.status !== 0)
+    throw new KitError(`The build's database did not answer: ${query.stderr}`);
+  const space = query.stdout.trim();
+  if (!space) throw new KitError("This build has no Space yet. Sign up in the app first.");
+  const result = await tools.run(
+    "pnpm",
+    [
+      "--filter",
+      "@rakazo/api",
+      "exec",
+      "node",
+      "--import",
+      "tsx",
+      "src/cli/admin.ts",
+      "space",
+      "projects",
+      space,
+      "enable",
+    ],
+    { cwd: buildPaths(base).checkout, env: buildEnvironment(manifest, base) },
+  );
+  return result.status ?? 1;
+}
+
+function leftovers(manifest, base, tools) {
+  const paths = buildPaths(base);
+  const clone = shellWord(tools.clone);
+  const checkout = shellWord(paths.checkout);
+  const left = [];
+  const look = [];
+  const advice = [];
+  const state = checkoutState(manifest, base, tools);
+  if (state.state === "ours") {
+    left.push(`  the checkout  ${paths.checkout}`);
+    look.push(`  git -C ${checkout} status --ignored --short`);
+    advice.push(
+      "git worktree remove deletes ignored files, such as .env.local, without asking. Look first, keep what you need, then delete the checkout by hand:",
+      `  git -C ${clone} worktree unlock ${checkout}`,
+      `  git -C ${clone} worktree remove ${checkout}`,
+    );
+  } else if (state.state === "missing")
+    advice.push(
+      `The checkout ${paths.checkout} is registered in ${tools.clone}, but its folder is missing. If you moved it, move it back. See what Git would forget:`,
+      `  git -C ${clone} worktree prune --dry-run --verbose`,
+      "Prune forgets every missing worktree of the repository, not only the kit's; it keeps the kit's checkout while Git holds it locked. To forget only the kit's checkout:",
+      `  git -C ${clone} worktree unlock ${checkout}`,
+      `  git -C ${clone} worktree remove ${checkout}`,
+    );
+  else if (state.state === "other")
+    advice.push(
+      `${paths.checkout} is not the checkout the kit made, and the kit left it alone: ${state.why}`,
+    );
+  const folders = FOLDERS.map((folder) => paths[folder]).filter((dir) => lstatOrNull(dir));
+  for (const dir of folders) left.push(`  ${path.basename(dir).padEnd(12)}  ${dir}`);
+  if (folders.length) look.push(`  ls -A ${folders.map(shellWord).join(" ")}`);
+  left.push(`  the manifest  ${paths.manifest}, which holds the build's passwords`);
+  return [
+    "",
+    "The kit deleted nothing on disk. These are left as they were:",
+    ...left,
+    "Look at what they hold:",
+    ...look,
+    ...advice,
+    "",
+  ].join("\n");
+}
+
+export function stopBuild(dir, tools = defaultTools()) {
+  const build = ownBuild(dir, tools);
+  const problems = guard("stop", build);
+  if (problems.length) throw refusal(build.base, problems);
+  const { base, manifest, docker } = build;
+  try {
+    if (docker.container) {
+      const id = docker.container.Id;
+      const result = tools.exec("docker", ["rm", "--force", "--volumes", id]);
+      if (result.status !== 0) {
+        tools.write(
+          `Docker did not remove the container ${id.slice(0, 12)}: ${said(result)}\nRun --stop again once Docker can remove it.\n`,
+        );
+        return 1;
+      }
+      tools.write(`Removed the container ${id.slice(0, 12)}, and the build's database with it.\n`);
+    } else tools.write("The build's container was already gone, so the kit removed nothing.\n");
+    manifest.stage = "stopped";
+    writeManifest(base, manifest);
+    tools.write(leftovers(manifest, base, tools));
+    return 0;
+  } finally {
+    build.lock.release();
+  }
+}
+
+function portFree(number) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once("error", () => resolve(false));
+    server.listen(number, "127.0.0.1", () => server.close(() => resolve(true)));
+  });
+}
+
+const stdout = redactingWriter((text) => process.stdout.write(text));
+const stderr = redactingWriter((text) => process.stderr.write(text));
+
+function streamed(file, args, { cwd, env, detached = false } = {}) {
+  const child = spawn(file, args, {
+    cwd,
+    env: env ?? process.env,
+    stdio: ["ignore", "pipe", "pipe"],
+    detached,
+  });
+  child.stdout.setEncoding("utf8").on("data", (chunk) => stdout.push(chunk));
+  child.stderr.setEncoding("utf8").on("data", (chunk) => stderr.push(chunk));
+  const done = new Promise((resolve) => {
+    child.on("error", (error) => {
+      stderr.push(`${error.message}\n`);
+      resolve({ status: 127, signal: null });
+    });
+    child.on("close", (status, signal) => resolve({ status, signal }));
+  });
+  return { child, done };
+}
+
+function defaultTools() {
+  return {
+    clone: CLONE,
+    exec(file, args, { cwd, env } = {}) {
+      return spawnSync(file, args, {
+        cwd,
+        env: env ?? process.env,
+        encoding: "utf8",
+        maxBuffer: 256 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    },
+    run: (file, args, options) => streamed(file, args, options).done,
+    portFree,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    write: (text) => stdout.push(text),
+  };
+}
+
+async function main() {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      allowPositionals: true,
+      options: {
+        run: { type: "boolean" },
+        stop: { type: "boolean" },
+        "enable-projects": { type: "boolean" },
+        "web-port": { type: "string" },
+        "api-port": { type: "string" },
+        "supervisor-port": { type: "string" },
+        "db-port": { type: "string" },
+        dir: { type: "string" },
+        "check-image": { type: "string" },
+        "no-check-image": { type: "boolean" },
+      },
+    });
+  } catch (error) {
+    throw new KitError(`${error.message}\n${USAGE}`);
+  }
+  const { values, positionals } = parsed;
+  if (values.stop || values["enable-projects"]) {
+    if (!values.dir || positionals.length || (values.stop && values["enable-projects"]))
+      throw new KitError(USAGE);
+    return values.stop ? stopBuild(values.dir) : enableProjects(values.dir);
+  }
+  const [name, ref, ...extra] = positionals;
+  if (!name || !ref || extra.length) throw new KitError(USAGE);
+  if (!values.dir || !values["web-port"] || !values["api-port"])
+    throw new KitError(`--dir, --web-port and --api-port are required.\n${USAGE}`);
+  if (values["check-image"] && values["no-check-image"])
+    throw new KitError("Pass --check-image or --no-check-image, not both.");
+  const api = Number(values["api-port"]);
+  const started = await startBuild({
+    name,
+    ref,
+    dir: values.dir,
+    ports: {
+      web: Number(values["web-port"]),
+      api,
+      supervisor: Number(values["supervisor-port"] ?? api + 1),
+      db: Number(values["db-port"] ?? api + 2),
+    },
+    checkImage: values["no-check-image"] ? "" : (values["check-image"] ?? "node:24-alpine"),
+    run: values.run,
+  });
+  if (!started) return 0;
+  const { serve, lock } = started;
+  // Its own process group, so a signal to this script alone still stops every server turbo started.
+  const app = streamed(serve.command[0], serve.command.slice(1), {
+    cwd: serve.cwd,
+    env: serve.env,
+    detached: true,
+  });
+  let stopped = false;
+  for (const signal of ["SIGINT", "SIGTERM"])
+    process.on(signal, () => {
+      stopped = true;
+      process.kill(-app.child.pid, signal);
+    });
+  try {
+    const { status } = await app.done;
+    return stopped || status === 0 ? 0 : 1;
+  } finally {
+    lock.release();
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  try {
+    process.exitCode = await main();
+  } catch (error) {
+    stderr.push(`${error.message}\n`);
+    process.exitCode = 2;
+  } finally {
+    stdout.end();
+    stderr.end();
+  }
+}
