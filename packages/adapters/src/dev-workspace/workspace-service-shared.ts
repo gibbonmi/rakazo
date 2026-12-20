@@ -285,6 +285,14 @@ export function mapPlanGrant(row: {
   };
 }
 
+export function taskTitleSlug(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+}
+
 export function mapCandidate(row: {
   id: string;
   taskId: string;
@@ -298,6 +306,9 @@ export function mapCandidate(row: {
   summary: string | null;
   operationKey: string | null;
   artifactId: string | null;
+  acceptedRef: string | null;
+  acceptedCommit: string | null;
+  acceptedAt: Date | null;
   createdAt: Date;
 }): DevTaskCandidate {
   return {
@@ -313,6 +324,10 @@ export function mapCandidate(row: {
     summary: row.summary,
     operationKey: row.operationKey,
     artifactId: row.artifactId,
+    acceptedRef: row.acceptedAt ? row.acceptedRef : null,
+    acceptedCommit: row.acceptedAt ? row.acceptedCommit : null,
+    acceptedAt: row.acceptedAt?.toISOString() ?? null,
+    acceptedRefState: null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -434,7 +449,7 @@ export async function assertAuthorizedDevTask(
   deps: Pick<DevWorkspaceDeps, "prisma" | "events">,
   actor: WorkspaceActor,
   taskId: string,
-  options: { includeArchived?: boolean; authorizedRoots: readonly string[] },
+  options: { includeArchived?: boolean; authorizedRoots: readonly string[]; signal?: AbortSignal },
 ) {
   const { prisma } = deps;
   await assertSpaceWorkspaceAccess(prisma, actor);
@@ -476,6 +491,7 @@ export async function assertAuthorizedDevTask(
     const authorizedRepo = await resolveAuthorizedRepository(
       options.authorizedRoots,
       task.project.repositoryKey,
+      { signal: options.signal },
     );
     if (authorizedRepo.canonicalPath !== task.project.repositoryPath) {
       throw new ClientError(
@@ -484,6 +500,7 @@ export async function assertAuthorizedDevTask(
       );
     }
   } catch (error) {
+    if (options.signal?.aborted) throw error;
     await withdrawGrantsOnRefusal(
       deps,
       actor,
