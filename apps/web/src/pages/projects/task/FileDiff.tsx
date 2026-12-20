@@ -10,7 +10,7 @@ export function FileDiff({
   below,
 }: {
   file: DevCandidateFile;
-  onLine: ((line: DevDiffLine) => void) | undefined;
+  onLine: ((line: DevDiffLine, trigger: HTMLButtonElement) => void) | undefined;
   below: (line: DevDiffLine) => ReactNode;
 }) {
   const { t } = useLingui();

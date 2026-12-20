@@ -15,7 +15,7 @@ export function DiffLines({
   below,
 }: {
   file: DevCandidateFile;
-  onLine?: (line: DevDiffLine) => void;
+  onLine?: (line: DevDiffLine, trigger: HTMLButtonElement) => void;
   below?: (line: DevDiffLine) => ReactNode;
 }) {
   const { t } = useLingui();
@@ -74,8 +74,11 @@ export function DiffLines({
                   <button
                     type="button"
                     title={t`Comment`}
-                    onClick={() => onLine(line)}
-                    className={cn(row, "group/line hover:bg-accent focus-visible:bg-accent")}
+                    onClick={(event) => onLine(line, event.currentTarget)}
+                    className={cn(
+                      row,
+                      "group/line outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    )}
                   >
                     {cells}
                   </button>

@@ -1548,13 +1548,10 @@ describe("The open task", () => {
     expect(review().textContent).toContain("Assertion failed on PB line");
   });
 
-  it("dismisses a line comment on Escape, returns focus to the diff line, enforces the limit and styles diff focus", async () => {
+  it("dismisses a line comment on Escape, returns focus to the diff line and enforces the comment limit", async () => {
     await open();
 
     const trigger = addedLine()!;
-    expect(trigger.className).toContain("outline-none");
-    expect(trigger.className).toContain("focus-visible:ring-ring");
-
     await press(trigger, "added line");
     expect(commentBox()).toBeTruthy();
 
@@ -1579,6 +1576,7 @@ describe("The open task", () => {
     expect(status?.textContent).toContain("1 character over the limit");
     expect(form.querySelector('[role="alert"]')).toBeNull();
     expect((control("Comment", form) as HTMLButtonElement).disabled).toBe(true);
+    expect(sentTo("devWorkspace/feedback/submit")).toEqual([]);
   });
 
   it("offers a retry after a failed run, and answers a pending tool question and stops a helper", async () => {

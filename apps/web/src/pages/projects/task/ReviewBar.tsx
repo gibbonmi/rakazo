@@ -14,7 +14,8 @@ import { useRef, useState } from "react";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { Notice } from "../../../components/Notice";
 import { IconAction } from "../IconAction";
-import { useDownloadPatch, useRecover } from "../screen/task-actions";
+import type { useRecover } from "../screen/task-actions";
+import { useDownloadPatch } from "../screen/task-actions";
 import { reviewRefusal, useRefusal } from "../screen/task-refusals";
 import type { CheckLine, TaskView } from "./task-view";
 
@@ -24,6 +25,7 @@ export function ReviewBar({
   unrun,
   onRun,
   running,
+  recover,
   composer,
   onShowThread,
 }: {
@@ -32,12 +34,12 @@ export function ReviewBar({
   unrun: readonly CheckLine[];
   onRun: ((names: string[]) => void) | undefined;
   running: boolean;
+  recover: ReturnType<typeof useRecover>;
   composer: RefObject<HTMLTextAreaElement | null>;
   onShowThread: () => void;
 }) {
   const { t } = useLingui();
   const refusal = useRefusal(reviewRefusal(task.id));
-  const recover = useRecover(task);
   const download = useDownloadPatch(task.id);
   const [confirming, setConfirming] = useState(false);
   const asked = useRef(false);
@@ -67,7 +69,7 @@ export function ReviewBar({
       name={t`Download patch`}
       variant={view.next === "review" ? "default" : "ghost"}
       size="icon-sm"
-      disabled={download.pending}
+      disabled={download.pending || recover.pending}
       onClick={() => download.run(changed.id)}
     />
   ) : null;
@@ -104,6 +106,7 @@ export function ReviewBar({
               <Button
                 type="button"
                 size="sm"
+                variant={interrupted ? "secondary" : "default"}
                 disabled={stuck}
                 onClick={() => recover.run("capture_drift")}
               >
@@ -129,6 +132,7 @@ export function ReviewBar({
             redoable ? (
               <DropdownMenu>
                 <DropdownMenuTrigger
+                  disabled={recover.pending}
                   render={
                     <Button
                       type="button"
@@ -159,7 +163,7 @@ export function ReviewBar({
               type="button"
               size="sm"
               variant={view.next === "run-checks" ? "default" : "secondary"}
-              disabled={running}
+              disabled={running || recover.pending}
               onClick={() => onRun(unrun.map((line) => line.name))}
             >
               <Play data-icon="inline-start" aria-hidden />

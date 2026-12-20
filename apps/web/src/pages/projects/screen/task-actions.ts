@@ -26,6 +26,9 @@ const pendingContinueNonces = new Map<string, string>();
 function useRetryKeys() {
   const keys = useRef(new Map<string, string>());
   return {
+    peek(slot: string): string | undefined {
+      return keys.current.get(slot);
+    },
     obtain(slot: string, prefix: string): string {
       const key = keys.current.get(slot) ?? `${prefix}:${newClientId()}`;
       keys.current.set(slot, key);
@@ -137,6 +140,18 @@ export function useRunChecks(task: DevTaskDetail) {
         if (grant) await client.devWorkspace.plans.approve({ ...grant, taskId });
         for (const checkName of input.names) {
           const slot = `${candidateId}:${checkName}`;
+          const cached = keys.peek(slot);
+          if (
+            cached &&
+            input.checks.some(
+              (made) =>
+                made.operationKey === cached &&
+                made.status !== "queued" &&
+                made.status !== "running",
+            )
+          ) {
+            keys.release(slot);
+          }
           const operationKey = keys.obtain(slot, `check:${candidateId}:${checkName}`);
           await client.devWorkspace.checks.run({ taskId, candidateId, checkName, operationKey });
           keys.release(slot);
@@ -156,6 +171,7 @@ export function useRunChecks(task: DevTaskDetail) {
       taskId: task.id,
       candidateId,
       names,
+      checks: task.checks,
       grant: missing
         ? {
             ...missing,

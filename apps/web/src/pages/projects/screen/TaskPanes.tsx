@@ -6,7 +6,7 @@ import { TaskHeader } from "../task/TaskHeader";
 import { TaskTimeline } from "../task/TaskTimeline";
 import { checkLines, hasReview, mayRunChecks, taskView } from "../task/task-view";
 import { lastEventAt, timelineItems } from "../task/timeline";
-import { useApprovePlan, useRunChecks } from "./task-actions";
+import { useApprovePlan, useRecover, useRunChecks } from "./task-actions";
 import { useTaskThread } from "./use-task-thread";
 
 export type NarrowPane = "tasks" | "chat" | "review";
@@ -27,6 +27,7 @@ export function TaskPanes({
   const thread = useTaskThread(task, onTaskUpdated);
   const approval = useApprovePlan(task, thread.moved);
   const checks = useRunChecks(task);
+  const recover = useRecover(task);
   const composer = useRef<HTMLTextAreaElement>(null);
   const view = taskView(task, thread.snapshot?.run?.status ?? null);
   const quietSince =
@@ -46,7 +47,6 @@ export function TaskPanes({
         quietSince={quietSince}
         repositoryLabel={repositoryLabel}
       />
-      {/* The bar has its own row, so a narrow screen keeps it under whichever pane is showing. */}
       <div
         className={`grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] ${
           review ? "lg:grid-cols-[minmax(0,1fr)_400px] xl:grid-cols-[minmax(0,1fr)_460px]" : ""
@@ -67,7 +67,8 @@ export function TaskPanes({
               task={task}
               lines={lines}
               onRun={runnable ? (name) => checks.run([name]) : undefined}
-              running={checks.pending}
+              running={checks.pending || recover.pending}
+              recovering={recover.pending}
               onCommented={thread.moved}
               activeOnNarrow={activePane === "review"}
             />
@@ -77,6 +78,7 @@ export function TaskPanes({
               unrun={unrun}
               onRun={runnable ? checks.run : undefined}
               running={checks.pending}
+              recover={recover}
               composer={composer}
               onShowThread={onShowThread}
             />
