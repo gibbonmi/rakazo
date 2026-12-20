@@ -80,6 +80,26 @@ function taskScenario(phase: TaskPhase): PageScenario {
   );
 }
 
+function acceptedBranchScenario(state: "moved" | "gone"): PageScenario {
+  const { task, snapshot } = TASK_PHASE_FIXTURES.accepted;
+  const variant = {
+    ...task,
+    activeCandidate: { ...task.activeCandidate!, acceptedRefState: state },
+    candidates: [{ ...task.activeCandidate!, acceptedRefState: state }],
+  };
+  return projectsScreen(
+    `projects-task-accepted-${state}`,
+    `/app/projects/${variant.projectId}/tasks/${variant.id}`,
+    {
+      "devWorkspace/capabilities": sampleCapabilities,
+      "devWorkspace/projects/list": [sampleProject],
+      "devWorkspace/tasks/list": [summaryOf(variant)],
+      "devWorkspace/tasks/get": variant,
+      "threads/get": snapshot,
+    },
+  );
+}
+
 function setupScenario(id: `projects-setup-${SetupState}`): PageScenario {
   const { capabilities, projects } =
     SETUP_FIXTURES[id.slice("projects-setup-".length) as SetupState];
@@ -92,6 +112,8 @@ function setupScenario(id: `projects-setup-${SetupState}`): PageScenario {
 
 export const projectsScenarios: PageScenario[] = [
   ...TASK_PHASES.map(taskScenario),
+  acceptedBranchScenario("moved"),
+  acceptedBranchScenario("gone"),
   setupScenario("projects-setup-space-not-enabled"),
   setupScenario("projects-setup-no-workspace-roots"),
   setupScenario("projects-setup-no-repository"),

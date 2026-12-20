@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { Page, TestInfo } from "@playwright/test";
@@ -117,16 +117,46 @@ test("a first change goes from an empty app to the engineer's repository", async
   await expect(review(page).getByRole("img", { name: "Passed" })).toHaveCount(1);
   await capture(page, testInfo, "14-check-passed");
 
-  const download = page.waitForEvent("download");
-  await changeActions(page).getByRole("button", { name: "Download patch" }).click();
-  const patch = await readFile(await (await download).path(), "utf8");
-  await capture(page, testInfo, "15-patch-exported");
+  const accept = changeActions(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(accept).toBeEnabled();
+  await clickAndWaitForRpc(page, accept, "devWorkspace/candidates/accept");
 
-  const patchFile = testInfo.outputPath("first-change.patch");
-  await writeFile(patchFile, patch);
+  const branch = await git(
+    repository.path,
+    "for-each-ref",
+    "--format=%(refname:short)",
+    "refs/heads/rakazo",
+  );
+  expect(branch).toMatch(/^rakazo\/add-release-notes-[0-9a-f]{8}$/);
+  const commit = await git(repository.path, "rev-parse", branch);
+  await expect(page.locator("main header").getByText("Accepted", { exact: true })).toBeVisible();
+  await expect(changeActions(page).getByText(branch, { exact: true })).toBeVisible();
+  await expect(changeActions(page).getByText(commit.slice(0, 7), { exact: true })).toBeVisible();
+  await expect(
+    changeActions(page).getByRole("button", { name: "Copy git switch command", exact: true }),
+  ).toBeVisible();
+  await expect(
+    changeActions(page).getByRole("button", { name: "Undo", exact: true }),
+  ).toBeVisible();
+  await capture(page, testInfo, "15-accepted");
+
   expect(await git(repository.path, "status", "--porcelain")).toBe("");
-  await git(repository.path, "apply", patchFile);
-  expect(await readFile(path.join(repository.path, file), "utf8")).toBe(`${line}\n`);
+  expect(await git(repository.path, "branch", "--show-current")).toBe("main");
+  expect(await git(repository.path, "show", `${branch}:${file}`)).toBe(line);
+
+  await clickAndWaitForRpc(
+    page,
+    changeActions(page).getByRole("button", { name: "Undo", exact: true }),
+    "devWorkspace/candidates/undoAccept",
+  );
+  expect(await git(repository.path, "for-each-ref", "refs/heads/rakazo")).toBe("");
+  await expect(accept).toBeEnabled();
+
+  await clickAndWaitForRpc(page, accept, "devWorkspace/candidates/accept");
+  expect(
+    await git(repository.path, "for-each-ref", "--format=%(refname:short)", "refs/heads/rakazo"),
+  ).toBe(branch);
+  expect(await git(repository.path, "status", "--porcelain")).toBe("");
 });
 
 function review(page: Page) {

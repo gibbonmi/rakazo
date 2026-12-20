@@ -58,6 +58,27 @@ for (const theme of ["dark", "light"] as const) {
       expect(errors, scenario).toEqual([]);
     }
 
+    await open(page, "projects-task-accepted-moved", theme);
+    await expect(page.getByText("Branch moved since accept", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Copy git switch command", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-accepted-moved", theme);
+    expect(errors, "projects-task-accepted-moved").toEqual([]);
+
+    await open(page, "projects-task-accepted-gone", theme);
+    await expect(page.getByText("Branch removed from repository", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Copy git switch command", exact: true }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-accepted-gone", theme);
+    expect(errors, "projects-task-accepted-gone").toEqual([]);
+
     await open(page, "projects-task-verified", theme);
     await page.getByRole("button", { name: "Preferences", exact: true }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
@@ -79,6 +100,15 @@ for (const theme of ["dark", "light"] as const) {
     await page.getByRole("button", { name: "Tasks", exact: true }).click();
     await picture(page, testInfo, "projects-narrow-rail", theme);
     expect(errors, "projects-narrow-rail").toEqual([]);
+
+    await open(page, "projects-task-accepted", theme);
+    await expect(
+      page.getByRole("button", { name: "Copy git switch command", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-narrow-accepted", theme);
+    expect(errors, "projects-narrow-accepted").toEqual([]);
   });
 }
 
