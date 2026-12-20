@@ -23,7 +23,7 @@ function ChipRow({ label, children }: { label: ReactNode; children: ReactNode })
   );
 }
 
-function touches(rule: string, path: string): boolean {
+function matchesScopeHint(rule: string, path: string): boolean {
   const base = rule.replace(/^\.\//, "").replace(/\/?\**$/, "");
   return base === "" || base === "." || path === base || path.startsWith(`${base}/`);
 }
@@ -42,13 +42,18 @@ function PlanBody({
   const commands = plan.namedChecks.map((name) => {
     const check = task.project.checkCommands.find((configured) => configured.name === name);
     const run = task.checks
-      .filter((made) => made.checkName === name && made.candidateId === candidate?.id)
+      .filter(
+        (made) =>
+          made.checkName === name &&
+          made.candidateId === candidate?.id &&
+          Date.parse(made.createdAt) >= Date.parse(plan.createdAt),
+      )
       .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
       .at(-1);
     return { name, command: check ? commandLine(check) : name, run };
   });
   const written = (rule: string) =>
-    candidate?.changedFiles.some((file) => touches(rule, file.path));
+    candidate?.changedFiles.some((file) => matchesScopeHint(rule, file.path));
   return (
     <div className="space-y-3">
       <p className="text-body-sm break-words">{plan.summary}</p>

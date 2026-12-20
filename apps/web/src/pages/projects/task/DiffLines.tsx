@@ -1,14 +1,28 @@
 import type { DevCandidateFile } from "@rakazo/contracts";
 import { cn } from "@rakazo/ui-web";
-import { diffHunks } from "./diff-hunks";
+import { diffHunks, diffNotes } from "./diff-hunks";
 
 const SIGN = { add: "+", del: "−", context: " " } as const;
 const TINT = { add: "bg-success/10", del: "bg-destructive/10", context: "" } as const;
 
 export function DiffLines({ file }: { file: DevCandidateFile }) {
+  const hunks = diffHunks(file.patch);
+  if (hunks.length === 0) {
+    const notes = diffNotes(file.patch);
+    if (notes.length === 0) return null;
+    return (
+      <div className="px-3 py-1.5 font-mono text-caption leading-5 text-muted-foreground">
+        {notes.map((line, index) => (
+          <div key={`${index}:${line}`} className="break-all whitespace-pre-wrap">
+            {line}
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="font-mono text-caption">
-      {diffHunks(file.patch).map((hunk, index) => (
+      {hunks.map((hunk, index) => (
         <div key={hunk.header}>
           {index > 0 ? (
             <div className="bg-muted px-3 py-0.5 text-muted-foreground">{hunk.header}</div>
