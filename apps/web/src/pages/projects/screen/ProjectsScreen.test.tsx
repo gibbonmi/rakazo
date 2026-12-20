@@ -7,7 +7,7 @@ import { deferred, flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   now,
@@ -22,7 +22,11 @@ import {
   sampleTaskSummary,
   summaryOf,
 } from "../../../../e2e/fixtures/projects-fixtures";
-import { clearComposerDrafts } from "../../../lib/composer/composer-draft";
+import {
+  clearComposerDrafts,
+  composerBlocksRequiredReload,
+  composerHoldsUnsavedWork,
+} from "../../../lib/composer/composer-draft";
 import { ProjectsScreen } from "./ProjectsScreen";
 import { clearRefusals } from "./task-refusals";
 
@@ -205,7 +209,15 @@ function Page({ client, at, tracked }: { client: QueryClient; at: string; tracke
         <MemoryRouter initialEntries={[at]}>
           {tracked ? <Address /> : null}
           <Routes>
-            <Route path="/app" element={<p>Chats home</p>} />
+            <Route
+              path="/app"
+              element={
+                <div>
+                  <p>Chats home</p>
+                  <Link to="/app/projects/proj-1">Return to project</Link>
+                </div>
+              }
+            />
             <Route path="/app/projects" element={<ProjectsScreen />} />
             <Route path="/app/projects/:projectId" element={<ProjectsScreen />} />
             <Route path="/app/projects/:projectId/tasks/:taskId" element={<ProjectsScreen />} />
@@ -870,14 +882,273 @@ describe("The Projects frame", () => {
     expect([...made.values()]).toEqual(["Format counts"]);
   });
 
+  it("shows a refusal when you keep editing while a send is in flight, keeps the edited words, and clears the notice after a later edit", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<Response>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await describeChange("Format counts and totals");
+    await act(async () => answered.resolve(refusal("Repository is busy")));
+    await settle();
+    expect(describeBox()?.value).toBe("Format counts and totals");
+    expect(host.querySelector('[role="alert"]')?.textContent ?? "").toContain("Repository is busy");
+
+    await describeChange("Format counts and totals clearly");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(describeBox()?.value).toBe("Format counts and totals clearly");
+
+    serveCreate(startedTask({ title: "Format counts and totals clearly" }));
+    await send();
+    const [first, second] = sentTo("devWorkspace/tasks/create");
+    expect(second?.clientNonce).not.toBe(first?.clientNonce);
+    expect(address).toBe("/app/projects/proj-1/tasks/task-new");
+  });
+
+  it("shows a refusal and reuses the retry key when local storage is unavailable", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const blocked = () => {
+      throw new DOMException("Storage unavailable", "SecurityError");
+    };
+    const getSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+    const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+    const removeSpy = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(blocked);
+    try {
+      answer("devWorkspace/tasks/create", () =>
+        refusal("This repository is busy. Try again soon."),
+      );
+      await open("/app/projects/proj-1");
+      await describeChange("Format counts");
+      await send();
+      expect(describeBox()?.value).toBe("Format counts");
+      expect(host.querySelector('[role="alert"]')?.textContent ?? "").toContain(
+        "This repository is busy. Try again soon.",
+      );
+
+      await press(
+        all("a").find((link) => link.textContent?.includes("Back to chats")),
+        "link back to the chats",
+      );
+      await press(
+        all("a").find((link) => link.textContent?.includes("Return to project")),
+        "link back to the project",
+      );
+      expect(describeBox()?.value).toBe("Format counts");
+      expect(host.querySelector('[role="alert"]')?.textContent ?? "").toContain(
+        "This repository is busy. Try again soon.",
+      );
+
+      serveCreate(startedTask({}));
+      await send();
+      const [first, retry] = sentTo("devWorkspace/tasks/create");
+      expect(retry?.clientNonce).toBe(first?.clientNonce);
+      expect(address).toBe("/app/projects/proj-1/tasks/task-new");
+    } finally {
+      getSpy.mockRestore();
+      setSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
+  });
+
+  it("shows a tab's own refusal and preserves another tab's stored retry key when two tabs send in the same repository", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const answerA = deferred<Response>();
+    const answerB = deferred<Response>();
+    answer("devWorkspace/tasks/create", (input: Input) => {
+      if (input.initialPrompt === "Format counts") return answerA.promise;
+      return answerB.promise;
+    });
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    const tabB = await openTab("/app/projects/proj-1");
+    await describeChange("Fix rounding in receipts", tabB.host);
+    await send(tabB.host);
+
+    await act(async () => answerA.resolve(refusal("This repository is busy. Try again soon.")));
+    await settle();
+    expect(describeBox()?.value).toBe("Format counts");
+    expect(host.querySelector('[role="alert"]')?.textContent ?? "").toContain(
+      "This repository is busy. Try again soon.",
+    );
+    expect(tabB.host.querySelector('[role="alert"]')).toBeNull();
+
+    await tabB.reload();
+    expect(describeBox(tabB.host)?.value).toBe("Fix rounding in receipts");
+
+    const made = serveCreatePerKey();
+    await send(tabB.host);
+    await send();
+    const [firstA, firstB, retryB, retryA] = sentTo("devWorkspace/tasks/create");
+    expect(firstA?.clientNonce).not.toBe(firstB?.clientNonce);
+    expect(retryB?.clientNonce).toBe(firstB?.clientNonce);
+    expect(retryA?.clientNonce).toBe(firstA?.clientNonce);
+    expect([...made.values()]).toEqual(["Fix rounding in receipts", "Format counts"]);
+  });
+
+  it("opens the created task when you return from an existing task or chats before the send finishes", async () => {
+    const firstCreated = startedTask({ id: "task-from-task", title: "Format counts" });
+    const firstAnswer = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await firstAnswer.promise;
+      serveTasks(created, sampleTaskDetail);
+      return created;
+    });
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await openTask(sampleTaskDetail.title);
+    expect(address).toBe("/app/projects/proj-1/tasks/task-1");
+    await click("New task", repository("sample-repo"));
+    expect(address).toBe("/app/projects/proj-1");
+    expect(sendButton()).toBeUndefined();
+
+    await act(async () => firstAnswer.resolve(firstCreated));
+    await settle();
+    expect(address).toBe("/app/projects/proj-1/tasks/task-from-task");
+
+    const secondCreated = startedTask({ id: "task-from-chats", title: "Tidy headings" });
+    const secondAnswer = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await secondAnswer.promise;
+      serveTasks(created, firstCreated, sampleTaskDetail);
+      return created;
+    });
+    await click("New task", repository("sample-repo"));
+    await describeChange("Tidy headings");
+    await send();
+
+    await press(
+      all("a").find((link) => link.textContent?.includes("Back to chats")),
+      "link back to the chats",
+    );
+    expect(address).toBe("/app");
+    await press(
+      all("a").find((link) => link.textContent?.includes("Return to project")),
+      "link back to the project",
+    );
+    expect(address).toBe("/app/projects/proj-1");
+    expect(sendButton()).toBeUndefined();
+
+    await act(async () => secondAnswer.resolve(secondCreated));
+    await settle();
+    expect(address).toBe("/app/projects/proj-1/tasks/task-from-chats");
+  });
+
+  it("does not redirect, switch panes or steal focus when an earlier send finishes after you move elsewhere", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    const taskAnswer = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await taskAnswer.promise;
+      serveTasks(created, sampleTaskDetail);
+      return created;
+    });
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await openTask(sampleTaskDetail.title);
+    const threadComposer = composer()!;
+    threadComposer.focus();
+    await enterText("textarea[aria-label^='Message for']", "Working on task one");
+    const navigation = document.body.querySelector('nav[aria-label="Projects navigation"]')!;
+    await click("Review", navigation);
+    threadComposer.focus();
+
+    await act(async () => taskAnswer.resolve(startedTask({ id: "task-late" })));
+    await settle();
+    expect(address).toBe("/app/projects/proj-1/tasks/task-1");
+    expect(threadComposer.value).toBe("Working on task one");
+    expect(document.activeElement).toBe(threadComposer);
+    expect(
+      document.body.querySelector('[data-pane="review"]')?.getAttribute("data-pane-active"),
+    ).toBe("true");
+    expect(rail().textContent).toContain("Format counts");
+
+    const repoAnswer = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await repoAnswer.promise;
+      serveTasks(created, sampleTaskDetail);
+      return created;
+    });
+    await click("New task", repository("sample-repo"));
+    await describeChange("Second background task");
+    await send();
+
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    const secondBox = describeBox()!;
+    await describeChange("Typing in second repo");
+    secondBox.focus();
+    await act(async () =>
+      repoAnswer.resolve(startedTask({ id: "task-late-2", title: "Second background task" })),
+    );
+    await settle();
+    expect(address).toBe("/app/projects/proj-2");
+    expect(describeBox()).toBe(secondBox);
+    expect(secondBox.value).toBe("Typing in second repo");
+    expect(document.activeElement).toBe(secondBox);
+  });
+
+  it("blocks required update reloads while a first-run send is in flight, even after navigating away", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<Response>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    expect(composerBlocksRequiredReload()).toBe(false);
+    expect(composerHoldsUnsavedWork()).toBe(false);
+
+    await send();
+    expect(composerBlocksRequiredReload()).toBe(true);
+    expect(composerHoldsUnsavedWork()).toBe(true);
+
+    await press(
+      all("a").find((link) => link.textContent?.includes("Back to chats")),
+      "link back to the chats",
+    );
+    expect(composerBlocksRequiredReload()).toBe(true);
+    expect(composerHoldsUnsavedWork()).toBe(true);
+
+    await act(async () => answered.resolve(refusal("Repository is busy")));
+    await settle();
+    expect(composerBlocksRequiredReload()).toBe(false);
+    expect(composerHoldsUnsavedWork()).toBe(false);
+
+    await press(
+      all("a").find((link) => link.textContent?.includes("Return to project")),
+      "link back to the project",
+    );
+    const succeeded = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await succeeded.promise;
+      serveTasks(created);
+      return created;
+    });
+    await send();
+    expect(composerBlocksRequiredReload()).toBe(true);
+    await act(async () => succeeded.resolve(startedTask({})));
+    await settle();
+    expect(composerBlocksRequiredReload()).toBe(false);
+    expect(composerHoldsUnsavedWork()).toBe(false);
+  });
+
   it("shows how far a description is over the limit and holds Send until it fits", async () => {
     await open("/app/projects/proj-1");
     const box = await describeChange("x".repeat(20_003));
+    const error = document.getElementById(box.getAttribute("aria-describedby")!);
     expect(box.getAttribute("aria-invalid")).toBe("true");
-    expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toContain(
-      "3",
-    );
+    expect(error?.textContent).toContain("3");
+    expect(error?.getAttribute("role")).toBe("status");
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
     expect(sendButton()?.disabled).toBe(true);
+
+    await describeChange("x".repeat(20_002));
+    expect(error?.textContent).toContain("2");
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
 
     await describeChange("x".repeat(20_000));
     expect(box.getAttribute("aria-invalid")).toBeNull();

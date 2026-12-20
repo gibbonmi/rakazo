@@ -1,6 +1,5 @@
 import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
-import type { DevTaskDetail } from "@rakazo/contracts";
 import { thinkingLevelLabel } from "@rakazo/i18n/thinking-level";
 import { Field, FieldLabel, OptionSelect } from "@rakazo/ui-web";
 import { FolderGit2, GitBranch } from "lucide-react";
@@ -12,34 +11,30 @@ import { TaskComposer } from "../task/TaskComposer";
 
 export function FirstRun({
   repository,
-  hiddenToKeepSend,
   focusRequested,
   onFocused,
   lastUsedBotId,
-  onStarted,
 }: {
   repository: RailRepository;
-  hiddenToKeepSend: boolean;
   focusRequested: boolean;
   onFocused: () => void;
   lastUsedBotId: string | null;
-  onStarted: (task: DevTaskDetail) => void;
 }) {
   const { t } = useLingui();
-  const start = useStartTask({ repository, lastUsedBotId, onStarted });
+  const start = useStartTask({ repository, lastUsedBotId });
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (!hiddenToKeepSend) input.current?.focus();
-  }, [hiddenToKeepSend]);
+    input.current?.focus();
+  }, []);
   useEffect(() => {
-    if (hiddenToKeepSend || !focusRequested) return;
+    if (!focusRequested) return;
     input.current?.focus();
     onFocused();
-  }, [hiddenToKeepSend, focusRequested, onFocused]);
+  }, [focusRequested, onFocused]);
   const { label } = repository;
   const question = t`What should change in ${label}?`;
   return (
-    <div hidden={hiddenToKeepSend} className="m-auto w-full max-w-2xl space-y-3 p-4">
+    <div className="m-auto w-full max-w-2xl space-y-3 p-4">
       {start.botsError ? <Notice tone="error">{start.botsError}</Notice> : null}
       {start.refused ? <Notice tone="error">{start.refused}</Notice> : null}
       {start.noBot ? (

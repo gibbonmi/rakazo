@@ -1,11 +1,14 @@
+import type { DevTaskDetail } from "@rakazo/contracts";
 import { createKeyedListeners, newClientId } from "@rakazo/core";
-import type { QueryClient } from "@tanstack/react-query";
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { z } from "zod";
 import {
   COMPOSER_SUBMISSION_STORAGE_PREFIX,
+  composerDraftClearCount,
   readComposerDraft,
+  trackComposerSend,
   writeComposerDraft,
 } from "../../../lib/composer/composer-draft";
 import { readStoredString, writeStoredString } from "../../../lib/preferences/stored-preference";
@@ -13,10 +16,24 @@ import { selectedSpaceId } from "../../../lib/query/rpc";
 
 export type Sent = { text: string; botId: string; model: string | null; thinking: string | null };
 
-export type Submission = {
+type Submission = {
   sent: Sent;
-  key: string;
+  clientNonce: string;
   outcome: { state: "pending" } | { state: "refused"; reason: string } | { state: "done" };
+};
+
+type TabSubmission = {
+  sent: Sent;
+  clientNonce: string;
+  outcome:
+    | { state: "pending" }
+    | { state: "refused"; reason: string; dismissed: boolean }
+    | { state: "done" };
+};
+
+type StartedTask = {
+  repositoryKey: string;
+  created: DevTaskDetail;
 };
 
 const storedSubmission: z.ZodType<Submission> = z.object({
@@ -26,7 +43,7 @@ const storedSubmission: z.ZodType<Submission> = z.object({
     model: z.string().nullable(),
     thinking: z.string().nullable(),
   }),
-  key: z.string(),
+  clientNonce: z.string(),
   outcome: z.discriminatedUnion("state", [
     z.object({ state: z.literal("pending") }),
     z.object({ state: z.literal("refused"), reason: z.string() }),
@@ -34,12 +51,14 @@ const storedSubmission: z.ZodType<Submission> = z.object({
   ]),
 });
 
+const currentSpaceId = () => selectedSpaceId() ?? "";
+
 export const draftKeyOf = (repositoryKey: string) =>
-  `devTask:new:${selectedSpaceId() ?? ""}:${repositoryKey}`;
+  `devTask:new:${currentSpaceId()}:${repositoryKey}`;
 
 const storageKey = (draftKey: string) => `${COMPOSER_SUBMISSION_STORAGE_PREFIX}${draftKey}`;
 
-function parse(raw: string | null): Submission | null {
+function parseStored(raw: string | null): Submission | null {
   if (raw === null) return null;
   try {
     const parsed = storedSubmission.safeParse(JSON.parse(raw));
@@ -49,28 +68,32 @@ function parse(raw: string | null): Submission | null {
   }
 }
 
-const read = (draftKey: string) => parse(readStoredString(storageKey(draftKey)));
+const readStored = (draftKey: string) => parseStored(readStoredString(storageKey(draftKey)));
 
 const sameSent = (a: Sent, b: Sent) =>
   a.text === b.text && a.botId === b.botId && a.model === b.model && a.thinking === b.thinking;
 
-type Page = {
+type TabSends = {
+  clearCount: number;
   sending: Map<string, string>;
-  inFlight: ReadonlySet<string>;
+  records: Map<string, TabSubmission>;
   subscribe(listener: () => void): () => void;
   changed(): void;
   accepted: ReturnType<typeof createKeyedListeners<string>>;
+  started: ReturnType<typeof createKeyedListeners<StartedTask>>;
 };
 
-const pages = new WeakMap<QueryClient, Page>();
+const tabSends = new WeakMap<QueryClient, TabSends>();
 
-function pageOf(queryClient: QueryClient): Page {
-  let page = pages.get(queryClient);
-  if (!page) {
+function tabSendsOf(queryClient: QueryClient): TabSends {
+  let tab = tabSends.get(queryClient);
+  const clearCount = composerDraftClearCount();
+  if (!tab) {
     const listeners = new Set<() => void>();
-    const created: Page = {
+    tab = {
+      clearCount,
       sending: new Map(),
-      inFlight: new Set(),
+      records: new Map(),
       subscribe(listener) {
         listeners.add(listener);
         return () => {
@@ -78,70 +101,169 @@ function pageOf(queryClient: QueryClient): Page {
         };
       },
       changed() {
-        created.inFlight = new Set(created.sending.keys());
         for (const listener of listeners) listener();
       },
       accepted: createKeyedListeners<string>(),
+      started: createKeyedListeners<StartedTask>(),
     };
-    page = created;
-    pages.set(queryClient, page);
+    tabSends.set(queryClient, tab);
+  } else if (tab.clearCount !== clearCount) {
+    tab.clearCount = clearCount;
+    tab.sending.clear();
+    tab.records.clear();
   }
-  return page;
+  return tab;
 }
 
-async function submit<T>(
-  page: Page,
-  draftKey: string,
-  sent: Sent,
-  request: (key: string) => Promise<T>,
-  reasonOf: (error: unknown) => string,
-): Promise<T> {
-  const last = read(draftKey);
-  const key =
-    last && last.outcome.state !== "done" && sameSent(last.sent, sent)
-      ? last.key
+function refusedReason(tab: TabSends, draftKey: string, text: string): string | null {
+  const own = tab.records.get(draftKey);
+  if (own) {
+    return own.outcome.state === "refused" && !own.outcome.dismissed ? own.outcome.reason : null;
+  }
+  const stored = readStored(draftKey);
+  return stored?.outcome.state === "refused" && stored.sent.text === text
+    ? stored.outcome.reason
+    : null;
+}
+
+function dismissRefusal(tab: TabSends, draftKey: string, currentText: string): void {
+  const own = tab.records.get(draftKey);
+  if (own) {
+    if (own.outcome.state === "refused" && !own.outcome.dismissed) {
+      tab.records.set(draftKey, { ...own, outcome: { ...own.outcome, dismissed: true } });
+      tab.changed();
+    }
+    return;
+  }
+  const stored = readStored(draftKey);
+  if (stored?.outcome.state === "refused" && stored.sent.text === currentText) {
+    tab.records.set(draftKey, {
+      sent: stored.sent,
+      clientNonce: stored.clientNonce,
+      outcome: { state: "refused", reason: stored.outcome.reason, dismissed: true },
+    });
+    tab.changed();
+  }
+}
+
+async function submit({
+  queryClient,
+  spaceId,
+  repositoryKey,
+  draftKey,
+  sent,
+  request,
+  stale,
+  reasonOf,
+}: {
+  queryClient: QueryClient;
+  spaceId: string;
+  repositoryKey: string;
+  draftKey: string;
+  sent: Sent;
+  request: (clientNonce: string) => Promise<DevTaskDetail>;
+  stale: readonly QueryKey[];
+  reasonOf: (error: unknown) => string;
+}): Promise<DevTaskDetail | undefined> {
+  const tab = tabSendsOf(queryClient);
+  if (tab.sending.has(draftKey)) return undefined;
+  const startClearCount = composerDraftClearCount();
+  const previous = tab.records.get(draftKey) ?? readStored(draftKey);
+  const clientNonce =
+    previous && previous.outcome.state !== "done" && sameSent(previous.sent, sent)
+      ? previous.clientNonce
       : `task:${newClientId()}`;
-  const record = (outcome: Submission["outcome"]) =>
-    writeStoredString(storageKey(draftKey), JSON.stringify({ sent, key, outcome }));
-  const settle = (outcome: Submission["outcome"]) => {
-    if (read(draftKey)?.key === key) record(outcome);
+  const writeToStorage = (outcome: Submission["outcome"]) =>
+    writeStoredString(storageKey(draftKey), JSON.stringify({ sent, clientNonce, outcome }));
+  const settleStorage = (outcome: Submission["outcome"]) => {
+    if (readStored(draftKey)?.clientNonce === clientNonce) writeToStorage(outcome);
   };
-  record({ state: "pending" });
-  page.sending.set(draftKey, key);
-  page.changed();
+
+  tab.records.set(draftKey, { sent, clientNonce, outcome: { state: "pending" } });
+  writeToStorage({ state: "pending" });
+  tab.sending.set(draftKey, clientNonce);
+  const releaseReloadGuard = trackComposerSend();
+  tab.changed();
+
+  let created: DevTaskDetail | undefined;
   try {
-    const result = await request(key);
-    settle({ state: "done" });
+    const result = await request(clientNonce);
+    if (composerDraftClearCount() !== startClearCount) return undefined;
+    tab.records.set(draftKey, { sent, clientNonce, outcome: { state: "done" } });
+    settleStorage({ state: "done" });
     if (readComposerDraft(draftKey) === sent.text) writeComposerDraft(draftKey, "");
-    page.accepted.emit(draftKey, sent.text);
-    return result;
+    await Promise.allSettled(stale.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+    if (composerDraftClearCount() !== startClearCount) return undefined;
+    created = result;
   } catch (error) {
-    settle({ state: "refused", reason: reasonOf(error) });
+    if (composerDraftClearCount() === startClearCount) {
+      const reason = reasonOf(error);
+      tab.records.set(draftKey, {
+        sent,
+        clientNonce,
+        outcome: { state: "refused", reason, dismissed: false },
+      });
+      settleStorage({ state: "refused", reason });
+    }
     throw error;
   } finally {
-    if (page.sending.get(draftKey) === key) page.sending.delete(draftKey);
-    page.changed();
+    releaseReloadGuard();
+    if (tab.sending.get(draftKey) === clientNonce) tab.sending.delete(draftKey);
+    tab.changed();
   }
+
+  tab.accepted.emit(draftKey, sent.text);
+  tab.started.emit(spaceId, { repositoryKey, created });
+  return created;
 }
 
-export function useSubmission(draftKey: string, onAccepted: (text: string) => void) {
-  const page = pageOf(useQueryClient());
-  const raw = useSyncExternalStore(page.subscribe, () => readStoredString(storageKey(draftKey)));
-  const last = useMemo(() => parse(raw), [raw]);
-  const sending = useSyncExternalStore(page.subscribe, () => page.sending.has(draftKey));
-  useEffect(() => page.accepted.subscribe(draftKey, onAccepted), [page, draftKey, onAccepted]);
+export function useSubmission({
+  repositoryKey,
+  draftKey,
+  text,
+  onAccepted,
+}: {
+  repositoryKey: string;
+  draftKey: string;
+  text: string;
+  onAccepted: (text: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const tab = tabSendsOf(queryClient);
+  const spaceId = currentSpaceId();
+  const refused = useSyncExternalStore(tab.subscribe, () => refusedReason(tab, draftKey, text));
+  const sending = useSyncExternalStore(tab.subscribe, () => tab.sending.has(draftKey));
+  useEffect(() => tab.accepted.subscribe(draftKey, onAccepted), [tab, draftKey, onAccepted]);
   return {
-    last,
+    refused,
     sending,
-    submit: <T>(
+    dismissRefusal: (currentText: string) => dismissRefusal(tab, draftKey, currentText),
+    submit: (
       sent: Sent,
-      request: (key: string) => Promise<T>,
-      reasonOf: (e: unknown) => string,
-    ) => submit(page, draftKey, sent, request, reasonOf),
+      request: (clientNonce: string) => Promise<DevTaskDetail>,
+      stale: readonly QueryKey[],
+      reasonOf: (error: unknown) => string,
+    ) =>
+      submit({
+        queryClient,
+        spaceId,
+        repositoryKey,
+        draftKey,
+        sent,
+        request,
+        stale,
+        reasonOf,
+      }),
   };
 }
 
-export function useSendsInFlight(): ReadonlySet<string> {
-  const page = pageOf(useQueryClient());
-  return useSyncExternalStore(page.subscribe, () => page.inFlight);
+export function useTaskStarted(onStarted: (started: StartedTask) => void): void {
+  const tab = tabSendsOf(useQueryClient());
+  const spaceId = currentSpaceId();
+  const latest = useRef(onStarted);
+  latest.current = onStarted;
+  useEffect(
+    () => tab.started.subscribe(spaceId, (started) => latest.current(started)),
+    [tab, spaceId],
+  );
 }
