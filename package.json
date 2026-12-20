@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "packageManager": "pnpm@12.18.0",
   "engines": {
-    "node": "^24.24.0 || >=26.15.0"
+    "node": "^24.24.0 || >=26.15.1"
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
@@ -26,7 +26,7 @@
     "sandbox:boxd-snapshot": "tsx packages/adapters/src/providers/computer/boxd/build-boxd-snapshot.ts",
     "sandbox:novita-template": "tsx packages/adapters/src/providers/computer/novita/build-novita-template.ts",
     "sandbox:e2b-template": "tsx packages/adapters/src/providers/computer/e2b/build-e2b-template.ts",
-    "test": "node --test scripts/pnpm.test.mjs scripts/setup-worktree.test.mjs scripts/verify-web.test.mjs && vitest run",
+    "test": "node --test scripts/pnpm.test.mjs scripts/setup-worktree.test.mjs scripts/verify-web.test.mjs scripts/first-change/test-kit/*.test.mjs && vitest run",
     "test:compose-smoke": "bash infra/compose/run-smokes.sh",
     "test:integration": "tsx packages/testkit/src/cli/harness.ts --integration",
     "test:e2e": "tsx packages/testkit/src/cli/harness.ts --e2e",

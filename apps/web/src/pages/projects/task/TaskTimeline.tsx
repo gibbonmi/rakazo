@@ -238,6 +238,7 @@ export function TaskTimeline({
           disabled={view.turn === "closed"}
           chips={null}
           footer={null}
+          error={null}
           inputRef={composer}
           stop={
             view.turn === "agent" && view.phase !== "checking"
