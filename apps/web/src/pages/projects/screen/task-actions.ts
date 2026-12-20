@@ -1,15 +1,44 @@
 import { useLingui } from "@lingui/react/macro";
-import type { DevPlanRevision, DevTaskDetail } from "@rakazo/contracts";
+import type {
+  DevFeedbackSide,
+  DevPlanRevision,
+  DevRecoveryAction,
+  DevTaskDetail,
+} from "@rakazo/contracts";
 import { newClientId } from "@rakazo/core";
 import { useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
+import {
+  beginComposerDraftSubmission,
+  keepComposerRetryNonce,
+  readComposerRetryNonce,
+  settleComposerDraftSubmission,
+} from "../../../lib/composer/composer-draft";
 import { useSave, useSpaceQueries } from "../../../lib/query/query";
 import { spaceChanged } from "../../../lib/query/space-changes";
 import { errorText } from "../../../lib/query/user-error";
 import { planBeforeStartOver } from "../plan-state";
 import { approvalGrants } from "../task/plan-approval";
-import { setRefusal } from "./task-refusals";
+import { reviewRefusal, setRefusal } from "./task-refusals";
 
 const pendingContinueNonces = new Map<string, string>();
+
+function useRetryKeys() {
+  const keys = useRef(new Map<string, string>());
+  return {
+    peek(slot: string): string | undefined {
+      return keys.current.get(slot);
+    },
+    obtain(slot: string, prefix: string): string {
+      const key = keys.current.get(slot) ?? `${prefix}:${newClientId()}`;
+      keys.current.set(slot, key);
+      return key;
+    },
+    release(slot: string): void {
+      keys.current.delete(slot);
+    },
+  };
+}
 
 type PlanEdit = {
   summary: string;
@@ -96,5 +125,161 @@ export function useSavePlan(taskId: string, onSaved: () => void) {
     stale: [queries.devWorkspace.tasks.get.key(), queries.devWorkspace.tasks.list.key()],
     onSaved,
     failed: t`Could not save plan`,
+  });
+}
+
+export function useRunChecks(task: DevTaskDetail) {
+  const { t } = useLingui();
+  const queryClient = useQueryClient();
+  const keys = useRetryKeys();
+  const checks = useSave({
+    save: async (input: ReturnType<typeof submission>, client) => {
+      const { taskId, candidateId, grant } = input;
+      setRefusal(reviewRefusal(taskId), null);
+      try {
+        if (grant) await client.devWorkspace.plans.approve({ ...grant, taskId });
+        for (const checkName of input.names) {
+          const slot = `${candidateId}:${checkName}`;
+          const cached = keys.peek(slot);
+          if (
+            cached &&
+            input.checks.some(
+              (made) =>
+                made.operationKey === cached &&
+                made.status !== "queued" &&
+                made.status !== "running",
+            )
+          ) {
+            keys.release(slot);
+          }
+          const operationKey = keys.obtain(slot, `check:${candidateId}:${checkName}`);
+          await client.devWorkspace.checks.run({ taskId, candidateId, checkName, operationKey });
+          keys.release(slot);
+        }
+      } catch (error) {
+        setRefusal(reviewRefusal(taskId), errorText(error, t`Could not run check`));
+        throw error;
+      } finally {
+        await spaceChanged("projects", queryClient);
+      }
+    },
+  });
+
+  function submission(candidateId: string, names: string[]) {
+    const missing = approvalGrants(task).find((grant) => grant.operation === "workspace.check");
+    return {
+      taskId: task.id,
+      candidateId,
+      names,
+      checks: task.checks,
+      grant: missing
+        ? {
+            ...missing,
+            planVersion: task.activePlanVersion,
+            workspaceGeneration: task.workspaceGeneration,
+          }
+        : null,
+    };
+  }
+
+  return {
+    pending: checks.pending,
+    run: (names: string[]) => {
+      const candidateId = task.activeCandidate?.id;
+      if (candidateId) checks.run(submission(candidateId, names));
+    },
+  };
+}
+
+type LineComment = {
+  draftKey: string;
+  text: string;
+  taskId: string;
+  candidateId: string;
+  path: string;
+  side: DevFeedbackSide;
+  lineStart: number;
+  lineEnd: number;
+  selectedText: string;
+};
+
+export function useLineComment(
+  onSent: (draftKey: string) => void,
+  afterSend: () => Promise<unknown>,
+) {
+  const { t } = useLingui();
+  const queryClient = useQueryClient();
+  return useSave({
+    save: async ({ draftKey, text, ...line }: LineComment, client) => {
+      const clientNonce = readComposerRetryNonce(draftKey) ?? `feedback:${newClientId()}`;
+      const submission = beginComposerDraftSubmission(draftKey, text);
+      setRefusal(reviewRefusal(line.taskId), null);
+      try {
+        await client.devWorkspace.feedback.submit({
+          ...line,
+          comment: text.trim(),
+          sendToThread: true,
+          clientNonce,
+        });
+      } catch (error) {
+        settleComposerDraftSubmission(draftKey, submission, false);
+        keepComposerRetryNonce(draftKey, submission, clientNonce);
+        setRefusal(reviewRefusal(line.taskId), errorText(error, t`Could not send comment`));
+        throw error;
+      }
+      settleComposerDraftSubmission(draftKey, submission, true);
+      await spaceChanged("projects", queryClient);
+      await afterSend();
+    },
+    onSaved: (_, { draftKey }) => onSent(draftKey),
+  });
+}
+
+export function useRecover(task: DevTaskDetail) {
+  const { t } = useLingui();
+  const queryClient = useQueryClient();
+  const keys = useRetryKeys();
+  const recover = useSave({
+    save: async (input: ReturnType<typeof submission>, client) => {
+      const { slot, ...request } = input;
+      setRefusal(reviewRefusal(request.taskId), null);
+      try {
+        await client.devWorkspace.workspace.recover(request);
+        keys.release(slot);
+      } catch (error) {
+        const failed = t`Could not recover workspace`;
+        setRefusal(reviewRefusal(request.taskId), errorText(error, failed));
+        throw error;
+      } finally {
+        await spaceChanged("projects", queryClient);
+      }
+    },
+  });
+
+  function submission(action: DevRecoveryAction) {
+    const slot = `${task.id}:${task.version}:${task.workspaceGeneration}:${action}`;
+    return { slot, taskId: task.id, action, operationKey: keys.obtain(slot, `recover:${action}`) };
+  }
+
+  return {
+    pending: recover.pending,
+    run: (action: DevRecoveryAction) => recover.run(submission(action)),
+  };
+}
+
+export function useDownloadPatch(taskId: string) {
+  const { t } = useLingui();
+  return useSave({
+    save: async (candidateId: string, client) => {
+      const exported = await client.devWorkspace.candidates.exportPatch({ taskId, candidateId });
+      const blob = new Blob([exported.patchText], { type: "text/x-diff;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = exported.filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    },
+    failed: t`Could not download the patch`,
   });
 }

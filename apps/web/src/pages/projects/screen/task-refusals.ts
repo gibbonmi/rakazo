@@ -3,6 +3,10 @@ import { useSyncExternalStore } from "react";
 const refusals = new Map<string, string>();
 const listeners = new Set<() => void>();
 
+export function reviewRefusal(taskId: string): string {
+  return `review:${taskId}`;
+}
+
 export function setRefusal(taskId: string, reason: string | null): void {
   if (reason === null) refusals.delete(taskId);
   else refusals.set(taskId, reason);

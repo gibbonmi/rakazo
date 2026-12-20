@@ -1,5 +1,15 @@
-import type { DevTaskDetail, ProjectCheckCommand, RunStatus } from "@rakazo/contracts";
-import { approvedCurrentPlan, hasActiveGrant, planBeforeStartOver } from "../plan-state";
+import type {
+  DevTaskCheck,
+  DevTaskDetail,
+  ProjectCheckCommand,
+  RunStatus,
+} from "@rakazo/contracts";
+import {
+  approvedCurrentPlan,
+  hasActiveGrant,
+  latestPlanRevision,
+  planBeforeStartOver,
+} from "../plan-state";
 import type { TaskPhase } from "../task-phase";
 import { phaseOf, TASK_PHASE_TURN } from "../task-phase";
 
@@ -45,6 +55,48 @@ const NEXT: Record<TaskPhase, NextStep | null> = {
 export function commandLine(check: ProjectCheckCommand): string {
   const argv = check.command === "builtin" ? check.args : [check.command, ...check.args];
   return argv.join(" ");
+}
+
+export type CheckLine = { name: string; summary: string; run: DevTaskCheck | null };
+
+export function checkLines(task: DevTaskDetail): CheckLine[] {
+  const plan = latestPlanRevision(task);
+  if (!plan) return [];
+  return plan.namedChecks.map((name) => {
+    const configured = task.project.checkCommands.find((check) => check.name === name);
+    const run = task.checks
+      .filter(
+        (made) =>
+          made.checkName === name &&
+          made.candidateId === task.activeCandidate?.id &&
+          Date.parse(made.createdAt) >= Date.parse(plan.createdAt),
+      )
+      .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      .at(-1);
+    const summary = configured ? [configured.command, ...configured.args].join(" ") : name;
+    return { name, summary, run: run ?? null };
+  });
+}
+
+export function mayRunChecks(task: DevTaskDetail, view: TaskView): boolean {
+  const { driftDetected, interrupted } = task.reconciliation;
+  return (
+    view.turn === "you" &&
+    !driftDetected &&
+    !interrupted &&
+    task.activeCandidate !== null &&
+    approvedCurrentPlan(task) !== null
+  );
+}
+
+export function hasReview(task: DevTaskDetail): boolean {
+  const { driftDetected, interrupted } = task.reconciliation;
+  return (
+    latestPlanRevision(task) !== null ||
+    task.activeCandidate !== null ||
+    driftDetected ||
+    interrupted
+  );
 }
 
 function permissionOf(task: DevTaskDetail): Permission {

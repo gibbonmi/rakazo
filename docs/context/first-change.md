@@ -30,8 +30,9 @@ stated gap, not a parity failure.
 5. **Watch it work.** The [timeline](../../apps/web/src/pages/projects/task/TaskTimeline.tsx)
    lists each step, edit and check where it happened, and counts the seconds since anything arrived.
    It does not yet show a command's output while it runs.
-6. **See what changed and whether checks passed.** The diff and checks tabs in the
-   [workspace inspector](../../apps/web/src/pages/projects/TaskWorkspaceInspector.tsx), fed by the
+6. **See what changed and whether checks passed.** The
+   [review pane](../../apps/web/src/pages/projects/task/ReviewPane.tsx) beside the thread lists the
+   plan's checks, then the diff; a comment on a line asks for another attempt. Results come from the
    [checks service](../../packages/adapters/src/dev-workspace/workspace-checks-service.ts).
 7. **Accept, redo or undo.** What each one does to the repository and the thread is a working
    assumption, listed under [Working assumptions](#working-assumptions). None of the three is built.

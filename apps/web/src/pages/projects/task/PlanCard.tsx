@@ -9,7 +9,7 @@ import { IconAction } from "../IconAction";
 import { CheckMark } from "./CheckMark";
 import { Chip } from "./Chip";
 import { PlanForm } from "./PlanForm";
-import { commandLine } from "./task-view";
+import { checkLines, commandLine } from "./task-view";
 import type { TimelineItem } from "./timeline";
 
 type PlanItem = Extract<TimelineItem, { kind: "plan" }>;
@@ -39,17 +39,10 @@ function PlanBody({
 }) {
   const { t } = useLingui();
   const candidate = approved ? task.activeCandidate : null;
+  const lines = approved ? checkLines(task) : [];
   const commands = plan.namedChecks.map((name) => {
     const check = task.project.checkCommands.find((configured) => configured.name === name);
-    const run = task.checks
-      .filter(
-        (made) =>
-          made.checkName === name &&
-          made.candidateId === candidate?.id &&
-          Date.parse(made.createdAt) >= Date.parse(plan.createdAt),
-      )
-      .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
-      .at(-1);
+    const run = lines.find((line) => line.name === name)?.run;
     return { name, command: check ? commandLine(check) : name, run };
   });
   const written = (rule: string) =>

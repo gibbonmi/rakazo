@@ -98,33 +98,27 @@ test("a first change goes from an empty app to the engineer's repository", async
   );
   await expect(conversation(page).getByText(`Created ${file}. Ready for review.`)).toBeVisible();
   await expect(permissions.getByText(file, { exact: true })).toBeVisible();
-  await expect(inspector(page).getByRole("tab", { name: "Changes (1)" })).toBeVisible();
+  await expect(review(page).getByRole("region", { name: file })).toBeVisible();
   await capture(page, testInfo, "09-work-finished");
 
-  await inspector(page).getByRole("tab", { name: "Changes (1)" }).click();
-  await expect(inspector(page).getByRole("button", { name: line })).toBeVisible();
+  await expect(review(page).getByRole("button", { name: line })).toBeVisible();
   await capture(page, testInfo, "10-changes");
 
-  await inspector(page).getByRole("button", { name: line }).click();
-  await inspector(page).getByLabel("Line feedback comment").fill("Use a shorter line");
+  await review(page).getByRole("button", { name: line }).click();
+  await review(page).getByRole("textbox", { name: "Comment" }).fill("Use a shorter line");
   await capture(page, testInfo, "11-line-feedback");
-  await inspector(page).getByRole("button", { name: "Cancel", exact: true }).click();
+  await review(page).getByRole("button", { name: "Cancel", exact: true }).click();
 
-  await inspector(page).getByRole("tab", { name: "Checks" }).click();
-  await expect(inspector(page).getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+  const runChecks = changeActions(page).getByRole("button", { name: "Run checks", exact: true });
+  await expect(runChecks).toBeEnabled();
   await capture(page, testInfo, "12-checks-ready");
 
-  await clickAndWaitForRpc(
-    page,
-    inspector(page).getByRole("button", { name: "Run", exact: true }),
-    "devWorkspace/checks/run",
-  );
-  await expect(inspector(page).getByText("Passed", { exact: true })).toHaveCount(1);
+  await clickAndWaitForRpc(page, runChecks, "devWorkspace/checks/run");
+  await expect(review(page).getByRole("img", { name: "Passed" })).toHaveCount(1);
   await capture(page, testInfo, "14-check-passed");
 
-  await inspector(page).getByRole("tab", { name: "Changes (1)" }).click();
   const download = page.waitForEvent("download");
-  await inspector(page).getByRole("button", { name: "Export patch", exact: true }).click();
+  await changeActions(page).getByRole("button", { name: "Download patch" }).click();
   const patch = await readFile(await (await download).path(), "utf8");
   await capture(page, testInfo, "15-patch-exported");
 
@@ -135,8 +129,12 @@ test("a first change goes from an empty app to the engineer's repository", async
   expect(await readFile(path.join(repository.path, file), "utf8")).toBe(`${line}\n`);
 });
 
-function inspector(page: Page) {
-  return page.getByRole("complementary", { name: "Task workspace" });
+function review(page: Page) {
+  return page.getByRole("complementary", { name: "Review" });
+}
+
+function changeActions(page: Page) {
+  return page.getByRole("region", { name: "Change actions" });
 }
 
 function conversation(page: Page) {

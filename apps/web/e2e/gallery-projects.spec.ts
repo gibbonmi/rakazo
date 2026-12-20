@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import type { Page, TestInfo } from "@playwright/test";
 import { expect, test } from "@playwright/test";
+import { hasReview } from "../src/pages/projects/task/task-view";
 import type { TaskPhase } from "../src/pages/projects/task-phase";
 import { TASK_PHASE_TURN, TASK_PHASES } from "../src/pages/projects/task-phase";
 import type { SetupState } from "./fixtures/projects-fixtures";
@@ -9,8 +10,6 @@ import { now, SETUP_FIXTURES, TASK_PHASE_FIXTURES } from "./fixtures/projects-fi
 import { captureScreenshot } from "./helpers/helpers";
 
 test.use({ viewport: { width: 1440, height: 900 } });
-
-const OTHER_TABS = [{ id: "checks", name: "Checks" }] as const;
 
 const SETUP_TEXT: Record<SetupState, string> = {
   "space-not-enabled": "Development workspaces are disabled by this Space policy.",
@@ -33,25 +32,17 @@ for (const theme of ["dark", "light"] as const) {
       const scenario = `projects-task-${phase}`;
       await open(page, scenario, theme);
       await settledTask(page, phase);
-      const pictures = [await picture(page, testInfo, scenario, theme)];
+      const look = await picture(page, testInfo, scenario, theme);
       await writeFile(
         testInfo.outputPath(`${scenario}.json`),
         `${JSON.stringify({ waitingFor: TASK_PHASE_TURN[phase], ...(await visibleForm(page)) }, null, 2)}\n`,
       );
-      const tabs = TASK_PHASE_FIXTURES[phase].task.archivedAt ? [] : OTHER_TABS;
-      for (const { id, name } of tabs) {
-        const tab = inspector(page).getByRole("tab", { name });
-        await tab.click();
-        await expect(tab).toHaveAttribute("aria-selected", "true");
-        pictures.push(await picture(page, testInfo, `${scenario}-${id}`, theme));
-      }
-      const look = pictures.join(" ");
       looks.set(look, [...(looks.get(look) ?? []), phase]);
       expect(errors, scenario).toEqual([]);
     }
     expect(
       [...looks.values()].filter((phases) => phases.length > 1),
-      "task phases that look the same on every tab",
+      "task phases that look the same",
     ).toEqual([]);
 
     for (const state of Object.keys(SETUP_FIXTURES) as SetupState[]) {
@@ -103,7 +94,7 @@ async function settledTask(page: Page, phase: TaskPhase) {
     return;
   }
   await expect(selectedRow(page)).toBeVisible();
-  await expect(inspector(page).getByRole("tabpanel")).toBeVisible();
+  await expect(review(page)).toHaveCount(hasReview(task) ? 1 : 0);
   await expect(permissions(page)).toBeVisible();
   const last = snapshot.messages.at(-1)!.blocks.at(-1)!;
   if (last.kind === "text" || last.kind === "progress" || last.kind === "ask") {
@@ -128,21 +119,16 @@ async function picture(page: Page, testInfo: TestInfo, scenario: string, theme: 
 
 async function visibleForm(page: Page) {
   const header = page.locator("main header");
-  const panel = inspector(page).getByRole("tabpanel");
-  const shown = (await inspector(page).count()) > 0;
-  const tab = inspector(page).getByRole("tab", { selected: true });
+  const shown = (await selectedRow(page).count()) > 0;
   return {
     taskRow: shown ? await renderedText(selectedRow(page)) : null,
     headerBadges: await header.locator('[data-slot="badge"]').allInnerTexts(),
     headerButtons: await enabledButtons(header),
     permissions: shown ? await renderedText(permissions(page)) : null,
     conversationButtons: await enabledButtons(conversation(page)),
-    inspectorBadges: await inspector(page).locator('[data-slot="badge"]').allInnerTexts(),
-    openTab: shown ? await renderedText(tab) : null,
-    openTabButtons: await enabledButtons(panel),
-    warningButtons: await enabledButtons(
-      inspector(page).locator(':scope > div:not([data-slot="tabs"])'),
-    ),
+    reviewBadges: await review(page).locator('[data-slot="badge"]').allInnerTexts(),
+    reviewButtons: await enabledButtons(review(page)),
+    changeButtons: await enabledButtons(page.getByRole("region", { name: "Change actions" })),
   };
 }
 
@@ -177,6 +163,6 @@ function conversation(page: Page) {
   return page.getByRole("region", { name: "Task conversation" });
 }
 
-function inspector(page: Page) {
-  return page.getByRole("complementary", { name: "Task workspace" });
+function review(page: Page) {
+  return page.getByRole("complementary", { name: "Review" });
 }

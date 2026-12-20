@@ -167,10 +167,14 @@ describe("inferScript development tasks", () => {
         args: { path: "alpha.md", content: "alpha marker\n", summary: "Create alpha.md" },
       },
     ]);
-    const feedback =
-      "Review feedback on alpha.md (L1, add, candidate abcd1234):\n> alpha marker\n\nTighten it";
+    const feedback = "Review feedback on alpha.md (L1, add):\n> alpha marker\n\nTighten it";
     expect(inferScript(taskTurn(feedback, approvedPlan))).toEqual([
       { assistant: "Noted on alpha.md: Tighten it", complete: true },
+    ]);
+    const rangeFeedback =
+      "Review feedback on alpha.md (L1-L2, context):\n> alpha marker\n> second line\n\nKeep both short";
+    expect(inferScript(taskTurn(rangeFeedback, approvedPlan))).toEqual([
+      { assistant: "Noted on alpha.md: Keep both short", complete: true },
     ]);
   });
 });

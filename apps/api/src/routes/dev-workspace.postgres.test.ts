@@ -2045,9 +2045,88 @@ describePostgres(
       } as const;
       const feedback = await ownerClient.devWorkspace.feedback.submit(feedbackInput);
       expect(feedback.threadMessageId).toBeTruthy();
+      expect(feedback.candidateId).toBe(candidate1.id);
       const replayed = await ownerClient.devWorkspace.feedback.submit(feedbackInput);
       expect(replayed.id).toBe(feedback.id);
+      expect(replayed.candidateId).toBe(candidate1.id);
       expect(replayed.threadMessageId).toBe(feedback.threadMessageId);
+
+      const rangeLines = [
+        `  if (bytes >= 1024 ** 4) return \`\${bytes / 1024 ** 4} TB\`;`,
+        `  return \`\${bytes} B\`;`,
+      ];
+      const rangeFeedback = await ownerClient.devWorkspace.feedback.submit({
+        clientNonce: randomUUID(),
+        taskId: taskA.id,
+        candidateId: candidate1.id,
+        path: "src/formatter.mjs",
+        side: "context",
+        lineStart: 3,
+        lineEnd: 4,
+        selectedText: rangeLines.join("\n"),
+        comment: "Keep TB and B formatting aligned.",
+        sendToThread: true,
+      });
+      expect(rangeFeedback.candidateId).toBe(candidate1.id);
+      expect(rangeFeedback.threadMessageId).toBeTruthy();
+
+      const threadAfterFeedback = await ownerClient.threads.get({ devTaskId: taskA.id });
+      const textOfMessage = (messageId: string) =>
+        threadAfterFeedback.messages
+          .find((message) => message.id === messageId)
+          ?.blocks.filter((block) => block.kind === "text")
+          .map((block) => block.text)
+          .join("\n");
+      const singleLineText = textOfMessage(feedback.threadMessageId!);
+      expect(singleLineText).toBe(
+        "Review feedback on src/formatter.mjs (L2, add):\n> 1024 ** 5\n\nAlso add a PB unit test.",
+      );
+      expect(singleLineText).not.toContain(candidate1.id);
+      expect(singleLineText).not.toContain(candidate1.id.slice(0, 8));
+      expect(
+        threadAfterFeedback.messages.filter((message) =>
+          message.blocks.some(
+            (block) => block.kind === "text" && block.text.includes("Also add a PB unit test."),
+          ),
+        ),
+      ).toHaveLength(1);
+
+      const rangeText = textOfMessage(rangeFeedback.threadMessageId!);
+      expect(rangeText).toBe(
+        [
+          "Review feedback on src/formatter.mjs (L3-L4, context):",
+          `> ${rangeLines[0]}`,
+          `> ${rangeLines[1]}`,
+          "",
+          "Keep TB and B formatting aligned.",
+        ].join("\n"),
+      );
+      expect(rangeText).not.toContain(candidate1.id);
+      expect(rangeText).not.toContain(candidate1.id.slice(0, 8));
+
+      const detailAfterFeedback = await ownerClient.devWorkspace.tasks.get({ taskId: taskA.id });
+      expect(detailAfterFeedback.feedback).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: feedback.id,
+            candidateId: candidate1.id,
+            threadMessageId: feedback.threadMessageId,
+            path: "src/formatter.mjs",
+            side: "add",
+            lineStart: 2,
+            lineEnd: 2,
+          }),
+          expect.objectContaining({
+            id: rangeFeedback.id,
+            candidateId: candidate1.id,
+            threadMessageId: rangeFeedback.threadMessageId,
+            path: "src/formatter.mjs",
+            side: "context",
+            lineStart: 3,
+            lineEnd: 4,
+          }),
+        ]),
+      );
 
       await expect(
         ownerClient.devWorkspace.feedback.submit({

@@ -24,6 +24,7 @@ import { ProjectPreferences } from "../rail/ProjectPreferences";
 import { ProjectsRail } from "../rail/ProjectsRail";
 import type { RailRepository } from "../rail/rail-model";
 import { railRepositories, setupLines } from "../rail/rail-model";
+import { hasReview } from "../task/task-view";
 import type { NarrowPane } from "./TaskPanes";
 import { TaskPanes } from "./TaskPanes";
 import type { Destination } from "./use-place";
@@ -166,7 +167,7 @@ export function ProjectsScreen() {
   const offered: Record<NarrowPane, boolean> = {
     tasks: repositories.length > 0 || setup.length > 0,
     chat: true,
-    review: Boolean(detail),
+    review: Boolean(detail && hasReview(detail)),
   };
   const pane = offered[activePane] ? activePane : "chat";
 
@@ -248,6 +249,7 @@ export function ProjectsScreen() {
         repositoryLabel={repositoryLabel}
         activePane={pane}
         onTaskUpdated={data.refresh}
+        onShowThread={() => setActivePane("chat")}
       />
     );
   }
