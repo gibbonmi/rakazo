@@ -27,7 +27,7 @@ import {
   resolveBaseCommit,
   taskStateDirectory,
 } from "./workspace-git.js";
-import { resolveAuthorizedRepository } from "./workspace-security.js";
+import { resolveAuthorizedRepository, resolveProjectRepository } from "./workspace-security.js";
 import type { DevWorkspaceDeps, WorkspaceActor } from "./workspace-service-shared.js";
 import {
   assertAuthorizedDevTask,
@@ -523,10 +523,7 @@ export async function createDevTask(
     where: { id: input.projectId, spaceId: actor.spaceId, archivedAt: null },
   });
   if (!project) throw new IsolationError();
-  const repo = await resolveAuthorizedRepository(
-    deps.config.authorizedRoots,
-    project.repositoryKey,
-  );
+  const repo = await resolveProjectRepository(deps.config.authorizedRoots, project);
   const botAccessible = await canViewBot(deps.prisma, actor, input.botId);
   if (!botAccessible) throw new IsolationError();
   const bot = await deps.prisma.bot.findFirst({

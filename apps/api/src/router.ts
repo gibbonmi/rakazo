@@ -211,6 +211,7 @@ export interface RouterDeps {
     /** Labs features this deployment turns on for every account. */
     deploymentLabs?: LabFeature[];
     workspaceRoots?: string[];
+    workspaceRootsBySpace?: ReadonlyMap<string, readonly string[]>;
     workspaceStateDir?: string;
     /** Optional local Docker image for isolated repository checks (disabled when unset). */
     workspaceCheckImage?: string;
@@ -302,6 +303,7 @@ export function routerEnv(env: AppEnv): RouterDeps["env"] {
     publishedInboundOrigin: env.publishedInboundOrigin,
     deploymentLabs: env.deploymentLabs,
     workspaceRoots: env.workspaceRoots,
+    workspaceRootsBySpace: env.workspaceRootsBySpace,
     workspaceStateDir: env.workspaceStateDir,
     workspaceCheckImage: env.workspaceCheckImage,
     deploymentVoice: env.deploymentVoice,

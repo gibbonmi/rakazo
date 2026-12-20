@@ -12,6 +12,7 @@ import {
   listAuthorizedRepositories,
   resolveAuthorizedProjectChecks,
   resolveAuthorizedRepository,
+  resolveProjectRepository,
 } from "./workspace-security.js";
 import type { DevWorkspaceDeps, WorkspaceActor } from "./workspace-service-shared.js";
 import {
@@ -169,10 +170,7 @@ export async function updateDevProject(
   });
   if (!existing) throw new IsolationError();
   if (existing.createdByUserId !== actor.userId) await requireSpaceOwner(deps.prisma, actor);
-  const repo = await resolveAuthorizedRepository(
-    deps.config.authorizedRoots,
-    existing.repositoryKey,
-  );
+  const repo = await resolveProjectRepository(deps.config.authorizedRoots, existing);
   const requestedBaseRef = input.defaultBaseRef?.trim();
   const baseRefChanged = Boolean(requestedBaseRef && requestedBaseRef !== existing.defaultBaseRef);
   const nextBaseRef = baseRefChanged ? requestedBaseRef! : existing.defaultBaseRef;
@@ -213,7 +211,7 @@ export async function promoteProjectPreference(
   });
   if (!existing) throw new IsolationError();
   if (existing.createdByUserId !== actor.userId) await requireSpaceOwner(deps.prisma, actor);
-  await resolveAuthorizedRepository(deps.config.authorizedRoots, existing.repositoryKey);
+  await resolveProjectRepository(deps.config.authorizedRoots, existing);
   if (input.sourceTaskId) {
     const task = await assertAuthorizedDevTask(deps, actor, input.sourceTaskId, {
       authorizedRoots: deps.config.authorizedRoots,

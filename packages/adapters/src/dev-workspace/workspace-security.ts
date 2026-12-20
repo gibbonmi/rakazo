@@ -200,6 +200,56 @@ export function parseWorkspaceRootsFromEnv(rawValue: string | undefined): string
   return resolved;
 }
 
+const ROOTS_BY_SPACE_ENV = "RAKAZO_WORKSPACE_ROOTS_BY_SPACE";
+
+/**
+ * A JSON object from Space ID to the Git checkouts that Space uses in place of
+ * RAKAZO_WORKSPACE_ROOTS. Each entry must be a checkout, never a folder of them, so a Space sees
+ * exactly the repositories listed. Anything else stops startup rather than widen or guess access.
+ */
+export function parseWorkspaceRootsBySpaceFromEnv(
+  rawValue: string | undefined,
+): ReadonlyMap<string, readonly string[]> {
+  const rootsBySpace = new Map<string, string[]>();
+  if (!rawValue?.trim()) return rootsBySpace;
+  const expectedShape = `${ROOTS_BY_SPACE_ENV} must be a JSON object from Space ID to an array of absolute Git checkout paths`;
+  let json: unknown;
+  try {
+    json = JSON.parse(rawValue);
+  } catch {
+    throw new Error(expectedShape);
+  }
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
+    throw new Error(expectedShape);
+  }
+  for (const [spaceId, checkoutPaths] of Object.entries(json)) {
+    if (!spaceId.trim() || !Array.isArray(checkoutPaths)) throw new Error(expectedShape);
+    const canonicalCheckouts: string[] = [];
+    for (const checkoutPath of checkoutPaths) {
+      if (typeof checkoutPath !== "string" || !path.isAbsolute(checkoutPath)) {
+        throw new Error(expectedShape);
+      }
+      const canonicalCheckout = existsSync(checkoutPath) ? realpathSync(checkoutPath) : null;
+      if (!canonicalCheckout || !isGitRepositoryDir(canonicalCheckout)) {
+        throw new Error(`${ROOTS_BY_SPACE_ENV}: ${checkoutPath} is not a Git checkout`);
+      }
+      if (!canonicalCheckouts.includes(canonicalCheckout))
+        canonicalCheckouts.push(canonicalCheckout);
+    }
+    rootsBySpace.set(spaceId, canonicalCheckouts);
+  }
+  return rootsBySpace;
+}
+
+/** The roots a Space may use: its own list when the operator gave one, else the shared list. */
+export function workspaceRootsForSpace(
+  spaceId: string,
+  sharedRoots: readonly string[],
+  rootsBySpace: ReadonlyMap<string, readonly string[]> | undefined,
+): readonly string[] {
+  return rootsBySpace?.get(spaceId) ?? sharedRoots;
+}
+
 export function isSensitiveRelativePath(relativePath: string): boolean {
   const normalized = relativePath.replace(/\\/g, "/");
   const segments = normalized.split("/").filter(Boolean);
@@ -696,4 +746,20 @@ export async function resolveAuthorizedRepository(
     );
   }
   return match;
+}
+
+/** A saved project's repository, refused when its key now names a different checkout. */
+export async function resolveProjectRepository(
+  roots: readonly string[],
+  project: { repositoryKey: string; repositoryPath: string },
+  options: { signal?: AbortSignal } = {},
+): Promise<AuthorizedRepository & { canonicalPath: string }> {
+  const repo = await resolveAuthorizedRepository(roots, project.repositoryKey, options);
+  if (repo.canonicalPath !== project.repositoryPath) {
+    throw new ClientError(
+      "FORBIDDEN",
+      `Repository "${project.repositoryKey}" no longer resolves to its authorized path.`,
+    );
+  }
+  return repo;
 }

@@ -20,6 +20,7 @@ import {
   readWorkspaceFile,
   searchWorkspaceFiles,
 } from "../../dev-workspace/workspace-git.js";
+import { workspaceRootsForSpace } from "../../dev-workspace/workspace-security.js";
 import {
   applyApprovedTaskEdit,
   assertAuthorizedDevTask,
@@ -83,7 +84,7 @@ const RunCheckArgsSchema = z.object({
 });
 
 function workspaceDepsFromRun(ctx: RunContext) {
-  const config = ctx.deps.devWorkspace ?? {
+  const { authorizedRootsBySpace, ...config } = ctx.deps.devWorkspace ?? {
     authorizedRoots: [],
     stateDir: workspaceStateDir(ctx.deps.dataDir ?? process.cwd()),
   };
@@ -91,7 +92,14 @@ function workspaceDepsFromRun(ctx: RunContext) {
     prisma: ctx.deps.prisma,
     events: ctx.deps.events,
     jobs: ctx.deps.jobs,
-    config,
+    config: {
+      ...config,
+      authorizedRoots: workspaceRootsForSpace(
+        ctx.run.spaceId,
+        config.authorizedRoots,
+        authorizedRootsBySpace,
+      ),
+    },
   };
 }
 

@@ -18,6 +18,7 @@ import {
   normalizeCheckRunnerImage,
   openAiCompatAllowPublicHosts,
   parseMcpOAuthDefaultClients,
+  parseWorkspaceRootsBySpaceFromEnv,
   parseWorkspaceRootsFromEnv,
   resolveCloudAgentProvider,
   resolveDeploymentModel,
@@ -108,6 +109,8 @@ export interface AppEnv extends MessagingEnvironmentValues {
   dataDir: string;
   /** Server-authorized local Git repository roots for the Hybrid development workspace. */
   workspaceRoots: string[];
+  /** Spaces that use their own Git checkouts in place of `workspaceRoots`, keyed by Space ID. */
+  workspaceRootsBySpace: ReadonlyMap<string, readonly string[]>;
   /** Directory where per-task isolated Git worktrees are materialized. */
   workspaceStateDir: string;
   /** Optional local Docker image for isolated repository checks (disabled when unset). */
@@ -407,6 +410,9 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     contentEncryption: resolveContentEncryption(source),
     dataDir: source.DATA_DIR ?? "./data",
     workspaceRoots: parseWorkspaceRootsFromEnv(source.RAKAZO_WORKSPACE_ROOTS),
+    workspaceRootsBySpace: parseWorkspaceRootsBySpaceFromEnv(
+      source.RAKAZO_WORKSPACE_ROOTS_BY_SPACE,
+    ),
     workspaceStateDir: workspaceStateDir(
       source.DATA_DIR ?? "./data",
       optional(source.RAKAZO_WORKSPACE_STATE_DIR),

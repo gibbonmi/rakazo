@@ -41,7 +41,7 @@ import {
 } from "@rakazo/db";
 import * as z from "zod";
 import { interruptChecksLeftByEarlierWriter } from "./workspace-check-recovery.js";
-import { resolveAuthorizedRepository } from "./workspace-security.js";
+import { resolveProjectRepository } from "./workspace-security.js";
 import { taskWriterLeaseKey } from "./workspace-task-writer.js";
 
 export type WorkspaceActor = Pick<Actor, "spaceId" | "userId">;
@@ -488,17 +488,9 @@ export async function assertAuthorizedDevTask(
     );
   }
   try {
-    const authorizedRepo = await resolveAuthorizedRepository(
-      options.authorizedRoots,
-      task.project.repositoryKey,
-      { signal: options.signal },
-    );
-    if (authorizedRepo.canonicalPath !== task.project.repositoryPath) {
-      throw new ClientError(
-        "FORBIDDEN",
-        `Repository "${task.project.repositoryKey}" no longer resolves to its authorized path.`,
-      );
-    }
+    await resolveProjectRepository(options.authorizedRoots, task.project, {
+      signal: options.signal,
+    });
   } catch (error) {
     if (options.signal?.aborted) throw error;
     await withdrawGrantsOnRefusal(

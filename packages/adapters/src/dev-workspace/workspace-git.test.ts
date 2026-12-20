@@ -34,11 +34,15 @@ import {
   detectAuthorizedChecksAtCommit,
   listAuthorizedRepositories,
   matchesWriteScope,
+  parseWorkspaceRootsBySpaceFromEnv,
+  parseWorkspaceRootsFromEnv,
   resolveAuthorizedProjectChecks,
   resolveAuthorizedRepository,
+  resolveProjectRepository,
   resolveSavedProjectCheckAtCommit,
   safeGitEnv,
   validateProjectCheckCommand,
+  workspaceRootsForSpace,
 } from "./workspace-security.js";
 
 const tempDirs: string[] = [];
@@ -657,6 +661,62 @@ describe("dev-workspace security and real git operations", () => {
       }
     } finally {
       await removeTaskWorktree(rakazoRoot, worktreePath);
+    }
+  });
+});
+
+describe("Space workspace roots", () => {
+  it("gives a listed Space only its own checkouts and leaves other Spaces on the shared roots", async () => {
+    const sharedDir = makeTempDir("rakazo-shared-");
+    const spaceDir = makeTempDir("rakazo-space-");
+    const { repoPath: sharedApp } = createSampleGitRepo(sharedDir, "app");
+    const { repoPath: spaceApp } = createSampleGitRepo(spaceDir, "app");
+    const { repoPath: spaceDocs } = createSampleGitRepo(spaceDir, "docs");
+    createSampleGitRepo(spaceDir, "unlisted");
+    const sharedRoots = parseWorkspaceRootsFromEnv(sharedApp);
+    const rootsBySpace = parseWorkspaceRootsBySpaceFromEnv(
+      JSON.stringify({ "space-scoped": [spaceApp, spaceDocs, spaceApp], "space-none": [] }),
+    );
+    const scopedRoots = workspaceRootsForSpace("space-scoped", sharedRoots, rootsBySpace);
+    const otherRoots = workspaceRootsForSpace("space-other", sharedRoots, rootsBySpace);
+
+    const scopedRepositories = await listAuthorizedRepositories(scopedRoots);
+    expect(scopedRepositories.map((repo) => [repo.repositoryKey, repo.canonicalPath])).toEqual([
+      ["app", spaceApp],
+      ["docs", spaceDocs],
+    ]);
+    const otherRepositories = await listAuthorizedRepositories(otherRoots);
+    expect(otherRepositories.map((repo) => [repo.repositoryKey, repo.canonicalPath])).toEqual([
+      ["app", sharedApp],
+    ]);
+    expect(workspaceRootsForSpace("space-none", sharedRoots, rootsBySpace)).toEqual([]);
+    expect(workspaceRootsForSpace("space-other", sharedRoots, undefined)).toEqual([sharedApp]);
+
+    // The same key names a different checkout in each Space, so a saved project never follows it.
+    const sharedProject = { repositoryKey: "app", repositoryPath: sharedApp };
+    await expect(resolveProjectRepository(otherRoots, sharedProject)).resolves.toMatchObject({
+      canonicalPath: sharedApp,
+    });
+    await expect(resolveProjectRepository(scopedRoots, sharedProject)).rejects.toThrow(
+      /no longer resolves to its authorized path/,
+    );
+  });
+
+  it("stops on a per-Space setting that is malformed or names anything but a Git checkout", () => {
+    const parentDir = makeTempDir("rakazo-parent-");
+    createSampleGitRepo(parentDir, "app");
+    expect(parseWorkspaceRootsBySpaceFromEnv(" ").size).toBe(0);
+    for (const rawValue of [
+      "not json",
+      "[]",
+      JSON.stringify({ "space-a": "/srv/app" }),
+      JSON.stringify({ "space-a": ["relative/app"] }),
+      JSON.stringify({ "space-a": [parentDir] }),
+      JSON.stringify({ "space-a": [path.join(parentDir, "missing")] }),
+    ]) {
+      expect(() => parseWorkspaceRootsBySpaceFromEnv(rawValue)).toThrow(
+        /RAKAZO_WORKSPACE_ROOTS_BY_SPACE/,
+      );
     }
   });
 });
