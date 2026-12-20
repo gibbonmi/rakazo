@@ -52,7 +52,6 @@ const AcceptReceiptSchema = z.object({
 type AcceptReceipt = z.infer<typeof AcceptReceiptSchema>;
 const AcceptReceiptsSchema = z.record(z.string(), AcceptReceiptSchema);
 
-// Apart from the recovery receipts, so a previous release never meets an action it does not know.
 function acceptReceiptsPath(stateDir: string, spaceId: string, taskId: string): string {
   return path.join(taskStateDirectory(stateDir, spaceId, taskId), ".accept-ops.json");
 }

@@ -99,12 +99,6 @@ function writeRegularFileBytesNoFollow(
   }
 }
 
-/**
- * Git 2.54 and later run config hooks whatever core.hooksPath says. A hook a conditional include
- * adds only elsewhere is not seen here; on Git 2.55 and later safeGitArgs's per-event switches stop
- * it unless a hook uses invalid UTF-8 or `.parallel`. Non-UTF-8 hook names are refused because
- * Node cannot place raw bytes in environment variables.
- */
 export async function gitEnvWithoutConfigHooks(
   repoOrWorktreePath: string,
   extraEnv: Record<string, string> | undefined,

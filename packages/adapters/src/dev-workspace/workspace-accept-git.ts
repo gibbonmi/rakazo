@@ -513,7 +513,6 @@ async function withPreparedRefTransaction(
     throw error;
   }
 
-  // The database write committed while Git held the ref lock, so commit Git without checking the lease signal.
   const commitTimer = setTimeout(() => killChild(child), REF_TX_TIMEOUT_MS);
   commitTimer.unref();
   try {
