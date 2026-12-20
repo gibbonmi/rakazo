@@ -45,7 +45,6 @@ export function TaskPanes({
   const review = hasReview(task);
   const lines = checkLines(task);
   const runnable = mayRunChecks(task, view);
-  const unrun = lines.filter((line) => !line.run || line.run.status === "interrupted");
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -83,7 +82,7 @@ export function TaskPanes({
             <ReviewBar
               task={task}
               view={view}
-              unrun={unrun}
+              lines={lines}
               onRun={runnable ? checks.run : undefined}
               running={checks.pending}
               recover={recover}

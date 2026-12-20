@@ -2715,6 +2715,22 @@ describe("Accepting, redoing, and undoing a change", () => {
   const actionsBar = () => document.body.querySelector('[aria-label="Change actions"]')!;
   const header = () => document.body.querySelector("main header")!;
 
+  it("describes the scope of the current check receipt before accepting", async () => {
+    const run = verifiedTask.checks[0]!;
+    let current = {
+      ...verifiedTask,
+      checks: [{ ...run, commandSummary: "builtin patch-whitespace" }],
+    };
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    await open();
+    expect(actionsBar().textContent).toContain("Only whitespace was checked");
+    current = { ...current, checks: [run] };
+    await signal("projects");
+    expect(actionsBar().textContent).not.toContain("Only whitespace was checked");
+    expect(actionsBar().textContent).toContain("Verify the requested behavior");
+  });
+
   it("holds pending without optimistic false success, then shows the real branch, commit, and safe copy command", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -3491,6 +3507,7 @@ describe("Accepting, redoing, and undoing a change", () => {
     serveTasks(noChecks);
     await open();
 
+    expect(actionsBar().textContent).toContain("No checks in this plan");
     const redoButton = control("Redo", actionsBar()) as HTMLButtonElement;
     expect(redoButton).toBeTruthy();
     expect(redoButton.getAttribute("aria-haspopup")).toBe("menu");

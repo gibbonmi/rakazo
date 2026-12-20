@@ -93,7 +93,7 @@ test("a first change goes from an empty app to the engineer's repository", async
 
   await clickAndWaitForRpc(
     page,
-    plan.getByRole("button", { name: "Approve", exact: true }),
+    plan.getByRole("button", { name: "Approve plan", exact: true }),
     "threads/send",
   );
   await expect(conversation(page).getByText(`Created ${file}. Ready for review.`)).toBeVisible();
@@ -117,8 +117,12 @@ test("a first change goes from an empty app to the engineer's repository", async
   await expect(review(page).getByRole("img", { name: "Passed" })).toHaveCount(1);
   await capture(page, testInfo, "14-check-passed");
 
-  const accept = changeActions(page).getByRole("button", { name: "Accept", exact: true });
+  const accept = changeActions(page).getByRole("button", {
+    name: "Accept on new branch",
+    exact: true,
+  });
   await expect(accept).toBeEnabled();
+  await expect(accept).toHaveAccessibleDescription(/Only whitespace was checked/);
   await clickAndWaitForRpc(page, accept, "devWorkspace/candidates/accept");
 
   const branch = await git(

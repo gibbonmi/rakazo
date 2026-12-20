@@ -93,7 +93,7 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
     await expect(review(page).getByRole("region", { name: task.file })).toHaveCount(0);
     await clickAndWaitForRpc(
       page,
-      planCard(page).getByRole("button", { name: "Approve", exact: true }),
+      planCard(page).getByRole("button", { name: "Approve plan", exact: true }),
       "threads/send",
     );
     await expect(review(page).getByRole("button", { name: task.line })).toBeVisible();
@@ -137,7 +137,7 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
   const actions = page.getByRole("region", { name: "Change actions" });
   await clickAndWaitForRpc(
     page,
-    actions.getByRole("button", { name: "Accept", exact: true }),
+    actions.getByRole("button", { name: "Accept on new branch", exact: true }),
     "devWorkspace/candidates/accept",
   );
   const acceptedBranch = await git(
@@ -164,7 +164,9 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
     "devWorkspace/candidates/undoAccept",
   );
   expect(await git(repository.path, "for-each-ref", "refs/heads/rakazo")).toBe("");
-  await expect(actions.getByRole("button", { name: "Accept", exact: true })).toBeEnabled();
+  await expect(
+    actions.getByRole("button", { name: "Accept on new branch", exact: true }),
+  ).toBeEnabled();
 
   expect(await git(repository.path, "status", "--porcelain")).toBe("");
   expect(await git(repository.path, "rev-parse", "HEAD")).toBe(repository.head);

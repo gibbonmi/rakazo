@@ -94,7 +94,9 @@ for (const theme of ["dark", "light"] as const) {
     expect(errors, "projects-task-accepted-leftover").toEqual([]);
 
     await open(page, "projects-task-changed-no-checks", theme);
-    await expect(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Accept on new branch", exact: true }),
+    ).toBeVisible();
     await expect(page.getByRole("button", { name: "Run checks", exact: true })).toHaveCount(0);
     await expect(spinners(page)).toHaveCount(0);
     await picture(page, testInfo, "projects-task-changed-no-checks", theme);
@@ -103,7 +105,7 @@ for (const theme of ["dark", "light"] as const) {
     const actions = changeActions(page);
     const acceptedHeader = page.locator("main header").getByText("Accepted", { exact: true });
     const refusalAlert = actions.getByRole("alert");
-    const acceptButton = actions.getByRole("button", { name: "Accept", exact: true });
+    const acceptButton = actions.getByRole("button", { name: "Accept on new branch", exact: true });
     const undoButton = actions.getByRole("button", { name: "Undo", exact: true });
     const redoButton = actions.getByRole("button", { name: "Redo", exact: true });
     const copySwitchButton = actions.getByRole("button", { name: "Copy git switch", exact: true });
