@@ -11,10 +11,8 @@ import {
 import { readStoredString, writeStoredString } from "../../../lib/preferences/stored-preference";
 import { selectedSpaceId } from "../../../lib/query/rpc";
 
-/** What one send carried. Its key belongs to exactly this content. */
 export type Sent = { text: string; botId: string; model: string | null; thinking: string | null };
 
-/** A repository's last send, stored beside its draft until the next send replaces it. */
 export type Submission = {
   sent: Sent;
   key: string;
@@ -56,7 +54,6 @@ const read = (draftKey: string) => parse(readStoredString(storageKey(draftKey)))
 const sameSent = (a: Sent, b: Sent) =>
   a.text === b.text && a.botId === b.botId && a.model === b.model && a.thinking === b.thinking;
 
-/** The sends this page has in flight, by draft key. Another tab has its own. */
 type Page = {
   sending: Map<string, string>;
   inFlight: ReadonlySet<string>;
@@ -92,10 +89,6 @@ function pageOf(queryClient: QueryClient): Page {
   return page;
 }
 
-/**
- * Sends once and keeps the outcome beside the draft. The same content as a send that did not go
- * through reuses its key, so the server answers a resend with the task it may already have made.
- */
 async function submit<T>(
   page: Page,
   draftKey: string,
@@ -131,7 +124,6 @@ async function submit<T>(
   }
 }
 
-/** One repository's last send, whether this page has it in flight, and how to send. */
 export function useSubmission(draftKey: string, onAccepted: (text: string) => void) {
   const page = pageOf(useQueryClient());
   const raw = useSyncExternalStore(page.subscribe, () => readStoredString(storageKey(draftKey)));
@@ -149,7 +141,6 @@ export function useSubmission(draftKey: string, onAccepted: (text: string) => vo
   };
 }
 
-/** The draft keys this page has a send in flight for. */
 export function useSendsInFlight(): ReadonlySet<string> {
   const page = pageOf(useQueryClient());
   return useSyncExternalStore(page.subscribe, () => page.inFlight);

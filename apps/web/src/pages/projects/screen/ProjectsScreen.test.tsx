@@ -220,7 +220,6 @@ async function open(at = "/app/projects/proj-1/tasks/task-1") {
   await settle();
 }
 
-/** Another tab: the same storage, its own page memory and address. */
 async function openTab(at: string) {
   const tabHost = document.createElement("div");
   document.body.append(tabHost);
@@ -661,7 +660,6 @@ describe("The Projects frame", () => {
     });
   }
 
-  /** A fake create that makes one task per key, as the server does, and keeps what each was sent. */
   function serveCreatePerKey(hold: (input: Input) => Promise<void> | void = () => {}) {
     const made = new Map<string, string>();
     answer("devWorkspace/tasks/create", async (input: Input) => {

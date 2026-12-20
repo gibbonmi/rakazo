@@ -272,7 +272,6 @@ function forgetChat(chat: string) {
   }
 }
 
-/** Signing out leaves no saved draft, its mentions, its retry nonce or its last send for whoever uses this browser next. */
 export function clearComposerDrafts(): void {
   recording = undefined;
   deletedChats.clear();
