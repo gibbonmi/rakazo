@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -700,6 +701,33 @@ describe("Space workspace roots", () => {
     await expect(resolveProjectRepository(scopedRoots, sharedProject)).rejects.toThrow(
       /no longer resolves to its authorized path/,
     );
+  });
+
+  it("authorizes nothing for a Space checkout that later stops being a checkout, moves or vanishes", async () => {
+    const spaceDir = makeTempDir("rakazo-space-");
+    const { repoPath: spaceApp } = createSampleGitRepo(spaceDir, "app");
+    const { repoPath: spaceDocs } = createSampleGitRepo(spaceDir, "docs");
+    const { repoPath: spaceSite } = createSampleGitRepo(spaceDir, "site");
+    const { repoPath: sharedApp } = createSampleGitRepo(makeTempDir("rakazo-shared-"), "shared");
+    const { repoPath: elsewhere } = createSampleGitRepo(makeTempDir("rakazo-other-"), "elsewhere");
+    const sharedRoots = parseWorkspaceRootsFromEnv(sharedApp);
+    const rootsBySpace = parseWorkspaceRootsBySpaceFromEnv(
+      JSON.stringify({ "space-scoped": [spaceApp, spaceDocs, spaceSite] }),
+    );
+    const scopedRoots = workspaceRootsForSpace("space-scoped", sharedRoots, rootsBySpace);
+
+    rmSync(path.join(spaceApp, ".git"), { recursive: true, force: true });
+    createSampleGitRepo(spaceApp, "nested");
+    renameSync(spaceDocs, path.join(spaceDir, "docs-moved"));
+    symlinkSync(elsewhere, spaceDocs);
+    rmSync(spaceSite, { recursive: true, force: true });
+
+    expect(await listAuthorizedRepositories(scopedRoots)).toEqual([]);
+    // A shared root still reads a folder of checkouts.
+    const sharedParent = await listAuthorizedRepositories(parseWorkspaceRootsFromEnv(spaceApp));
+    expect(sharedParent.map((repo) => [repo.repositoryKey, repo.canonicalPath])).toEqual([
+      ["app/nested", path.join(spaceApp, "nested")],
+    ]);
   });
 
   it("stops on a per-Space setting that is malformed or names anything but a Git checkout", () => {

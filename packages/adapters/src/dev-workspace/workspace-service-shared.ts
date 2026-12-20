@@ -41,13 +41,14 @@ import {
 } from "@rakazo/db";
 import * as z from "zod";
 import { interruptChecksLeftByEarlierWriter } from "./workspace-check-recovery.js";
+import type { WorkspaceRoot } from "./workspace-security.js";
 import { resolveProjectRepository } from "./workspace-security.js";
 import { taskWriterLeaseKey } from "./workspace-task-writer.js";
 
 export type WorkspaceActor = Pick<Actor, "spaceId" | "userId">;
 
 export interface DevWorkspaceConfig {
-  authorizedRoots: readonly string[];
+  authorizedRoots: readonly WorkspaceRoot[];
   stateDir: string;
   checkRunnerImage?: string;
   checkTimeoutMs?: number;
@@ -449,7 +450,11 @@ export async function assertAuthorizedDevTask(
   deps: Pick<DevWorkspaceDeps, "prisma" | "events">,
   actor: WorkspaceActor,
   taskId: string,
-  options: { includeArchived?: boolean; authorizedRoots: readonly string[]; signal?: AbortSignal },
+  options: {
+    includeArchived?: boolean;
+    authorizedRoots: readonly WorkspaceRoot[];
+    signal?: AbortSignal;
+  },
 ) {
   const { prisma } = deps;
   await assertSpaceWorkspaceAccess(prisma, actor);

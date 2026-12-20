@@ -142,7 +142,7 @@ Projects is an opt-in web and desktop feature. A server operator chooses reposit
 
    A path to a Git repository authorizes that repository. A directory without a Git checkout authorizes **every immediate Git repository inside it**, including future additions. Use explicit repository paths where possible. Git needs write access to its worktree metadata. Keep the state directory outside the repositories.
 
-   To give one Space its own repositories, set `RAKAZO_WORKSPACE_ROOTS_BY_SPACE` on the API and worker to a JSON object from Space ID to the absolute paths of its Git checkouts. A listed Space uses only those checkouts, and an empty list gives it none. Spaces not listed keep `RAKAZO_WORKSPACE_ROOTS`. Each path must be a Git checkout, not a directory of them. A malformed value or a path that is not a Git checkout stops the API and worker at startup. The Space still needs Projects enabled in step 2.
+   To give one Space its own repositories, set `RAKAZO_WORKSPACE_ROOTS_BY_SPACE` on the API and worker to a JSON object from Space ID to the absolute paths of its Git checkouts. A listed Space uses only those checkouts, and an empty list gives it none. Spaces not listed keep `RAKAZO_WORKSPACE_ROOTS`. Each path must be a Git checkout, not a directory of them. A listed checkout that is later removed, reached through a new symlink, or no longer a Git checkout gives the Space nothing until restored. A malformed value or a path that is not a Git checkout stops the API and worker at startup. The Space still needs Projects enabled in step 2.
 
    ```dotenv
    RAKAZO_WORKSPACE_ROOTS_BY_SPACE='{"replace-with-space-id":["/srv/code/app","/srv/code/docs"]}'

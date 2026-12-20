@@ -241,13 +241,21 @@ export function parseWorkspaceRootsBySpaceFromEnv(
   return rootsBySpace;
 }
 
+/**
+ * A shared root, read at use time as a checkout or a folder of them, or a Space's listed checkout,
+ * which authorizes that checkout alone at the canonical path approved at startup.
+ */
+export type WorkspaceRoot = string | { readonly spaceCheckout: string };
+
 /** The roots a Space may use: its own list when the operator gave one, else the shared list. */
 export function workspaceRootsForSpace(
   spaceId: string,
-  sharedRoots: readonly string[],
+  sharedRoots: readonly WorkspaceRoot[],
   rootsBySpace: ReadonlyMap<string, readonly string[]> | undefined,
-): readonly string[] {
-  return rootsBySpace?.get(spaceId) ?? sharedRoots;
+): readonly WorkspaceRoot[] {
+  const spaceCheckouts = rootsBySpace?.get(spaceId);
+  if (!spaceCheckouts) return sharedRoots;
+  return spaceCheckouts.map((spaceCheckout) => ({ spaceCheckout }));
 }
 
 export function isSensitiveRelativePath(relativePath: string): boolean {
@@ -673,7 +681,7 @@ async function inspectGitRepository(
 }
 
 export async function listAuthorizedRepositories(
-  roots: readonly string[],
+  roots: readonly WorkspaceRoot[],
   options: { signal?: AbortSignal } = {},
 ): Promise<Array<AuthorizedRepository & { canonicalPath: string }>> {
   const results: Array<AuthorizedRepository & { canonicalPath: string }> = [];
@@ -694,9 +702,13 @@ export async function listAuthorizedRepositories(
   };
 
   for (const root of roots) {
-    if (!existsSync(root)) continue;
-    const canonicalRoot = realpathSync(root);
-    if (isGitRepositoryDir(canonicalRoot)) {
+    const rootPath = typeof root === "string" ? root : root.spaceCheckout;
+    if (!existsSync(rootPath)) continue;
+    const canonicalRoot = realpathSync(rootPath);
+    const isCheckout = isGitRepositoryDir(canonicalRoot);
+    // A Space's checkout that moved or stopped being a checkout grants nothing, never its folder.
+    if (typeof root !== "string" && (canonicalRoot !== rootPath || !isCheckout)) continue;
+    if (isCheckout) {
       if (!seenPaths.has(canonicalRoot)) {
         seenPaths.add(canonicalRoot);
         const key = makeUniqueKey(path.basename(canonicalRoot));
@@ -729,7 +741,7 @@ export async function listAuthorizedRepositories(
 }
 
 export async function resolveAuthorizedRepository(
-  roots: readonly string[],
+  roots: readonly WorkspaceRoot[],
   repositoryKey: string,
   options: { signal?: AbortSignal } = {},
 ): Promise<AuthorizedRepository & { canonicalPath: string }> {
@@ -750,7 +762,7 @@ export async function resolveAuthorizedRepository(
 
 /** A saved project's repository, refused when its key now names a different checkout. */
 export async function resolveProjectRepository(
-  roots: readonly string[],
+  roots: readonly WorkspaceRoot[],
   project: { repositoryKey: string; repositoryPath: string },
   options: { signal?: AbortSignal } = {},
 ): Promise<AuthorizedRepository & { canonicalPath: string }> {
