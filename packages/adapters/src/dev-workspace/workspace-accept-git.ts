@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { DevTaskCandidate } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
+import { bestEffort } from "@rakazo/logging";
 import { execGit, gitEnvWithoutConfigHooks } from "./workspace-git.js";
 import { safeGitArgs, safeGitEnv } from "./workspace-security.js";
 
@@ -400,6 +401,7 @@ function killChild(child: ReturnType<typeof spawn>) {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   }, 500);
   timer.unref();
+  child.once("exit", () => clearTimeout(timer));
 }
 
 async function abortChild(child: ReturnType<typeof spawn>, exited: Promise<number | null>) {
@@ -479,14 +481,14 @@ async function withPreparedRefTransaction(
     };
     const onAbort = () => {
       finish(() => {
-        abortChild(child, exited).catch(() => {});
+        void bestEffort("abort git update-ref transaction", abortChild(child, exited));
         killChild(child);
         reject(input.signal!.reason);
       });
     };
     const timer = setTimeout(() => {
       finish(() => {
-        abortChild(child, exited).catch(() => {});
+        void bestEffort("abort timed-out git update-ref transaction", abortChild(child, exited));
         killChild(child);
         reject(new Error(`git update-ref prepare timed out for "${input.ref}".`));
       });
@@ -502,15 +504,12 @@ async function withPreparedRefTransaction(
     child.stdin.write(`start\n${input.command}\nprepare\n`);
   });
 
-  if (!prepared) {
-    await exited.catch(() => undefined);
-    return { prepared: false, stderr };
-  }
+  if (!prepared) return { prepared: false, stderr };
 
   try {
     await onPrepared();
   } catch (error) {
-    await abortChild(child, exited).catch(() => undefined);
+    await bestEffort("abort prepared git update-ref transaction", abortChild(child, exited));
     throw error;
   }
 
