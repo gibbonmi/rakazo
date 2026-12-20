@@ -12,7 +12,7 @@ import {
 } from "@rakazo/ui-web";
 import { Download, GitBranch, Play, RotateCcw, Undo2 } from "lucide-react";
 import type { RefObject } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { CopyButton } from "../../../components/CopyButton";
 import { Notice } from "../../../components/Notice";
@@ -81,10 +81,19 @@ function AcceptanceNotice({
 
 type PendingFocus = { target: "copy" | "accept"; fromTask: DevTaskDetail };
 
+function checkScope(lines: readonly CheckLine[]) {
+  if (lines.length === 0) return <Trans>No checks in this plan</Trans>;
+  if (!lines.every(({ run }) => run?.status === "passed")) return null;
+  if (lines.every(({ run }) => run?.commandSummary === "builtin patch-whitespace")) {
+    return <Trans>Only whitespace was checked. Review the diff.</Trans>;
+  }
+  return <Trans>Checks passed. Verify the requested behavior.</Trans>;
+}
+
 export function ReviewBar({
   task,
   view,
-  unrun,
+  lines,
   onRun,
   running,
   recover,
@@ -95,7 +104,7 @@ export function ReviewBar({
 }: {
   task: DevTaskDetail;
   view: TaskView;
-  unrun: readonly CheckLine[];
+  lines: readonly CheckLine[];
   onRun: ((names: string[]) => void) | undefined;
   running: boolean;
   recover: ReturnType<typeof useRecover>;
@@ -192,6 +201,8 @@ export function ReviewBar({
     view.phase !== "archived" &&
     view.phase !== "asking" &&
     view.turn !== "agent";
+  const scopeId = useId();
+  const unrun = lines.filter((line) => !line.run || line.run.status === "interrupted");
   const runnable = onRun !== undefined && unrun.length > 0 && acceptance.kind === "none";
   if (!refusal && !recovering && !changed) return null;
 
@@ -235,9 +246,11 @@ export function ReviewBar({
     </DropdownMenu>
   ) : null;
 
+  const scope = canAct && acceptance.kind === "none" ? checkScope(lines) : null;
   const acceptButton = canAct ? (
     <Button
       ref={acceptRef}
+      aria-describedby={scope ? scopeId : undefined}
       type="button"
       size="sm"
       variant={view.next === "accept" ? "default" : "secondary"}
@@ -250,7 +263,7 @@ export function ReviewBar({
       ) : (
         <GitBranch data-icon="inline-start" aria-hidden />
       )}
-      <Trans>Accept</Trans>
+      {acceptance.kind === "none" ? <Trans>Accept on new branch</Trans> : <Trans>Accept</Trans>}
     </Button>
   ) : null;
 
@@ -394,9 +407,20 @@ export function ReviewBar({
           )}
         </>
       ) : null}
+      {scope ? (
+        <p id={scopeId} className="text-body-sm text-muted-foreground">
+          {scope}
+        </p>
+      ) : null}
       {changed && !recovering && acceptance.kind === "none" ? (
-        <FormActions destructive={redoMenu}>
-          {patch}
+        <FormActions
+          destructive={
+            <div className="flex items-center gap-2">
+              {redoMenu}
+              {patch}
+            </div>
+          }
+        >
           {view.next === "run-checks" ? (
             <>
               {acceptButton}

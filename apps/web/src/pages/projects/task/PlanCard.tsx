@@ -135,13 +135,16 @@ export function PlanCard({
         <div className="flex justify-end gap-2">
           {edit}
           {approve ? (
-            <IconAction
-              icon={Check}
-              name={t`Approve`}
+            <Button
+              type="button"
+              size="sm"
               variant={approve.primary ? "default" : "secondary"}
               disabled={approve.pending}
               onClick={approve.run}
-            />
+            >
+              <Check data-icon="inline-start" aria-hidden />
+              <Trans>Approve plan</Trans>
+            </Button>
           ) : null}
         </div>
       </section>
