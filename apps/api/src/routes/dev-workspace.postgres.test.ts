@@ -47,7 +47,7 @@ import { createRouter } from "../router.js";
 const databaseUrl = process.env.DATABASE_URL;
 const describePostgres = process.env.VERIFY_DATABASE && databaseUrl ? describe : describe.skip;
 const LOCAL_CHECK_IMAGE = "rakazo/computer:local";
-const NO_NODE_IMAGE = "alpine:3.24";
+const LINT_IMAGE = "rakazo/projects-checks:local";
 
 function hasLocalDockerImage(image: string): boolean {
   try {
@@ -854,16 +854,21 @@ describePostgres(
     });
 
     it("names a verified task whose check fails on a second run check_failed", async (test) => {
-      if (!hasLocalDockerImage(LOCAL_CHECK_IMAGE) || !hasLocalDockerImage(NO_NODE_IMAGE))
-        test.skip();
-      const { taskId, candidate, check, ownerActor, expectPhase } = await seedChangedTask({
-        workspaceCheckImage: LOCAL_CHECK_IMAGE,
+      if (!hasLocalDockerImage(LOCAL_CHECK_IMAGE) || !hasLocalDockerImage(LINT_IMAGE)) test.skip();
+      const { taskId, edit, check, ownerActor, expectPhase } = await seedChangedTask({
+        workspaceCheckImage: LINT_IMAGE,
       });
+      const candidate = await edit(
+        taskId,
+        1,
+        'import { execFileSync } from "node:child_process";\nimport { test } from "node:test";\ntest("requires biome", () => {\n  execFileSync("biome", ["--version"]);\n});\n',
+        "formatter.test.mjs",
+      );
       expect((await check(taskId, candidate.id)).status).toBe("passed");
       expect((await check(taskId, candidate.id, "test")).status).toBe("passed");
       await expectPhase(taskId, "verified");
-      const withoutNode = makeClient(ownerActor, { workspaceCheckImage: NO_NODE_IMAGE });
-      const rerun = await withoutNode.devWorkspace.checks.run({
+      const withoutBiome = makeClient(ownerActor, { workspaceCheckImage: LOCAL_CHECK_IMAGE });
+      const rerun = await withoutBiome.devWorkspace.checks.run({
         taskId,
         candidateId: candidate.id,
         checkName: "test",
