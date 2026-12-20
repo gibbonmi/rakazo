@@ -45,7 +45,7 @@ export function CheckRow({
           <code className="min-w-0 truncate font-mono">{asShell(run.commandSummary)}</code>
           <span className="ms-auto flex shrink-0 items-center gap-2 font-mono text-caption">
             {exitCode ? (
-              <Badge variant="destructive">
+              <Badge variant="outline" className="border-destructive/40 text-destructive">
                 <Trans>exit {exitCode}</Trans>
               </Badge>
             ) : null}
