@@ -20,9 +20,10 @@ stated gap, not a parity failure.
    [rail](../../apps/web/src/pages/projects/rail/ProjectsRail.tsx) lists them, opens one with a
    click and, when there is none, shows the lines to set. Adding a repository the operator has not
    listed is not built.
-3. **Describe a change.** A new task on the
-   [Projects screen](../../apps/web/src/pages/projects/screen/ProjectsScreen.tsx) gets its own thread
-   and worktree.
+3. **Describe a change.** The
+   [message box](../../apps/web/src/pages/projects/first-run/FirstRun.tsx) names the repository and
+   branch; sending [starts a task](../../apps/web/src/pages/projects/screen/use-start-task.ts) with
+   its own thread and worktree.
 4. **See the agent's plan.** The [plan tab](../../apps/web/src/pages/projects/TaskPlanTab.tsx)
    shows the steps, allowed paths and checks; approval goes through the
    [grant policy](../../packages/adapters/src/dev-workspace/workspace-plan-grants.ts).
@@ -96,8 +97,9 @@ result and how it was measured.
 - **Layout.** Decided: one rail of repositories and their tasks, then the thread and the review
   pane. Measured with AI judges reading screenshots, not with people: three layouts tied, and wrong
   answers and then visible words chose this one.
-- **First run.** An empty message box, a starter task drawn from the person's repository, or a
-  sample repository.
+- **First run.** Decided: an empty message box that names the repository. The same measurement
+  could not separate it from a starter task or a sample repository, and it used the fewest words.
+  A starter task stays in reserve for the test with new engineers.
 - **What the agent may do unasked.** How the approval mode is shown and changed.
 - **Working or stuck.** How the agent's state shows: a timeline, the plan first, or the diff first.
 - **Where the plan and approvals sit.** In the thread or in the side pane. Today the plan is a tab

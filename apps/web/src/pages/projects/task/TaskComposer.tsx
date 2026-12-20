@@ -1,0 +1,86 @@
+import { useLingui } from "@lingui/react/macro";
+import { FieldError, Spinner, Textarea } from "@rakazo/ui-web";
+import { ArrowUp } from "lucide-react";
+import type { ReactNode, Ref } from "react";
+import { useId } from "react";
+import { IconAction } from "../IconAction";
+
+export function TaskComposer({
+  value,
+  onChange,
+  onSend,
+  label,
+  placeholder,
+  pending,
+  disabled,
+  chips,
+  footer,
+  error,
+  inputRef,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSend: () => void;
+  label: string;
+  placeholder: string;
+  pending: boolean;
+  disabled: boolean;
+  chips: ReactNode;
+  footer: ReactNode;
+  error: string | null;
+  inputRef: Ref<HTMLTextAreaElement>;
+}) {
+  const { t } = useLingui();
+  const errorId = useId();
+  const sendable = Boolean(value.trim()) && !pending && !disabled;
+  const send = () => {
+    if (sendable) onSend();
+  };
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        send();
+      }}
+    >
+      {chips}
+      <div className="flex items-end gap-2">
+        <Textarea
+          ref={inputRef}
+          aria-label={label}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          placeholder={placeholder}
+          rows={2}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              send();
+            }
+          }}
+          className="max-h-64 min-w-0 flex-1 resize-none overflow-y-auto"
+        />
+        {pending ? (
+          <Spinner className="m-2" />
+        ) : (
+          <IconAction
+            icon={ArrowUp}
+            name={t`Send message`}
+            type="submit"
+            variant="default"
+            disabled={!sendable}
+          />
+        )}
+      </div>
+      {error ? (
+        <FieldError id={errorId} role="status" className="px-1 text-body-sm">
+          {error}
+        </FieldError>
+      ) : null}
+      {footer}
+    </form>
+  );
+}

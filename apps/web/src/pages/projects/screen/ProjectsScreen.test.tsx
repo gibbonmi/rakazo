@@ -7,7 +7,7 @@ import { deferred, flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   now,
@@ -24,7 +24,11 @@ import {
   secondFilePatch,
   summaryOf,
 } from "../../../../e2e/fixtures/projects-fixtures";
-import { writeComposerDraft } from "../../../lib/composer/composer-draft";
+import {
+  clearComposerDrafts,
+  composerBlocksRequiredReload,
+  composerHoldsUnsavedWork,
+} from "../../../lib/composer/composer-draft";
 import { ProjectsScreen } from "./ProjectsScreen";
 
 type Input = Record<string, unknown>;
@@ -91,13 +95,21 @@ async function fakeServer(request: Request): Promise<Response> {
   }
   const read = reads[path];
   if (!read) throw new Error(`No fake for ${path}`);
-  return Response.json({ json: await read(input) });
+  const answered = await read(input);
+  return answered instanceof Response ? answered : Response.json({ json: answered });
 }
+
+const refusal = (message: string) =>
+  Response.json(
+    { json: { defined: false, code: "BAD_REQUEST", status: 400, message } },
+    { status: 400 },
+  );
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let queryClient: QueryClient;
 let address = "";
+let otherTabs: ReturnType<typeof createRoot>[];
 
 async function settle() {
   for (let i = 0; i < 8; i += 1) {
@@ -112,9 +124,7 @@ beforeEach(() => {
   i18n.load("en", {});
   i18n.activate("en");
   Element.prototype.scrollIntoView = () => {};
-  for (const thread of ["thread-1", "thread-2", "thread-fresh", "thread-model"]) {
-    writeComposerDraft(`devTask:space-1:user-1:${thread}`, "");
-  }
+  clearComposerDrafts();
   reads = {};
   sent = {};
   failures = {};
@@ -170,7 +180,8 @@ beforeEach(() => {
     return { plan, grant };
   });
 
-  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient = newPage();
+  otherTabs = [];
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -178,6 +189,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  for (const tab of otherTabs) await act(async () => tab.unmount());
   queryClient.clear();
   document.body.innerHTML = "";
 });
@@ -187,25 +199,58 @@ function Address() {
   return null;
 }
 
+const newPage = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+function Page({ client, at, tracked }: { client: QueryClient; at: string; tracked: boolean }) {
+  return (
+    <I18nProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[at]}>
+          {tracked ? <Address /> : null}
+          <Routes>
+            <Route
+              path="/app"
+              element={
+                <div>
+                  <p>Chats home</p>
+                  <Link to="/app/projects/proj-1">Return to project</Link>
+                </div>
+              }
+            />
+            <Route path="/app/projects" element={<ProjectsScreen />} />
+            <Route path="/app/projects/:projectId" element={<ProjectsScreen />} />
+            <Route path="/app/projects/:projectId/tasks/:taskId" element={<ProjectsScreen />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </I18nProvider>
+  );
+}
+
 async function open(at = "/app/projects/proj-1/tasks/task-1") {
-  await act(async () => {
-    root.render(
-      <I18nProvider i18n={i18n}>
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={[at]}>
-            <Address />
-            <Routes>
-              <Route path="/app" element={<p>Chats home</p>} />
-              <Route path="/app/projects" element={<ProjectsScreen />} />
-              <Route path="/app/projects/:projectId" element={<ProjectsScreen />} />
-              <Route path="/app/projects/:projectId/tasks/:taskId" element={<ProjectsScreen />} />
-            </Routes>
-          </MemoryRouter>
-        </QueryClientProvider>
-      </I18nProvider>,
-    );
-  });
+  await act(async () => root.render(<Page client={queryClient} at={at} tracked />));
   await settle();
+}
+
+async function openTab(at: string) {
+  const tabHost = document.createElement("div");
+  document.body.append(tabHost);
+  let tab = createRoot(tabHost);
+  const show = async () => {
+    otherTabs.push(tab);
+    await act(async () => tab.render(<Page client={newPage()} at={at} tracked={false} />));
+    await settle();
+  };
+  await show();
+  return {
+    host: tabHost,
+    reload: async () => {
+      await act(async () => tab.unmount());
+      otherTabs = otherTabs.filter((item) => item !== tab);
+      tab = createRoot(tabHost);
+      await show();
+    },
+  };
 }
 
 async function rereadEverything() {
@@ -254,8 +299,15 @@ const field = (selector: string) =>
   document.body.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
 
 async function enterText(selector: string, text: string) {
-  const target = field(selector);
-  if (!target) throw new Error(`Missing field ${selector}`);
+  return typeInto(field(selector), text, selector);
+}
+
+async function typeInto(
+  target: HTMLInputElement | HTMLTextAreaElement | null | undefined,
+  text: string,
+  what: string,
+) {
+  if (!target) throw new Error(`Missing field ${what}`);
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), "value")!.set!;
     setter.call(target, text);
@@ -265,6 +317,48 @@ async function enterText(selector: string, text: string) {
 }
 
 const composer = () => field("textarea[aria-label^='Message for']");
+
+const shown = (element: Element) => !element.closest("[hidden]");
+
+const describeBox = (within: ParentNode = host) =>
+  all<HTMLTextAreaElement>("textarea[aria-label^='What should change in']", within).find(shown) ??
+  null;
+
+const describeChange = (text: string, within?: ParentNode) =>
+  typeInto(describeBox(within), text, "description box");
+
+const sendButton = (within?: ParentNode) =>
+  control("Send message", describeBox(within)?.closest("form") ?? undefined) as
+    | HTMLButtonElement
+    | undefined;
+
+const send = (within?: ParentNode) => press(sendButton(within), "Send message");
+
+const choice = (label: string) => {
+  const found = all<HTMLLabelElement>("label").find(
+    (item) => item.textContent === label && shown(item),
+  );
+  return found ? document.getElementById(found.htmlFor) : null;
+};
+
+async function reopen(at: string) {
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await open(at);
+}
+
+async function reload(at: string) {
+  queryClient = newPage();
+  await reopen(at);
+}
+
+async function choose(label: string, option: string) {
+  await press(choice(label), `choice ${label}`);
+  await press(
+    all('[role="option"]').find((item) => item.textContent?.includes(option)),
+    `option ${option}`,
+  );
+}
 
 const rail = () => document.body.querySelector('[aria-label="Repositories and tasks"]')!;
 
@@ -330,17 +424,21 @@ describe("The Projects frame", () => {
     expect(composer()?.getAttribute("aria-label")).toContain(sampleTaskDetail.title);
   });
 
-  it("keeps you where you are when a list read reorders the repositories or adds a task", async () => {
+  it("keeps you, the box, its words and the focus when a list read reorders the repositories or adds a task", async () => {
     answer("devWorkspace/projects/list", [sampleProject, secondProject]);
     answer("devWorkspace/tasks/list", []);
     await open("/app/projects");
-    expect(host.textContent).toContain("Create your first task in sample-repo");
+    const box = await describeChange("Half a thought");
+    expect(box.getAttribute("aria-label")).toContain("sample-repo");
+    expect(document.activeElement).toBe(box);
 
     answer("devWorkspace/projects/list", [secondProject, sampleProject]);
     serveTasks({ ...formatTask, projectId: secondProject.id, project: secondProject });
     await rereadEverything();
     expect(address).toBe("/app/projects");
-    expect(host.textContent).toContain("Create your first task in sample-repo");
+    expect(describeBox()).toBe(box);
+    expect(box.value).toBe("Half a thought");
+    expect(document.activeElement).toBe(box);
   });
 
   it("does not show a different task when opening a stale link", async () => {
@@ -433,13 +531,17 @@ describe("The Projects frame", () => {
     expect(composer()?.value).toBe("Only for petabytes");
   });
 
-  it("opens an authorized repository with one click on its row", async () => {
+  function serveUnopened() {
     answer("devWorkspace/projects/list", []);
     answer("devWorkspace/tasks/list", []);
     answer("devWorkspace/projects/create", () => {
       answer("devWorkspace/projects/list", [sampleProject]);
       return sampleProject;
     });
+  }
+
+  it("opens an authorized repository with one click on its row", async () => {
+    serveUnopened();
     await open("/app/projects");
 
     await press(repository("sample-repo").querySelector("button"), "repository row");
@@ -447,9 +549,8 @@ describe("The Projects frame", () => {
     expect(sentTo("devWorkspace/projects/create")).toEqual([
       { name: "sample-repo", repositoryKey: "root0:sample-repo", defaultBaseRef: "main" },
     ]);
-    expect(repository("sample-repo")).toBeTruthy();
     expect(address).toBe("/app/projects/proj-1");
-    expect(host.textContent).toContain("Create your first task in sample-repo");
+    expect(describeBox()?.getAttribute("aria-label")).toContain("sample-repo");
   });
 
   it("stays in the repository you moved to when an earlier open finishes, and lists the opened one", async () => {
@@ -466,7 +567,7 @@ describe("The Projects frame", () => {
     await settle();
 
     expect(address).toBe("/app/projects/proj-2");
-    expect(host.textContent).toContain("Create your first task in second-repo");
+    expect(describeBox()?.getAttribute("aria-label")).toContain("second-repo");
     expect(control("Preferences", repository("sample-repo"))).toBeTruthy();
   });
 
@@ -488,19 +589,35 @@ describe("The Projects frame", () => {
     expect(sentTo("devWorkspace/projects/create")[0]?.name).toBe("r".repeat(120));
   });
 
-  it("opens a repository first when a new task is asked of one not opened yet", async () => {
-    answer("devWorkspace/projects/list", []);
+  it("returns the cursor to the message box each time its repository is picked again", async () => {
     answer("devWorkspace/tasks/list", []);
-    answer("devWorkspace/projects/create", () => {
-      answer("devWorkspace/projects/list", [sampleProject]);
-      return sampleProject;
-    });
     await open("/app/projects");
 
-    await click("New task", repository("sample-repo"));
+    for (const _ of [1, 2]) {
+      describeBox()?.blur();
+      expect(document.activeElement).not.toBe(describeBox());
+      await click("New task", repository("sample-repo"));
+      expect(document.activeElement).toBe(describeBox());
+    }
+
+    describeBox()?.blur();
+    await click("Tasks", document.body.querySelector('nav[aria-label="Projects navigation"]')!);
+    expect(document.activeElement).not.toBe(describeBox());
+  });
+
+  it("opens a repository once when its new-task button is pressed twice", async () => {
+    serveUnopened();
+    await open("/app/projects");
+
+    const button = control("New task", repository("sample-repo"));
+    await act(async () => {
+      button?.click();
+      button?.click();
+    });
+    await settle();
 
     expect(sentTo("devWorkspace/projects/create")).toHaveLength(1);
-    expect(field("#dev-task-title")).toBeTruthy();
+    expect(address).toBe("/app/projects/proj-1");
   });
 
   it("copies the documented setup for this Space while showing the Space by its name", async () => {
@@ -540,36 +657,53 @@ describe("The Projects frame", () => {
     expect(rail().textContent).not.toContain("Restart");
   });
 
-  it("creates a task in the repository it was asked from, keeping the words over a failed attempt", async () => {
-    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
-    const created: DevTaskDetail = {
-      ...sampleTaskDetail,
-      id: "task-new",
-      threadId: "thread-fresh",
-      projectId: "proj-2",
-      title: "Format counts",
-    };
+  const startedTask = (over: Partial<DevTaskDetail>): DevTaskDetail => ({
+    ...sampleTaskDetail,
+    id: "task-new",
+    threadId: "thread-fresh",
+    title: "Format counts",
+    ...over,
+  });
+
+  function serveCreate(created: DevTaskDetail) {
     answer("devWorkspace/tasks/create", () => {
       serveTasks(created, sampleTaskDetail);
       return created;
     });
+  }
+
+  function serveCreatePerKey(hold: (input: Input) => Promise<void> | void = () => {}) {
+    const made = new Map<string, string>();
+    answer("devWorkspace/tasks/create", async (input: Input) => {
+      const key = String(input.clientNonce);
+      if (!made.has(key)) made.set(key, String(input.initialPrompt));
+      await hold(input);
+      return startedTask({ id: `task-${[...made.keys()].indexOf(key) + 10}` });
+    });
+    return made;
+  }
+
+  it("sends a described change as a task, titled by its first line, in the repository it names", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    serveCreate(startedTask({ projectId: "proj-2" }));
     dropNext("devWorkspace/tasks/create");
     await open();
 
     await click("New task", repository("second-repo"));
-    const title = await enterText("#dev-task-title", "Format counts");
-    const prompt = await enterText("#dev-task-prompt", "Inspect the count formatter");
-    await click("Create task");
-    expect(title.value).toBe("Format counts");
-    expect(prompt.value).toBe("Inspect the count formatter");
+    expect(describeBox()?.getAttribute("aria-label")).toContain("second-repo");
+    expect(document.activeElement).toBe(describeBox());
+    const message = "Format counts\nInspect the count formatter";
+    await describeChange(message);
+    await send();
+    expect(describeBox()?.value).toBe(message);
 
-    await click("Create task");
+    await send();
     const [first, second] = sentTo("devWorkspace/tasks/create");
     expect(first?.clientNonce).toMatch(/^task:/);
     expect(second).toEqual({
       clientNonce: first?.clientNonce,
       title: "Format counts",
-      initialPrompt: "Inspect the count formatter",
+      initialPrompt: message,
       botId: sampleBot.id,
       projectId: "proj-2",
     });
@@ -577,30 +711,529 @@ describe("The Projects frame", () => {
     expect(sentTo("bots/update")).toHaveLength(0);
   });
 
-  it("offers a model choice per task without changing the bot, and locks it under a Space policy", async () => {
-    const created: DevTaskDetail = {
-      ...sampleTaskDetail,
-      id: "task-model",
-      threadId: "thread-model",
-      title: "Use Claude for refactor",
-    };
-    answer("devWorkspace/tasks/create", () => {
+  it("keeps an unsent description with its repository", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects");
+    await describeChange("Only for the sample");
+
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    expect(describeBox()?.value).toBe("");
+
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    expect(describeBox()?.value).toBe("Only for the sample");
+
+    await reopen("/app/projects/proj-1");
+    expect(describeBox()?.value).toBe("Only for the sample");
+  });
+
+  it("keeps words typed while a change is being sent", async () => {
+    const answered = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await answered.promise;
       serveTasks(created, sampleTaskDetail);
       return created;
     });
-    await open();
-    const modelField = () => document.body.querySelector<HTMLButtonElement>("#dev-task-model")!;
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+    await describeChange("Also the totals");
 
-    await click("New task", rail());
-    expect(modelField().textContent).toContain("Bot default (GPT-5)");
-    await press(modelField(), "model field");
+    await act(async () => answered.resolve(startedTask({})));
+    await settle();
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    expect(describeBox()?.value).toBe("Also the totals");
+  });
+
+  it("stays in the message box until the first message is accepted, and keeps it for a retry", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const created = startedTask({});
+    const refused = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", () => {
+      serveTasks(created);
+      return refused.promise;
+    });
+    await open("/app/projects");
+    await describeChange("Format counts");
+    await send();
+
+    await signal("projects");
+    expect(address).toBe("/app/projects");
+    await act(async () => refused.reject(new Error("The first message was not accepted")));
+    await settle();
+    expect(address).toBe("/app/projects");
+    expect(describeBox()?.value).toBe("Format counts");
+
+    serveCreate(created);
+    await send();
+    const [first, retry] = sentTo("devWorkspace/tasks/create");
+    expect(retry?.clientNonce).toBe(first?.clientNonce);
+    expect(address).toBe("/app/projects/proj-1/tasks/task-new");
+  });
+
+  it("leaves you in the repository you moved to when an earlier send finishes", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    expect(control("Send message", describeBox()?.closest("form") ?? undefined)).toBeTruthy();
+    await act(async () => answered.resolve(startedTask({})));
+    await settle();
+    expect(address).toBe("/app/projects/proj-2");
+  });
+
+  it("forgets a sent description even when the screen closed before the answer", async () => {
+    const answered = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => answered.resolve(startedTask({})));
+    await settle();
+    await open("/app/projects/proj-1");
+    expect(describeBox()?.value).toBe("");
+  });
+
+  it("keeps a failed send's key for its retry when another repository's send goes through", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    serveCreate(startedTask({ projectId: "proj-2" }));
+    dropNext("devWorkspace/tasks/create");
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    await describeChange("Tidy the readme");
+    await send();
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    await send();
+
+    const [failed, other, retry] = sentTo("devWorkspace/tasks/create");
+    expect(other?.clientNonce).not.toBe(failed?.clientNonce);
+    expect(retry?.clientNonce).toBe(failed?.clientNonce);
+  });
+
+  it("starts a later change in the same repository with a new key", async () => {
+    serveCreate(startedTask({}));
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    await describeChange("Format counts");
+    await send();
+
+    const [first, second] = sentTo("devWorkspace/tasks/create");
+    expect(second?.clientNonce).not.toBe(first?.clientNonce);
+  });
+
+  it("sends different words from two tabs as two tasks, and keeps the other tab's words over a send and a reload", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const releaseA = deferred<void>();
+    const made = serveCreatePerKey(async (input) => {
+      if (input.initialPrompt === "Format counts") await releaseA.promise;
+    });
+    dropNext("devWorkspace/tasks/create");
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    const tabB = await openTab("/app/projects/proj-1");
+    expect(describeBox(tabB.host)?.value).toBe("Format counts");
+    await describeChange("Fix rounding in receipts", tabB.host);
+    await send();
+    await tabB.reload();
+    expect(describeBox(tabB.host)?.value).toBe("Fix rounding in receipts");
+
+    await send(tabB.host);
+    await act(async () => releaseA.resolve());
+    await settle();
+    expect([...made.values()]).toEqual(["Format counts", "Fix rounding in receipts"]);
+  });
+
+  it("shows a refusal that came while you were away once you are back, with your words", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<Response>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
     await press(
-      all('[role="option"]').find((option) => option.textContent?.includes("Claude Sonnet 4.6")),
-      "Claude option",
+      all("a").find((link) => link.textContent?.includes("Back to chats")),
+      "link back to the chats",
     );
-    await enterText("#dev-task-title", "Use Claude for refactor");
-    await click("Create task");
+    await act(async () => answered.resolve(refusal("This repository is busy. Try again soon.")));
+    await settle();
+    expect(address).toBe("/app");
 
+    await reopen("/app/projects/proj-1");
+    expect(describeBox()?.value).toBe("Format counts");
+    expect(host.textContent).toContain("This repository is busy. Try again soon.");
+  });
+
+  it("makes one task when the same words are sent again after a reload cut the first send off", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const made = serveCreatePerKey(() =>
+      sentTo("devWorkspace/tasks/create").length === 1 ? new Promise<void>(() => {}) : undefined,
+    );
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await reload("/app/projects/proj-1");
+    expect(describeBox()?.value).toBe("Format counts");
+    await send();
+    expect(sentTo("devWorkspace/tasks/create")).toHaveLength(2);
+    expect([...made.values()]).toEqual(["Format counts"]);
+  });
+
+  it("shows a refusal when you keep editing while a send is in flight, keeps the edited words, and clears the notice after a later edit", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<Response>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await describeChange("Format counts and totals");
+    await act(async () => answered.resolve(refusal("Repository is busy")));
+    await settle();
+    expect(describeBox()?.value).toBe("Format counts and totals");
+    expect(host.querySelector('[role="alert"]')?.textContent ?? "").toContain("Repository is busy");
+
+    await describeChange("Format counts and totals clearly");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(describeBox()?.value).toBe("Format counts and totals clearly");
+
+    serveCreate(startedTask({ title: "Format counts and totals clearly" }));
+    await send();
+    const [first, second] = sentTo("devWorkspace/tasks/create");
+    expect(second?.clientNonce).not.toBe(first?.clientNonce);
+    expect(address).toBe("/app/projects/proj-1/tasks/task-new");
+  });
+
+  it("shows a refusal and reuses the retry key when local storage is unavailable", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const blocked = () => {
+      throw new DOMException("Storage unavailable", "SecurityError");
+    };
+    const getSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+    const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+    const removeSpy = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(blocked);
+    try {
+      answer("devWorkspace/tasks/create", () =>
+        refusal("This repository is busy. Try again soon."),
+      );
+      await open("/app/projects/proj-1");
+      await describeChange("Format counts");
+      await send();
+      expect(describeBox()?.value).toBe("Format counts");
+      expect(host.querySelector('[role="alert"]')?.textContent ?? "").toContain(
+        "This repository is busy. Try again soon.",
+      );
+
+      await press(
+        all("a").find((link) => link.textContent?.includes("Back to chats")),
+        "link back to the chats",
+      );
+      await press(
+        all("a").find((link) => link.textContent?.includes("Return to project")),
+        "link back to the project",
+      );
+      expect(describeBox()?.value).toBe("Format counts");
+      expect(host.querySelector('[role="alert"]')?.textContent ?? "").toContain(
+        "This repository is busy. Try again soon.",
+      );
+
+      serveCreate(startedTask({}));
+      await send();
+      const [first, retry] = sentTo("devWorkspace/tasks/create");
+      expect(retry?.clientNonce).toBe(first?.clientNonce);
+      expect(address).toBe("/app/projects/proj-1/tasks/task-new");
+    } finally {
+      getSpy.mockRestore();
+      setSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
+  });
+
+  it("shows a tab's own refusal and preserves another tab's stored retry key when two tabs send in the same repository", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const answerA = deferred<Response>();
+    const answerB = deferred<Response>();
+    answer("devWorkspace/tasks/create", (input: Input) => {
+      if (input.initialPrompt === "Format counts") return answerA.promise;
+      return answerB.promise;
+    });
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    const tabB = await openTab("/app/projects/proj-1");
+    await describeChange("Fix rounding in receipts", tabB.host);
+    await send(tabB.host);
+
+    await act(async () => answerA.resolve(refusal("This repository is busy. Try again soon.")));
+    await settle();
+    expect(describeBox()?.value).toBe("Format counts");
+    expect(host.querySelector('[role="alert"]')?.textContent ?? "").toContain(
+      "This repository is busy. Try again soon.",
+    );
+    expect(tabB.host.querySelector('[role="alert"]')).toBeNull();
+
+    await tabB.reload();
+    expect(describeBox(tabB.host)?.value).toBe("Fix rounding in receipts");
+
+    const made = serveCreatePerKey();
+    await send(tabB.host);
+    await send();
+    const [firstA, firstB, retryB, retryA] = sentTo("devWorkspace/tasks/create");
+    expect(firstA?.clientNonce).not.toBe(firstB?.clientNonce);
+    expect(retryB?.clientNonce).toBe(firstB?.clientNonce);
+    expect(retryA?.clientNonce).toBe(firstA?.clientNonce);
+    expect([...made.values()]).toEqual(["Fix rounding in receipts", "Format counts"]);
+  });
+
+  it("opens the created task when you return from an existing task or chats before the send finishes", async () => {
+    const firstCreated = startedTask({ id: "task-from-task", title: "Format counts" });
+    const firstAnswer = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await firstAnswer.promise;
+      serveTasks(created, sampleTaskDetail);
+      return created;
+    });
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await openTask(sampleTaskDetail.title);
+    expect(address).toBe("/app/projects/proj-1/tasks/task-1");
+    await click("New task", repository("sample-repo"));
+    expect(address).toBe("/app/projects/proj-1");
+    expect(sendButton()).toBeUndefined();
+
+    await act(async () => firstAnswer.resolve(firstCreated));
+    await settle();
+    expect(address).toBe("/app/projects/proj-1/tasks/task-from-task");
+
+    const secondCreated = startedTask({ id: "task-from-chats", title: "Tidy headings" });
+    const secondAnswer = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await secondAnswer.promise;
+      serveTasks(created, firstCreated, sampleTaskDetail);
+      return created;
+    });
+    await click("New task", repository("sample-repo"));
+    await describeChange("Tidy headings");
+    await send();
+
+    await press(
+      all("a").find((link) => link.textContent?.includes("Back to chats")),
+      "link back to the chats",
+    );
+    expect(address).toBe("/app");
+    await press(
+      all("a").find((link) => link.textContent?.includes("Return to project")),
+      "link back to the project",
+    );
+    expect(address).toBe("/app/projects/proj-1");
+    expect(sendButton()).toBeUndefined();
+
+    await act(async () => secondAnswer.resolve(secondCreated));
+    await settle();
+    expect(address).toBe("/app/projects/proj-1/tasks/task-from-chats");
+  });
+
+  it("does not redirect, switch panes or steal focus when an earlier send finishes after you move elsewhere", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    const taskAnswer = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await taskAnswer.promise;
+      serveTasks(created, sampleTaskDetail);
+      return created;
+    });
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await openTask(sampleTaskDetail.title);
+    const threadComposer = composer()!;
+    threadComposer.focus();
+    await enterText("textarea[aria-label^='Message for']", "Working on task one");
+    const navigation = document.body.querySelector('nav[aria-label="Projects navigation"]')!;
+    await click("Review", navigation);
+    threadComposer.focus();
+
+    await act(async () => taskAnswer.resolve(startedTask({ id: "task-late" })));
+    await settle();
+    expect(address).toBe("/app/projects/proj-1/tasks/task-1");
+    expect(threadComposer.value).toBe("Working on task one");
+    expect(document.activeElement).toBe(threadComposer);
+    expect(
+      document.body.querySelector('[data-pane="review"]')?.getAttribute("data-pane-active"),
+    ).toBe("true");
+    expect(rail().textContent).toContain("Format counts");
+
+    const repoAnswer = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await repoAnswer.promise;
+      serveTasks(created, sampleTaskDetail);
+      return created;
+    });
+    await click("New task", repository("sample-repo"));
+    await describeChange("Second background task");
+    await send();
+
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    const secondBox = describeBox()!;
+    await describeChange("Typing in second repo");
+    secondBox.focus();
+    await act(async () =>
+      repoAnswer.resolve(startedTask({ id: "task-late-2", title: "Second background task" })),
+    );
+    await settle();
+    expect(address).toBe("/app/projects/proj-2");
+    expect(describeBox()).toBe(secondBox);
+    expect(secondBox.value).toBe("Typing in second repo");
+    expect(document.activeElement).toBe(secondBox);
+  });
+
+  it("blocks required update reloads while a first-run send is in flight, even after navigating away", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<Response>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    expect(composerBlocksRequiredReload()).toBe(false);
+    expect(composerHoldsUnsavedWork()).toBe(false);
+
+    await send();
+    expect(composerBlocksRequiredReload()).toBe(true);
+    expect(composerHoldsUnsavedWork()).toBe(true);
+
+    await press(
+      all("a").find((link) => link.textContent?.includes("Back to chats")),
+      "link back to the chats",
+    );
+    expect(composerBlocksRequiredReload()).toBe(true);
+    expect(composerHoldsUnsavedWork()).toBe(true);
+
+    await act(async () => answered.resolve(refusal("Repository is busy")));
+    await settle();
+    expect(composerBlocksRequiredReload()).toBe(false);
+    expect(composerHoldsUnsavedWork()).toBe(false);
+
+    await press(
+      all("a").find((link) => link.textContent?.includes("Return to project")),
+      "link back to the project",
+    );
+    const succeeded = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await succeeded.promise;
+      serveTasks(created);
+      return created;
+    });
+    await send();
+    expect(composerBlocksRequiredReload()).toBe(true);
+    await act(async () => succeeded.resolve(startedTask({})));
+    await settle();
+    expect(composerBlocksRequiredReload()).toBe(false);
+    expect(composerHoldsUnsavedWork()).toBe(false);
+  });
+
+  it("shows how far a description is over the limit and holds Send until it fits", async () => {
+    await open("/app/projects/proj-1");
+    const box = await describeChange("x".repeat(20_003));
+    const error = document.getElementById(box.getAttribute("aria-describedby")!);
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    expect(error?.textContent).toContain("3");
+    expect(error?.getAttribute("role")).toBe("status");
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    expect(sendButton()?.disabled).toBe(true);
+
+    await describeChange("x".repeat(20_002));
+    expect(error?.textContent).toContain("2");
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+
+    await describeChange("x".repeat(20_000));
+    expect(box.getAttribute("aria-invalid")).toBeNull();
+    expect(sendButton()?.disabled).toBe(false);
+  });
+
+  it("puts the cursor in the message box of the repository you pick", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects/proj-1");
+
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    expect(describeBox()?.getAttribute("aria-label")).toContain("second-repo");
+    expect(document.activeElement).toBe(describeBox());
+  });
+
+  it("opens the repository it names when the first change is sent from it", async () => {
+    serveUnopened();
+    serveCreate(startedTask({}));
+    await open("/app/projects");
+
+    await describeChange("Format counts");
+    await send();
+
+    expect(sentTo("devWorkspace/projects/create")).toHaveLength(1);
+    expect(sentTo("devWorkspace/tasks/create")).toEqual([
+      expect.objectContaining({ projectId: "proj-1", initialPrompt: "Format counts" }),
+    ]);
+    expect(address).toBe("/app/projects/proj-1/tasks/task-new");
+  });
+
+  it("offers a bot only when there are two, starting with the newest task's", async () => {
+    const reviewer = { ...sampleBot, id: "bot-2", name: "Reviewer" };
+    answer("devWorkspace/tasks/list", [
+      {
+        ...sampleTaskSummary,
+        id: "task-old",
+        botId: reviewer.id,
+        createdAt: "2026-04-01T00:00:00.000Z",
+        updatedAt: "2026-04-20T00:00:00.000Z",
+      },
+      {
+        ...sampleTaskSummary,
+        createdAt: "2026-04-10T00:00:00.000Z",
+        updatedAt: "2026-04-10T00:00:00.000Z",
+      },
+    ]);
+    await open("/app/projects/proj-1");
+    expect(choice("Bot")).toBeNull();
+
+    answer("bots/list", [reviewer, sampleBot]);
+    await rereadEverything();
+    expect(choice("Bot")?.textContent).toContain(sampleBot.name);
+
+    serveCreate(startedTask({}));
+    await choose("Bot", reviewer.name);
+    await describeChange("Format counts");
+    await send();
+    expect(sentTo("devWorkspace/tasks/create")).toEqual([
+      expect.objectContaining({ botId: "bot-2" }),
+    ]);
+  });
+
+  it("offers a model per task without changing the bot, and none once the Space locks it", async () => {
+    serveCreate(startedTask({}));
+    await open("/app/projects/proj-1");
+    expect(choice("Model")?.textContent).toContain("Bot default (GPT-5)");
+
+    await choose("Model", "Claude Sonnet 4.6");
+    await describeChange("Use Claude for the refactor");
+    await send();
     expect(sentTo("devWorkspace/tasks/create")).toEqual([
       expect.objectContaining({ modelProvider: "anthropic", modelId: "claude-sonnet-4-6" }),
     ]);
@@ -612,8 +1245,55 @@ describe("The Projects frame", () => {
     });
     await rereadEverything();
     await click("New task", rail());
-    expect(modelField().disabled).toBe(true);
-    expect(document.body.textContent).toContain("Locked by Space policy");
+    expect(describeBox()).toBeTruthy();
+    expect(choice("Model")).toBeNull();
+  });
+
+  it("keeps a model picked for one change to that change", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await choose("Model", "Claude Sonnet 4.6");
+    await describeChange("Use Claude for the refactor");
+    await send();
+
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    expect(choice("Model")?.textContent).toBe("Bot default (GPT-5)");
+    await act(async () => answered.resolve(startedTask({})));
+    await settle();
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    expect(choice("Model")?.textContent).toBe("Bot default (GPT-5)");
+  });
+
+  it("names no model by its raw id", async () => {
+    const opus = { ...sampleCatalog[1]!, id: "claude-opus-4-1", label: "Claude Opus 4.1" };
+    answer("models/list", [...sampleCatalog, opus]);
+    await open("/app/projects/proj-1");
+    await choose("Model", "Claude Sonnet 4.6");
+
+    answer("models/list", [sampleCatalog[0]!, opus]);
+    await rereadEverything();
+    expect(choice("Model")?.textContent).toBe("Bot default (GPT-5)");
+
+    answer("models/list", [sampleCatalog[1]!, opus]);
+    await rereadEverything();
+    expect(choice("Model")?.textContent).toBe("Bot default");
+  });
+
+  it("offers thinking for the bot's own model when it is the only one connected", async () => {
+    answer("models/credentials", [sampleCredentials[0]!]);
+    serveCreate(startedTask({}));
+    await open("/app/projects/proj-1");
+    expect(choice("Model")).toBeNull();
+
+    await choose("Thinking", "Low");
+    await describeChange("Format counts");
+    await send();
+    const [created] = sentTo("devWorkspace/tasks/create");
+    expect(created).toMatchObject({ thinkingLevel: "low" });
+    expect(created).not.toHaveProperty("modelId");
   });
 });
 
@@ -963,8 +1643,8 @@ describe("The open task", () => {
 
     await enterText("textarea[aria-label^='Message for']", "Check retry nonce");
     dropNext("threads/send");
-    await click("Send message");
-    await click("Send message");
+    await send();
+    await send();
 
     const [first, retried] = sentTo("threads/send");
     expect(sentTo("threads/send")).toHaveLength(2);

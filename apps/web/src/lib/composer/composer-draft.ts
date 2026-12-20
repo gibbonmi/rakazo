@@ -9,6 +9,7 @@ import {
 export const COMPOSER_DRAFT_STORAGE_PREFIX = "rakazo.composerDraft.";
 const COMPOSER_BINDINGS_STORAGE_PREFIX = "rakazo.composerBindings.";
 const COMPOSER_NONCE_STORAGE_PREFIX = "rakazo.composerNonce.";
+export const COMPOSER_SUBMISSION_STORAGE_PREFIX = "rakazo.composerSubmission.";
 const LEGACY_COMPOSER_SEND_STORAGE_PREFIX = "rakazo.composerSend.";
 
 // Older releases saved full send payloads. Remove them on upgrade, including chats
@@ -174,6 +175,20 @@ export function keepComposerRetryNonce(
 
 let sendingWork = false;
 let attachmentWork = false;
+const activeSends = new Set<symbol>();
+let clearCount = 0;
+
+export function trackComposerSend(): () => void {
+  const token = Symbol();
+  activeSends.add(token);
+  return () => {
+    activeSends.delete(token);
+  };
+}
+
+export function composerDraftClearCount(): number {
+  return clearCount;
+}
 
 /**
  * The shell reports work a reload would lose: a send (typed or spoken) until the server answers,
@@ -191,7 +206,9 @@ export function composerHoldsUnsavedWork(): boolean {
 
 /** A refused build can still save a draft locally while a send waits for its answer. */
 export function composerBlocksRequiredReload(): boolean {
-  return pendingSubmissions.size > 0 || sendingWork || unsavedDrafts.size > 0;
+  return (
+    pendingSubmissions.size > 0 || activeSends.size > 0 || sendingWork || unsavedDrafts.size > 0
+  );
 }
 
 /** Unsaved composer work, or saved text in any composer that has not been sent. */
@@ -271,11 +288,12 @@ function forgetChat(chat: string) {
   }
 }
 
-/** Signing out leaves no saved draft, its mentions or its retry nonce for whoever uses this browser next. */
 export function clearComposerDrafts(): void {
+  clearCount += 1;
   recording = undefined;
   deletedChats.clear();
   pendingSubmissions.clear();
+  activeSends.clear();
   unsavedDrafts.clear();
   try {
     const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
@@ -284,6 +302,7 @@ export function clearComposerDrafts(): void {
         key?.startsWith(COMPOSER_DRAFT_STORAGE_PREFIX) ||
         key?.startsWith(COMPOSER_BINDINGS_STORAGE_PREFIX) ||
         key?.startsWith(COMPOSER_NONCE_STORAGE_PREFIX) ||
+        key?.startsWith(COMPOSER_SUBMISSION_STORAGE_PREFIX) ||
         key?.startsWith(LEGACY_COMPOSER_SEND_STORAGE_PREFIX)
       )
         localStorage.removeItem(key);
