@@ -99,36 +99,83 @@ function writeRegularFileBytesNoFollow(
   }
 }
 
-async function execGit(
+export async function gitEnvWithoutConfigHooks(
+  repoOrWorktreePath: string,
+  extraEnv: Record<string, string> | undefined,
+  timeout: number,
+  signal?: AbortSignal,
+): Promise<NodeJS.ProcessEnv> {
+  const env = safeGitEnv(extraEnv);
+  const pattern = "^hook\\..*\\.(command|event)$";
+  signal?.throwIfAborted();
+  const listed = await execFileAsync(
+    "git",
+    safeGitArgs(repoOrWorktreePath, ["config", "-z", "--name-only", "--get-regexp", pattern]),
+    // Under C.UTF-8, glibc's regex engine skips non-UTF-8 bytes in `.`, hiding Latin-1 hook names.
+    { env: { ...env, LC_ALL: "C", LANG: "C" }, timeout, signal, encoding: "buffer" },
+  ).catch((error: { code?: unknown }) => {
+    if (error.code === 1) return { stdout: Buffer.alloc(0) }; // Nothing matched.
+    throw error;
+  });
+  let decoded: string;
+  try {
+    decoded = new TextDecoder("utf-8", { fatal: true }).decode(listed.stdout);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new ClientError(
+        "CONFLICT",
+        "This repository declares a Git hook whose name is not valid UTF-8, so Rakazo cannot disable it safely.",
+      );
+    }
+    throw error;
+  }
+  const keys = decoded.split("\0").filter(Boolean);
+  const names = [...new Set(keys.map((key) => key.slice("hook.".length, key.lastIndexOf("."))))];
+  env.GIT_CONFIG_COUNT = String(names.length);
+  for (const [index, name] of names.entries()) {
+    env[`GIT_CONFIG_KEY_${index}`] = `hook.${name}.enabled`;
+    env[`GIT_CONFIG_VALUE_${index}`] = "false";
+  }
+  return env;
+}
+
+export async function execGit(
   repoOrWorktreePath: string,
   args: readonly string[],
   options: {
     timeoutMs?: number;
     extraEnv?: Record<string, string>;
     literalPathspecs?: boolean;
+    signal?: AbortSignal;
   } = {},
 ): Promise<{ stdout: string; stderr: string }> {
+  const { signal } = options;
+  const timeout = options.timeoutMs ?? 20_000;
+  const env = await gitEnvWithoutConfigHooks(repoOrWorktreePath, options.extraEnv, timeout, signal);
+  // Node would still start the child for a signal that has already aborted, and only then kill it.
+  signal?.throwIfAborted();
   const { stdout, stderr } = await execFileAsync(
     "git",
     safeGitArgs(repoOrWorktreePath, args, { literalPathspecs: options.literalPathspecs }),
-    {
-      env: safeGitEnv(options.extraEnv),
-      timeout: options.timeoutMs ?? 20_000,
-      maxBuffer: 8 * 1024 * 1024,
-    },
+    { env, timeout, maxBuffer: 8 * 1024 * 1024, signal },
   );
   return { stdout, stderr };
 }
 
-function execGitWithStdin(
+async function execGitWithStdin(
   repoOrWorktreePath: string,
   args: readonly string[],
   stdinText: string,
   options: { timeoutMs?: number; extraEnv?: Record<string, string> } = {},
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const env = await gitEnvWithoutConfigHooks(
+    repoOrWorktreePath,
+    options.extraEnv,
+    options.timeoutMs ?? 15_000,
+  );
   return new Promise((resolve, reject) => {
     const child = spawn("git", safeGitArgs(repoOrWorktreePath, args), {
-      env: safeGitEnv(options.extraEnv),
+      env,
       stdio: ["pipe", "pipe", "pipe"],
     });
     const stdoutChunks: Buffer[] = [];
@@ -563,6 +610,7 @@ interface BuiltTempIndexSnapshot {
   tempDir: string;
   tempIndex: string;
   treeDigest: string;
+  treeId: string;
   patchText: string;
   changedFiles: DevCandidateFile[];
 }
@@ -640,11 +688,13 @@ async function buildTempIndexSnapshot(input: {
       }
     }
     const treeDigest = hash.digest("hex");
+    const { stdout: treeId } = await execGit(input.worktreePath, ["write-tree"], { extraEnv });
     const changedFiles = parseUnifiedPatchFiles(diffStdout);
     return {
       tempDir,
       tempIndex,
       treeDigest,
+      treeId: treeId.trim(),
       patchText: diffStdout,
       changedFiles,
     };
@@ -660,6 +710,7 @@ export async function captureWorkspaceSnapshot(input: {
   extraSecrets?: readonly string[];
 }): Promise<{
   treeDigest: string;
+  treeId: string;
   patchText: string;
   changedFiles: DevCandidateFile[];
 }> {
@@ -667,6 +718,7 @@ export async function captureWorkspaceSnapshot(input: {
   try {
     return {
       treeDigest: built.treeDigest,
+      treeId: built.treeId,
       patchText: built.patchText,
       changedFiles: built.changedFiles,
     };
