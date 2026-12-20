@@ -5,7 +5,7 @@ import type {
   DevRecoveryAction,
   DevTaskDetail,
 } from "@rakazo/contracts";
-import { newClientId } from "@rakazo/core";
+import { errorStatus, newClientId } from "@rakazo/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import {
@@ -23,6 +23,20 @@ import { reviewRefusal, setRefusal } from "./task-refusals";
 
 /** The retry key of a send that has not landed, kept across a switch to another task and back. */
 const unsentContinues = new Map<string, string>();
+/** Retry keys for accept and undo calls whose delivery outcome is unknown after a transport error. */
+const pendingAcceptanceKeys = new Map<string, string>();
+
+const UNCERTAIN_DELIVERY_STATUSES = new Set([408, 429, 502, 503, 504]);
+
+function shouldKeepAcceptanceKey(error: unknown): boolean {
+  const status = errorStatus(error);
+  return status === undefined || UNCERTAIN_DELIVERY_STATUSES.has(status);
+}
+
+export function clearTaskActionKeys(): void {
+  unsentContinues.clear();
+  pendingAcceptanceKeys.clear();
+}
 
 /** One key per thing being retried, so a call that may have landed is not made twice. */
 function useRetryKeys() {
@@ -256,6 +270,61 @@ export function useRecover(task: DevTaskDetail) {
     pending: recover.pending,
     run: (action: DevRecoveryAction) => recover.run(submission(action)),
   };
+}
+
+function useCandidateAcceptanceAction(
+  task: DevTaskDetail,
+  action: "accept" | "undo",
+  fallback: string,
+  onSettled?: () => void,
+) {
+  const queryClient = useQueryClient();
+  const mutation = useSave({
+    save: async (
+      input: { taskId: string; candidateId: string; slot: string; operationKey: string },
+      client,
+    ) => {
+      const { taskId, candidateId, slot, operationKey } = input;
+      setRefusal(reviewRefusal(taskId), null);
+      try {
+        if (action === "accept") {
+          await client.devWorkspace.candidates.accept({ taskId, candidateId, operationKey });
+        } else {
+          await client.devWorkspace.candidates.undoAccept({ taskId, candidateId, operationKey });
+        }
+        pendingAcceptanceKeys.delete(slot);
+      } catch (error) {
+        if (!shouldKeepAcceptanceKey(error)) pendingAcceptanceKeys.delete(slot);
+        setRefusal(reviewRefusal(taskId), errorText(error, fallback));
+        throw error;
+      } finally {
+        await spaceChanged("projects", queryClient);
+      }
+    },
+    onSaved: () => onSettled?.(),
+  });
+
+  return {
+    pending: mutation.pending,
+    run: () => {
+      const candidateId = task.activeCandidate?.id;
+      if (!candidateId) return;
+      const slot = `${task.id}:${candidateId}:${action}`;
+      const operationKey = pendingAcceptanceKeys.get(slot) ?? `${action}:${newClientId()}`;
+      pendingAcceptanceKeys.set(slot, operationKey);
+      mutation.run({ taskId: task.id, candidateId, slot, operationKey });
+    },
+  };
+}
+
+export function useAcceptCandidate(task: DevTaskDetail, onSettled?: () => void) {
+  const { t } = useLingui();
+  return useCandidateAcceptanceAction(task, "accept", t`Could not accept change`, onSettled);
+}
+
+export function useUndoAccept(task: DevTaskDetail, onSettled?: () => void) {
+  const { t } = useLingui();
+  return useCandidateAcceptanceAction(task, "undo", t`Could not undo accept`, onSettled);
 }
 
 export function useDownloadPatch(taskId: string) {

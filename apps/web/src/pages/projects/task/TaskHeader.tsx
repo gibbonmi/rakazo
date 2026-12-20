@@ -10,8 +10,16 @@ import type { TaskView } from "./task-view";
 /** The rail row's mark, with a word only where the mark alone leaves the person guessing. */
 function PhaseMark({ view, quietSince }: { view: TaskView; quietSince: number | null }) {
   const { t } = useLingui();
-  if (view.turn === "closed") {
+  if (view.phase === "archived") {
     return <Archive role="img" aria-label={t`Archived`} className="size-3.5 shrink-0" />;
+  }
+  if (view.phase === "accepted") {
+    return (
+      <span className="flex shrink-0 items-center gap-1 text-success">
+        <GitBranch aria-hidden className="size-3.5 shrink-0" />
+        <Trans>Accepted</Trans>
+      </span>
+    );
   }
   if (quietSince !== null) return <LiveMark since={quietSince} />;
   return (

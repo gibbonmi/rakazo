@@ -140,7 +140,7 @@ function TimelineRow({
               ? { ...approval, primary: view.next === "approve" }
               : null
           }
-          editable={view.turn === "you"}
+          editable={view.turn === "you" || view.phase === "accepted"}
         />
       );
     case "edit":
@@ -276,7 +276,7 @@ export function TaskTimeline({
           label={t`Message for ${task.title}`}
           placeholder={t`Ask ${task.bot.name} to plan, revise, or implement...`}
           pending={thread.send.pending}
-          disabled={view.turn === "closed"}
+          disabled={view.phase === "archived"}
           chips={null}
           footer={null}
           error={null}

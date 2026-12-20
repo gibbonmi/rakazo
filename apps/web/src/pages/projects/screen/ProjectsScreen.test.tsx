@@ -21,9 +21,11 @@ import {
   sampleTaskDetail,
   sampleTaskSummary,
   summaryOf,
+  TASK_PHASE_FIXTURES,
 } from "../../../../e2e/fixtures/projects-fixtures";
 import { clearComposerDrafts } from "../../../lib/composer/composer-draft";
 import { ProjectsScreen } from "./ProjectsScreen";
+import { clearTaskActionKeys } from "./task-actions";
 import { clearRefusals } from "./task-refusals";
 
 type Input = Record<string, unknown>;
@@ -100,6 +102,12 @@ const refusal = (message: string) =>
     { status: 400 },
   );
 
+const conflict = (message: string) =>
+  Response.json(
+    { json: { defined: false, code: "CONFLICT", status: 409, message } },
+    { status: 409 },
+  );
+
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let queryClient: QueryClient;
@@ -121,6 +129,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => {};
   clearComposerDrafts();
   clearRefusals();
+  clearTaskActionKeys();
   reads = {};
   sent = {};
   failures = {};
@@ -145,6 +154,11 @@ beforeEach(() => {
   answer("devWorkspace/feedback/submit", { id: "fb-1" });
   answer("devWorkspace/checks/run", sampleTaskDetail.checks[0]);
   answer("devWorkspace/workspace/recover", sampleTaskDetail);
+  answer("devWorkspace/candidates/accept", TASK_PHASE_FIXTURES.accepted.task);
+  answer("devWorkspace/candidates/undoAccept", {
+    ...TASK_PHASE_FIXTURES.verified.task,
+    undone: "deleted",
+  });
   answer("threads/get", sampleSnapshot);
   answer("threads/head", { threadId: "thread-1", cursor: 1 });
   answer("threads/send", { runId: "run-2", messageId: "msg-2" });
@@ -1760,4 +1774,266 @@ describe("What the agent did", () => {
     expect(control("Continue", thread())).toBeTruthy();
     expect(document.activeElement).toBe(composer());
   });
+});
+
+describe("Accepting, redoing, and undoing a change", () => {
+  const verifiedTask = TASK_PHASE_FIXTURES.verified.task;
+  const acceptedTask = TASK_PHASE_FIXTURES.accepted.task;
+  const branch = "rakazo/add-petabyte-support-a1b2c3d4";
+
+  const actionsBar = () => document.body.querySelector('[aria-label="Change actions"]')!;
+  const header = () => document.body.querySelector("main header")!;
+
+  it("holds pending without optimistic false success, then shows the real branch, commit, and safe copy command", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const held = deferred<DevTaskDetail>();
+    let current = verifiedTask;
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", async () => {
+      const next = await held.promise;
+      current = next;
+      return next;
+    });
+
+    await open();
+    const acceptButton = control("Accept", actionsBar()) as HTMLButtonElement;
+    expect(acceptButton).toBeTruthy();
+    acceptButton.focus();
+
+    await press(acceptButton, "Accept");
+    expect((control("Accept", actionsBar()) as HTMLButtonElement).disabled).toBe(true);
+    expect((control("Accept", actionsBar()) as HTMLButtonElement).getAttribute("aria-busy")).toBe(
+      "true",
+    );
+    expect((control("Redo", actionsBar()) as HTMLButtonElement).disabled).toBe(true);
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().textContent).not.toContain(branch);
+
+    held.resolve(acceptedTask);
+    await settle();
+
+    expect(sentTo("devWorkspace/candidates/accept")).toEqual([
+      {
+        taskId: verifiedTask.id,
+        candidateId: verifiedTask.activeCandidate!.id,
+        operationKey: expect.any(String),
+      },
+    ]);
+    expect(header().textContent).toContain("Accepted");
+    expect(rail().querySelector('[aria-label="Accepted"]')).toBeTruthy();
+    expect(rail().querySelector('[aria-label="Your turn"]')).toBeNull();
+    expect(actionsBar().textContent).toContain(branch);
+    expect(actionsBar().textContent).toContain("abcdef1");
+    expect(control("Undo", actionsBar())).toBeTruthy();
+    expect(document.activeElement).toBe(control("Copy git switch command", actionsBar()));
+
+    await click("Copy git switch command", actionsBar());
+    expect(writeText).toHaveBeenCalledWith(`git switch ${branch}`);
+  });
+
+  it("undoes an accepted change, restores Accept focus, and sends a fresh key on re-accept", async () => {
+    let current = verifiedTask;
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", () => {
+      current = acceptedTask;
+      return current;
+    });
+    answer("devWorkspace/candidates/undoAccept", () => {
+      current = verifiedTask;
+      return { ...current, undone: "deleted" };
+    });
+
+    await open();
+    await click("Accept", actionsBar());
+    expect(header().textContent).toContain("Accepted");
+
+    const undoButton = control("Undo", actionsBar()) as HTMLButtonElement;
+    undoButton.focus();
+    await press(undoButton, "Undo");
+
+    expect(sentTo("devWorkspace/candidates/undoAccept")).toEqual([
+      {
+        taskId: acceptedTask.id,
+        candidateId: acceptedTask.activeCandidate!.id,
+        operationKey: expect.any(String),
+      },
+    ]);
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().textContent).not.toContain(branch);
+    expect(document.activeElement).toBe(control("Accept", actionsBar()));
+
+    await click("Accept", actionsBar());
+    const [firstAccept, secondAccept] = sentTo("devWorkspace/candidates/accept");
+    expect(secondAccept?.operationKey).not.toBe(firstAccept?.operationKey);
+  });
+
+  it("reuses the operation key after a network drop and mints a fresh key after a server conflict", async () => {
+    let current = verifiedTask;
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", () => {
+      current = acceptedTask;
+      return current;
+    });
+
+    await open();
+    dropNext("devWorkspace/candidates/accept");
+    await click("Accept", actionsBar());
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain("offline");
+    expect(header().textContent).not.toContain("Accepted");
+
+    await click("Accept", actionsBar());
+    const [dropped, retried] = sentTo("devWorkspace/candidates/accept");
+    expect(retried?.operationKey).toBe(dropped?.operationKey);
+    expect(header().textContent).toContain("Accepted");
+
+    answer("devWorkspace/candidates/undoAccept", () =>
+      conflict(
+        `Branch "${branch}" is checked out, so branch "${branch}" was left in place. Switch that working tree to another branch, then undo again.`,
+      ),
+    );
+    await click("Undo", actionsBar());
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain("is checked out");
+
+    answer("devWorkspace/candidates/undoAccept", () => {
+      current = verifiedTask;
+      return { ...current, undone: "deleted" };
+    });
+    await click("Undo", actionsBar());
+    const [refusedUndo, retriedUndo] = sentTo("devWorkspace/candidates/undoAccept");
+    expect(retriedUndo?.operationKey).not.toBe(refusedUndo?.operationKey);
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+    expect(header().textContent).not.toContain("Accepted");
+  });
+
+  it("keeps accept refusals attached to the task that asked across a task switch", async () => {
+    const held = deferred<Response>();
+    serveTasks(verifiedTask, formatTask);
+    answer("devWorkspace/candidates/accept", () => held.promise);
+    await open();
+
+    await click("Accept", actionsBar());
+    await openTask(formatTask.title);
+    held.resolve(conflict(`Branch "${branch}" is in the way, so nothing was accepted.`));
+    await settle();
+
+    expect(host.textContent).not.toContain("is in the way");
+    await openTask(verifiedTask.title);
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain("is in the way");
+  });
+
+  it("keeps Accept reachable when checks failed and switches to recovery if Accept discovers drift", async () => {
+    const failedCheckTask = TASK_PHASE_FIXTURES.check_failed.task;
+    let current = failedCheckTask;
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", () => {
+      current = TASK_PHASE_FIXTURES.drifted.task;
+      return conflict("The task's files no longer match the change you reviewed.");
+    });
+
+    await open();
+    expect(control("Redo", actionsBar())).toBeTruthy();
+    expect(control("Accept", actionsBar())).toBeTruthy();
+
+    await click("Accept", actionsBar());
+
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain("no longer match");
+    expect(control("Keep these edits", actionsBar())).toBeTruthy();
+    expect(control("Accept", actionsBar())).toBeUndefined();
+  });
+
+  it("handles moved, gone, and leftover branches from the contract without offering broken copy", async () => {
+    const movedTask: DevTaskDetail = {
+      ...acceptedTask,
+      activeCandidate: { ...acceptedTask.activeCandidate!, acceptedRefState: "moved" },
+    };
+    serveTasks(movedTask);
+    await open();
+    expect(actionsBar().textContent).toContain("Branch moved since accept");
+    expect(control("Copy git switch command", actionsBar())).toBeTruthy();
+    expect(control("Undo", actionsBar())).toBeTruthy();
+
+    const goneTask: DevTaskDetail = {
+      ...acceptedTask,
+      activeCandidate: { ...acceptedTask.activeCandidate!, acceptedRefState: "gone" },
+    };
+    serveTasks(goneTask);
+    await rereadEverything();
+    expect(actionsBar().textContent).toContain("Branch removed from repository");
+    expect(control("Copy git switch command", actionsBar())).toBeUndefined();
+    expect(control("Accept", actionsBar())).toBeTruthy();
+    expect(control("Undo", actionsBar())).toBeTruthy();
+
+    const leftoverTask: DevTaskDetail = {
+      ...verifiedTask,
+      acceptedRef: acceptedTask.acceptedRef,
+      activeCandidate: {
+        ...acceptedTask.activeCandidate!,
+        acceptedAt: null,
+        acceptedRefState: "present",
+      },
+    };
+    serveTasks(leftoverTask);
+    await rereadEverything();
+    expect(actionsBar().textContent).toContain("Branch still exists in repository");
+    expect(control("Copy git switch command", actionsBar())).toBeTruthy();
+    expect(control("Undo", actionsBar())).toBeTruthy();
+    expect(control("Accept", actionsBar())).toBeTruthy();
+  });
+
+  it("preserves unsent composer text across accept and signal updates, and supports Redo on an accepted task", async () => {
+    let current = verifiedTask;
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    await open();
+
+    await enterText("textarea[aria-label^='Message for']", "Also document exabytes");
+    current = acceptedTask;
+    await signal("projects");
+
+    expect(header().textContent).toContain("Accepted");
+    expect(composer()?.disabled).toBe(false);
+    expect(composer()?.value).toBe("Also document exabytes");
+
+    await click("Redo", actionsBar());
+    await click("Ask for changes");
+    expect(document.activeElement).toBe(composer());
+
+    await click("Redo", actionsBar());
+    await click("Start over");
+    const confirmButton = document.body.querySelector(
+      '[role="alertdialog"] button:last-of-type',
+    ) as HTMLButtonElement | null;
+    await press(confirmButton, "Confirm Start over");
+    expect(sentTo("devWorkspace/workspace/recover")[0]).toMatchObject({
+      taskId: acceptedTask.id,
+      action: "reset_to_base",
+    });
+  });
+
+  it.each(["asking", "working", "archived"] as const)(
+    "does not offer Accept or Undo while the task is %s",
+    async (phase) => {
+      const fixture = TASK_PHASE_FIXTURES[phase];
+      serveTasks({
+        ...fixture.task,
+        activeCandidateId: verifiedTask.activeCandidateId,
+        activeCandidate: verifiedTask.activeCandidate,
+        candidates: verifiedTask.candidates,
+        archivedAt: phase === "archived" ? now : null,
+      });
+      answer("threads/get", fixture.snapshot);
+      await open();
+
+      expect(control("Accept", host)).toBeUndefined();
+      expect(control("Undo", host)).toBeUndefined();
+    },
+  );
 });

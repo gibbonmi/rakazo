@@ -37,6 +37,19 @@ describe("rail rows", () => {
     expect(row("changed", true).stats).toEqual({ additions: 1, deletions: 0 });
     expect(row("changed").stats).toBeNull();
   });
+
+  it("marks an accepted task as closed with the accepted branch fact", () => {
+    expect(row("accepted")).toMatchObject({
+      turn: "closed",
+      checks: null,
+      accepted: true,
+    });
+    expect(row("verified")).toMatchObject({
+      turn: "you",
+      checks: "passed",
+      accepted: false,
+    });
+  });
 });
 
 describe("repositories not opened yet", () => {

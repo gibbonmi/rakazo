@@ -31,5 +31,31 @@ describe("phaseOf without a phase from the server", () => {
     expect(phaseOf(approved, "waiting_input")).toBe("asking");
     expect(phaseOf(approved, "completed")).toBe("stopped");
     expect(phaseOf(task({ status: "drifted" }), null)).toBe("drifted");
+    expect(
+      phaseOf(
+        task({
+          approvedPlanVersion: 1,
+          approvedWorkspaceGeneration: 1,
+          plans: [{ ...sampleTaskDetail.plans[0]!, status: "approved" }],
+          grants: [
+            {
+              planVersion: 1,
+              workspaceGeneration: 1,
+              operation: "workspace.write",
+              status: "consumed",
+              grantedAt: sampleTaskDetail.createdAt,
+            } as DevTaskDetail["grants"][number],
+          ],
+          activeCandidate: {
+            ...sampleTaskDetail.activeCandidate!,
+            acceptedRef: "refs/heads/rakazo/add-petabyte-support-a1b2c3d4",
+            acceptedCommit: "abcdef1234567890abcdef1234567890abcdef12",
+            acceptedAt: "2026-12-18T00:05:00.000Z",
+            acceptedRefState: "present",
+          },
+        }),
+        null,
+      ),
+    ).toBe("accepted");
   });
 });

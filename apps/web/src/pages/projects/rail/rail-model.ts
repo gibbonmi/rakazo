@@ -17,6 +17,7 @@ export type RailTask = {
   turn: RowTurn;
   stats: { additions: number; deletions: number } | null;
   checks: "passed" | "failed" | null;
+  accepted: boolean;
 };
 
 export type RailRepository = {
@@ -43,6 +44,7 @@ function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask
         }
       : null,
     checks: phase === "verified" ? "passed" : phase === "check_failed" ? "failed" : null,
+    accepted: phase === "accepted",
   };
 }
 
