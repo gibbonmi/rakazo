@@ -25,7 +25,8 @@ type NextStep =
   | "recover"
   | "run-checks"
   | "redo"
-  | "review";
+  | "accept"
+  | "copy";
 
 /** What the task's phase lets the screen offer. */
 export type TaskView = {
@@ -46,7 +47,8 @@ const NEXT: Record<TaskPhase, NextStep | null> = {
   checking: null,
   check_failed: "redo",
   check_interrupted: "run-checks",
-  verified: "review",
+  verified: "accept",
+  accepted: "copy",
   failed: "retry",
   interrupted: "recover",
   drifted: "recover",

@@ -126,7 +126,7 @@ export interface TaskPhaseFacts {
   };
   plans: readonly Prisma.DevPlanRevisionGetPayload<typeof taskPhasePlanRead>[];
   grants: readonly Prisma.DevPlanGrantGetPayload<typeof taskPhaseGrantRead>[];
-  candidate: { planVersion: number; createdAt: Date } | null;
+  candidate: { planVersion: number; createdAt: Date; acceptedAt: Date | null } | null;
   checks: readonly CheckReceipt[];
   writerActive: boolean;
   turn: ThreadTurn;
@@ -147,13 +147,17 @@ function currentPlan({ task, plans, grants }: TaskPhaseFacts) {
     plan.status === "approved" &&
     task.approvedPlanVersion === plan.version &&
     task.approvedWorkspaceGeneration === task.workspaceGeneration;
+  const writeApprovedAt = approvals
+    .filter((grant) => grant.operation === "workspace.write")
+    .map((grant) => grant.grantedAt);
   return {
     version: plan.version,
     createdAt: plan.createdAt,
     namedChecks: parsePlanStringList(plan.id, "namedChecks", plan.namedChecks),
     approved,
-    mayWrite: approved && approvals.some((grant) => grant.operation === "workspace.write"),
+    mayWrite: approved && writeApprovedAt.length > 0,
     approvedAt: approvals.map((grant) => grant.grantedAt),
+    writeApprovedAt,
   };
 }
 
@@ -166,6 +170,7 @@ function movedOnSince(
     plan?.createdAt,
     ...(plan?.approvedAt ?? []),
     facts.candidate?.createdAt,
+    facts.candidate?.acceptedAt ?? undefined,
     ...facts.checks.map((check) => check.createdAt),
   ].some((at) => at !== undefined && at > ended);
 }
@@ -186,13 +191,20 @@ export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
   if (turn.kind === "failed" && !movedOnSince(facts, plan, turn.endedAt)) return "failed";
   if (plan && !plan.approved) return "plan_ready";
   if (plan && candidate) {
-    if (candidate.planVersion < plan.version && plan.mayWrite) return "stopped";
+    const acceptedAt = candidate.acceptedAt;
+    const acceptedAfterWriteGrant =
+      acceptedAt !== null && plan.writeApprovedAt.every((grantedAt) => acceptedAt >= grantedAt);
+    if (candidate.planVersion < plan.version && plan.mayWrite && !acceptedAfterWriteGrant) {
+      return "stopped";
+    }
+    if (acceptedAt !== null) return "accepted";
     if (task.status === "verified") return "verified";
     const receipts = latestNamedCheckReceipts(checks, plan);
     if (receipts.some((check) => check.status === "failed")) return "check_failed";
     if (receipts.some((check) => check.status === "interrupted")) return "check_interrupted";
     return "changed";
   }
+  if (candidate?.acceptedAt) return "accepted";
   if (plan) return plan.mayWrite ? "stopped" : "plan_ready";
   return "new";
 }

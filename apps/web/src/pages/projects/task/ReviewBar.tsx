@@ -69,7 +69,7 @@ export function ReviewBar({
     <IconAction
       icon={Download}
       name={t`Download patch`}
-      variant={view.next === "review" ? "default" : "ghost"}
+      variant={view.next === "accept" ? "default" : "ghost"}
       size="icon-sm"
       disabled={download.pending}
       onClick={() => download.run(changed.id)}

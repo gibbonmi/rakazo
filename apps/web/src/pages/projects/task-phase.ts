@@ -24,12 +24,28 @@ function phaseFromStatus(task: DevTaskDetail, runStatus: RunStatus | null): Task
   if (plan && !approved) return "plan_ready";
   const candidate = task.activeCandidate;
   if (plan && candidate) {
-    if (candidate.planVersion < plan.version && mayWrite) return "stopped";
+    const acceptedAt = candidate.acceptedAt ? Date.parse(candidate.acceptedAt) : null;
+    const writeGrantTimes = task.grants
+      .filter(
+        (grant) =>
+          grant.planVersion === plan.version &&
+          grant.workspaceGeneration === task.workspaceGeneration &&
+          grant.operation === "workspace.write" &&
+          (grant.status === "granted" || grant.status === "consumed"),
+      )
+      .map((grant) => Date.parse(grant.grantedAt));
+    const acceptedAfterWriteGrant =
+      acceptedAt !== null && writeGrantTimes.every((grantedAt) => acceptedAt >= grantedAt);
+    if (candidate.planVersion < plan.version && mayWrite && !acceptedAfterWriteGrant) {
+      return "stopped";
+    }
+    if (candidate.acceptedAt !== null) return "accepted";
     if (task.status === "verified") return "verified";
     if (task.latestCheckStatus === "failed") return "check_failed";
     if (task.latestCheckStatus === "interrupted") return "check_interrupted";
     return "changed";
   }
+  if (candidate?.acceptedAt) return "accepted";
   if (plan) return mayWrite ? "stopped" : "plan_ready";
   return "new";
 }

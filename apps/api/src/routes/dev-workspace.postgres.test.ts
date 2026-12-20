@@ -598,6 +598,128 @@ describePostgres(
       await expectPhase(task, "verified");
     });
 
+    it("names accepted across list and detail through accept, branch changes, undo and follow-up work", async () => {
+      const { repoPath } = createTempRepo(rootTmp, "accept-phase");
+      const {
+        client,
+        createTask,
+        phases,
+        expectPhase,
+        savePlan,
+        approve,
+        edit,
+        check,
+        send,
+        settleRun,
+      } = await seedTaskList({ workspaceRoots: [repoPath] });
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: repoPath, env: gitEnv, encoding: "utf8" }).trim();
+      const task = await createTask("Accept phase flow");
+      await savePlan(task);
+      await approve(task, "workspace.write");
+      await approve(task, "workspace.check");
+      const candidate = await edit(task, 1, cleanEdit);
+      await check(task, candidate.id);
+      await expectPhase(task, "verified");
+
+      const signalled: unknown[] = [];
+      const changes = vi
+        .spyOn(events, "publishSpaceChange")
+        .mockImplementation(async (_spaceId, kind) => {
+          signalled.push([kind, await phases(task)]);
+        });
+      const accepted = await client.devWorkspace.candidates.accept({
+        taskId: task,
+        candidateId: candidate.id,
+        operationKey: `accept:${randomUUID()}`,
+      });
+      changes.mockRestore();
+      expect(accepted.phase).toBe("accepted");
+      expect(signalled).toEqual([["projects", { list: "accepted", detail: "accepted" }]]);
+      await expectPhase(task, "accepted");
+
+      const branch = accepted.acceptedRef!;
+      const head = git("rev-parse", "HEAD");
+      git("update-ref", branch, head);
+      expect((await client.devWorkspace.tasks.get({ taskId: task })).activeCandidate).toMatchObject(
+        { acceptedRef: branch, acceptedRefState: "moved" },
+      );
+      await expectPhase(task, "accepted");
+
+      git("update-ref", "-d", branch);
+      expect((await client.devWorkspace.tasks.get({ taskId: task })).activeCandidate).toMatchObject(
+        { acceptedRef: branch, acceptedRefState: "gone" },
+      );
+      await expectPhase(task, "accepted");
+
+      const restored = await client.devWorkspace.candidates.accept({
+        taskId: task,
+        candidateId: candidate.id,
+        operationKey: `reaccept:${randomUUID()}`,
+      });
+      expect(restored.activeCandidate?.acceptedRefState).toBe("present");
+      await expectPhase(task, "accepted");
+
+      const undoSignalled: unknown[] = [];
+      const undoChanges = vi
+        .spyOn(events, "publishSpaceChange")
+        .mockImplementation(async (_spaceId, kind) => {
+          undoSignalled.push([kind, await phases(task)]);
+        });
+      const undone = await client.devWorkspace.candidates.undoAccept({
+        taskId: task,
+        candidateId: candidate.id,
+        operationKey: `undo:${randomUUID()}`,
+      });
+      undoChanges.mockRestore();
+      expect(undone.undone).toBe("deleted");
+      expect(undoSignalled).toEqual([["projects", { list: "verified", detail: "verified" }]]);
+      await expectPhase(task, "verified");
+
+      const failing = await edit(task, 1, 'export const formatSize = (n) => n + " B";   \n');
+      await check(task, failing.id);
+      await expectPhase(task, "check_failed");
+      await client.devWorkspace.candidates.accept({
+        taskId: task,
+        candidateId: failing.id,
+        operationKey: `accept-failed-check:${randomUUID()}`,
+      });
+      await expectPhase(task, "accepted");
+      await client.devWorkspace.candidates.undoAccept({
+        taskId: task,
+        candidateId: failing.id,
+        operationKey: `undo-failed-check:${randomUUID()}`,
+      });
+      await expectPhase(task, "check_failed");
+
+      await send(task, "Try again");
+      await settleRun(task, "failed");
+      await expectPhase(task, "failed");
+      await client.devWorkspace.candidates.accept({
+        taskId: task,
+        candidateId: failing.id,
+        operationKey: `accept-over-failed-run:${randomUUID()}`,
+      });
+      await expectPhase(task, "accepted");
+
+      await send(task, "Follow-up after accept");
+      await settleRun(task, "failed");
+      await expectPhase(task, "failed");
+      await edit(task, 1, cleanEdit);
+      await expectPhase(task, "changed");
+
+      const finalCandidate = (await client.devWorkspace.tasks.get({ taskId: task }))
+        .activeCandidate!;
+      await client.devWorkspace.candidates.accept({
+        taskId: task,
+        candidateId: finalCandidate.id,
+        operationKey: `accept-before-archive:${randomUUID()}`,
+      });
+      await expectPhase(task, "accepted");
+      await client.devWorkspace.tasks.archive({ taskId: task, archived: true });
+      await expectPhase(task, "archived");
+    });
+
     it("names the phase of states a task's own fields used to misread", async () => {
       const ctx = await seedTaskList();
       const { client, createTask, expectPhase, savePlan, approve, edit, check, send, settleRun } =
