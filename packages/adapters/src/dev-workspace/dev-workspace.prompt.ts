@@ -49,9 +49,15 @@ export function devTaskSystemContext(input: {
     const planApproved =
       input.approvedPlanVersion === input.activePlan.version &&
       input.approvedWorkspaceGeneration === input.workspaceGeneration &&
+      input.activePlan.workspaceGeneration === input.workspaceGeneration &&
       input.activePlan.status === "approved";
+    const planStatus = planApproved
+      ? "approved"
+      : input.activePlan.status === "approved"
+        ? "draft"
+        : input.activePlan.status;
     lines.push(
-      `Current plan v${input.activePlan.version} (${planApproved ? "approved" : input.activePlan.status}, revised by ${input.activePlan.createdByActor}): ${input.activePlan.summary}`,
+      `Current plan v${input.activePlan.version} (${planStatus}, revised by ${input.activePlan.createdByActor}): ${input.activePlan.summary}`,
     );
     if (input.activePlan.planSteps.length > 0) {
       lines.push("Plan steps:");
