@@ -16,6 +16,8 @@ import {
 import { ClientError } from "@rakazo/core";
 import { assertLeaseHeld, canViewBot, IsolationError, isUniqueViolation } from "@rakazo/db";
 import * as z from "zod";
+import { readBranches } from "./workspace-accept-git.js";
+import { readCandidateAcceptance } from "./workspace-accept-records.js";
 import { publishTaskCandidateSnapshot } from "./workspace-candidates.js";
 import { interruptRunningChecks, recoverOrphanedChecks } from "./workspace-check-recovery.js";
 import {
@@ -169,7 +171,14 @@ export async function listDevTasks(
     activeCandidateIds.length > 0
       ? deps.prisma.devTaskCandidate.findMany({
           where: { id: { in: activeCandidateIds }, spaceId: actor.spaceId },
-          select: { id: true, changedFiles: true, planVersion: true, createdAt: true },
+          select: {
+            id: true,
+            changedFiles: true,
+            planVersion: true,
+            createdAt: true,
+            acceptedRef: true,
+            acceptedAt: true,
+          },
         })
       : [],
     activeCandidateIds.length > 0
@@ -258,6 +267,7 @@ export async function listDevTasks(
       changedFileCount: activeCandidate
         ? parseCandidateFiles(activeCandidate.id, activeCandidate.changedFiles).length
         : 0,
+      acceptedRef: activeCandidate?.acceptedAt ? activeCandidate.acceptedRef : null,
       archivedAt: row.archivedAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
@@ -419,7 +429,12 @@ export async function getDevTaskDetail(
     writerActive,
     turn,
   });
-  const mappedCandidates = candidates.map(mapCandidate);
+  const repoPath = task.project.repositoryPath;
+  const branches = candidates.some((row) => row.acceptedRef) ? await readBranches(repoPath) : [];
+  const mappedCandidates = candidates.map((row) => ({
+    ...mapCandidate(row),
+    ...readCandidateAcceptance(branches, row),
+  }));
   const activeCandidate = freshTask.activeCandidateId
     ? (mappedCandidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null)
     : null;
@@ -464,6 +479,7 @@ export async function getDevTaskDetail(
     latestCheckStatus: latestActiveCheck?.status ?? null,
     phase,
     changedFileCount: activeCandidate?.changedFiles.length ?? 0,
+    acceptedRef: activeCandidate?.acceptedRef ?? null,
     archivedAt: freshTask.archivedAt?.toISOString() ?? null,
     createdAt: freshTask.createdAt.toISOString(),
     updatedAt: freshTask.updatedAt.toISOString(),
