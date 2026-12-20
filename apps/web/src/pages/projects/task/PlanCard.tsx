@@ -56,10 +56,6 @@ function PlanBody({ task, plan }: { task: DevTaskDetail; plan: DevPlanRevision }
   );
 }
 
-/**
- * The plan as the thing it permits: its steps, the paths it may edit and the commands it may run.
- * A draft asks for one yes; an approved plan folds to a row.
- */
 export function PlanCard({
   task,
   item,
@@ -68,7 +64,6 @@ export function PlanCard({
 }: {
   task: DevTaskDetail;
   item: PlanItem;
-  /** Offered while the draft waits on the person; `primary` when approving is the next move. */
   approve: { run: () => void; pending: boolean; primary: boolean } | null;
   editable: boolean;
 }) {
@@ -77,7 +72,6 @@ export function PlanCard({
   const [open, setOpen] = useState(false);
   const pencil = useRef<HTMLButtonElement>(null);
   const wasEditing = useRef(false);
-  // Closing the form hands the cursor back to the control that opened it.
   useEffect(() => {
     if (wasEditing.current && !editing) pencil.current?.focus();
     wasEditing.current = editing;
