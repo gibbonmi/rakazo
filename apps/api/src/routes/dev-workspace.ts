@@ -1,4 +1,5 @@
 import {
+  acceptDevTaskCandidate,
   applyApprovedTaskEdit,
   approveDevPlanRevision,
   archiveDevProject,
@@ -20,6 +21,7 @@ import {
   runDevTaskCheck,
   saveDevPlanRevision,
   submitCandidateFeedback,
+  undoDevTaskAccept,
   updateDevProject,
   updateDevTask,
   workspaceStateDir,
@@ -135,6 +137,12 @@ export function devWorkspaceRoutes(ctx: RouterContext) {
         ),
         exportPatch: projectsEnabled.devWorkspace.candidates.exportPatch.handler(
           ({ context, input }) => exportCandidatePatch(workspaceDeps(), context.actor, input),
+        ),
+        accept: projectsEnabled.devWorkspace.candidates.accept.handler(({ context, input }) =>
+          acceptDevTaskCandidate(workspaceDeps(), context.actor, input),
+        ),
+        undoAccept: projectsEnabled.devWorkspace.candidates.undoAccept.handler(
+          ({ context, input }) => undoDevTaskAccept(workspaceDeps(), context.actor, input),
         ),
       },
       feedback: {

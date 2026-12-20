@@ -29,6 +29,7 @@ export async function publishTaskCandidateSnapshot(
       planVersion: task.activePlanVersion,
       baseCommit: task.baseCommit,
       treeDigest: input.snapshot.treeDigest,
+      treeId: input.snapshot.treeId,
       patchText: input.snapshot.patchText,
       changedFiles: input.snapshot.changedFiles,
       summary: input.summary,

@@ -18,6 +18,7 @@
   "packages/adapters/src/credential-providers/example-gateway.test.ts",
   "packages/adapters/src/credential-providers/vaultwarden-gateway.test.ts",
   "packages/adapters/src/credential-proxy/credential-proxy-shell.test.ts",
+  "packages/adapters/src/dev-workspace/workspace-accept.test.ts",
   "packages/adapters/src/dev-workspace/workspace-checks.test.ts",
   "packages/adapters/src/dev-workspace/workspace-git.test.ts",
   "packages/adapters/src/mcp/mcp-connector-launch.test.ts",
