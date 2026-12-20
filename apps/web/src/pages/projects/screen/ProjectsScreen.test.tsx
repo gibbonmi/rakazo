@@ -3006,6 +3006,302 @@ describe("Accepting, redoing, and undoing a change", () => {
     expect(header().textContent).not.toContain("Accepted");
   });
 
+  it("does not leave a stale error when a committed 502 accept refreshes tasks.get before deferred tasks.list completes", async () => {
+    const seen = new Map<string, string>();
+    let current = verifiedTask;
+    let acceptCommits = 0;
+    let undoCommits = 0;
+    let return502Once = true;
+    let heldList: ReturnType<typeof deferred<ReturnType<typeof summaryOf>[]>> | null = null;
+
+    answer("devWorkspace/tasks/list", () => (heldList ? heldList.promise : [summaryOf(current)]));
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return current;
+      seen.set(key, "accept");
+      acceptCommits += 1;
+      current = acceptedTask;
+      if (return502Once) {
+        return502Once = false;
+        heldList = deferred<ReturnType<typeof summaryOf>[]>();
+        return badGateway();
+      }
+      return current;
+    });
+    answer("devWorkspace/candidates/undoAccept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return { ...current, undone: null };
+      seen.set(key, "undo");
+      undoCommits += 1;
+      current = verifiedTask;
+      return { ...current, undone: "deleted" };
+    });
+
+    await open();
+    await click("Accept", actionsBar());
+
+    expect(acceptCommits).toBe(1);
+    expect(heldList).not.toBeNull();
+    expect(header().textContent).toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    const releaseList = heldList!;
+    heldList = null;
+    releaseList.resolve([summaryOf(current)]);
+    await settle();
+
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await signal("projects");
+    expect(header().textContent).toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await click("Undo", actionsBar());
+    expect(undoCommits).toBe(1);
+    expect(header().textContent).not.toContain("Accepted");
+
+    await click("Accept", actionsBar());
+    const [firstAccept, secondAccept] = sentTo("devWorkspace/candidates/accept");
+    expect(secondAccept?.operationKey).not.toBe(firstAccept?.operationKey);
+    expect(acceptCommits).toBe(2);
+    expect(header().textContent).toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("does not leave a stale error when a committed 502 undo refreshes tasks.get before deferred tasks.list completes", async () => {
+    const seen = new Map<string, string>();
+    let current = acceptedTask;
+    let acceptCommits = 0;
+    let undoCommits = 0;
+    let return502Once = true;
+    let heldList: ReturnType<typeof deferred<ReturnType<typeof summaryOf>[]>> | null = null;
+
+    answer("devWorkspace/tasks/list", () => (heldList ? heldList.promise : [summaryOf(current)]));
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/undoAccept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return { ...current, undone: null };
+      seen.set(key, "undo");
+      undoCommits += 1;
+      current = verifiedTask;
+      if (return502Once) {
+        return502Once = false;
+        heldList = deferred<ReturnType<typeof summaryOf>[]>();
+        return badGateway();
+      }
+      return { ...current, undone: "deleted" };
+    });
+    answer("devWorkspace/candidates/accept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return current;
+      seen.set(key, "accept");
+      acceptCommits += 1;
+      current = acceptedTask;
+      return current;
+    });
+
+    await open();
+    await click("Undo", actionsBar());
+
+    expect(undoCommits).toBe(1);
+    expect(heldList).not.toBeNull();
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    const releaseList = heldList!;
+    heldList = null;
+    releaseList.resolve([summaryOf(current)]);
+    await settle();
+
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await signal("projects");
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await click("Accept", actionsBar());
+    expect(acceptCommits).toBe(1);
+    expect(header().textContent).toContain("Accepted");
+
+    await click("Undo", actionsBar());
+    const [firstUndo, secondUndo] = sentTo("devWorkspace/candidates/undoAccept");
+    expect(secondUndo?.operationKey).not.toBe(firstUndo?.operationKey);
+    expect(undoCommits).toBe(2);
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("keeps genuine refusals and unchanged-state 502 alerts and retry keys when tasks.get finishes before deferred tasks.list", async () => {
+    let current = verifiedTask;
+    let acceptCommits = 0;
+    let failUncommitted502 = true;
+    let heldList: ReturnType<typeof deferred<ReturnType<typeof summaryOf>[]>> | null = null;
+
+    answer("devWorkspace/tasks/list", () => (heldList ? heldList.promise : [summaryOf(current)]));
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", () => {
+      if (failUncommitted502) {
+        failUncommitted502 = false;
+        heldList = deferred<ReturnType<typeof summaryOf>[]>();
+        return badGateway();
+      }
+      acceptCommits += 1;
+      current = acceptedTask;
+      return current;
+    });
+    answer("devWorkspace/candidates/undoAccept", () => {
+      current = verifiedTask;
+      heldList = deferred<ReturnType<typeof summaryOf>[]>();
+      return conflict("Already undone on another tab.");
+    });
+
+    await open();
+    await click("Accept", actionsBar());
+
+    expect(heldList).not.toBeNull();
+    expect(header().textContent).not.toContain("Accepted");
+
+    const releaseFirstList = heldList!;
+    heldList = null;
+    releaseFirstList.resolve([summaryOf(current)]);
+    await settle();
+
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not reach the server",
+    );
+
+    await click("Accept", actionsBar());
+    const [uncommittedAccept, retriedAccept] = sentTo("devWorkspace/candidates/accept");
+    expect(retriedAccept?.operationKey).toBe(uncommittedAccept?.operationKey);
+    expect(acceptCommits).toBe(1);
+    expect(header().textContent).toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await click("Undo", actionsBar());
+    expect(heldList).not.toBeNull();
+    expect(header().textContent).not.toContain("Accepted");
+
+    const releaseSecondList = heldList!;
+    heldList = null;
+    releaseSecondList.resolve([summaryOf(current)]);
+    await settle();
+
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Already undone on another tab.",
+    );
+  });
+
+  it("preserves unrelated newer errors during deferred refresh and late signal reconciliation", async () => {
+    const seen = new Map<string, string>();
+    let current = verifiedTask;
+    let acceptCommits = 0;
+    let undoCommits = 0;
+    let failAcceptUncommittedOnce = true;
+    let failUndo502Once = true;
+    let staleGetAfterUndo = true;
+    let heldList: ReturnType<typeof deferred<ReturnType<typeof summaryOf>[]>> | null = null;
+
+    const submitLineComment = async (text: string) => {
+      const reviewPane = document.body.querySelector('[aria-label="Review"]')!;
+      const lineButton = all("button", reviewPane).find((button) =>
+        button.textContent?.includes("if (n >= 1e15) return '1 PB';"),
+      );
+      await press(lineButton, "added line");
+      const box = field('textarea[aria-label="Comment"]');
+      await typeInto(box, text, "comment box");
+      await click("Comment", box!.closest("form")!);
+    };
+
+    answer("devWorkspace/tasks/list", () => (heldList ? heldList.promise : [summaryOf(current)]));
+    answer("devWorkspace/tasks/get", () => {
+      if (undoCommits === 1 && staleGetAfterUndo) {
+        staleGetAfterUndo = false;
+        return acceptedTask;
+      }
+      return current;
+    });
+    answer("devWorkspace/candidates/accept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (failAcceptUncommittedOnce) {
+        failAcceptUncommittedOnce = false;
+        heldList = deferred<ReturnType<typeof summaryOf>[]>();
+        return badGateway();
+      }
+      if (seen.has(key)) return current;
+      seen.set(key, "accept");
+      acceptCommits += 1;
+      current = acceptedTask;
+      return current;
+    });
+    answer("devWorkspace/candidates/undoAccept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return { ...current, undone: null };
+      seen.set(key, "undo");
+      undoCommits += 1;
+      current = verifiedTask;
+      if (failUndo502Once) {
+        failUndo502Once = false;
+        return badGateway();
+      }
+      return { ...current, undone: "deleted" };
+    });
+    answer("devWorkspace/feedback/submit", () => refusal("Line comment rejected"));
+
+    await open();
+    await click("Accept", actionsBar());
+    expect(heldList).not.toBeNull();
+
+    await submitLineComment("Wait on this change");
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Line comment rejected",
+    );
+
+    const releaseList = heldList!;
+    heldList = null;
+    releaseList.resolve([summaryOf(current)]);
+    await settle();
+
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Line comment rejected",
+    );
+
+    await click("Accept", actionsBar());
+    const [uncommittedAccept, retriedAccept] = sentTo("devWorkspace/candidates/accept");
+    expect(retriedAccept?.operationKey).toBe(uncommittedAccept?.operationKey);
+    expect(acceptCommits).toBe(1);
+    expect(header().textContent).toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await click("Undo", actionsBar());
+    expect(undoCommits).toBe(1);
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not reach the server",
+    );
+
+    answer("devWorkspace/feedback/submit", () => badGateway());
+    await submitLineComment("Second check note");
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not reach the server",
+    );
+
+    await signal("projects");
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not reach the server",
+    );
+
+    await click("Accept", actionsBar());
+    expect(header().textContent).toContain("Accepted");
+
+    await click("Undo", actionsBar());
+    const [firstUndo, secondUndo] = sentTo("devWorkspace/candidates/undoAccept");
+    expect(secondUndo?.operationKey).not.toBe(firstUndo?.operationKey);
+    expect(undoCommits).toBe(2);
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("does not steal composer focus when a later signal updates acceptance after an unchanged or removed accept", async () => {
     let current = verifiedTask;
     answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
