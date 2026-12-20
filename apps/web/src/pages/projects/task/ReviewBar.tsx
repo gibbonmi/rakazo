@@ -18,7 +18,6 @@ import { useDownloadPatch, useRecover } from "../screen/task-actions";
 import { reviewRefusal, useRefusal } from "../screen/task-refusals";
 import type { CheckLine, TaskView } from "./task-view";
 
-/** The next move on the change, on screen under whichever pane is showing. */
 export function ReviewBar({
   task,
   view,
@@ -31,7 +30,6 @@ export function ReviewBar({
   task: DevTaskDetail;
   view: TaskView;
   unrun: readonly CheckLine[];
-  /** Absent while nothing can be run. */
   onRun: ((names: string[]) => void) | undefined;
   running: boolean;
   composer: RefObject<HTMLTextAreaElement | null>;
@@ -57,14 +55,12 @@ export function ReviewBar({
   const { driftDetected, interrupted } = task.reconciliation;
   const recovering = view.turn !== "closed" && (driftDetected || interrupted);
   const changed = task.activeCandidate?.changedFiles.length ? task.activeCandidate : null;
-  // A waiting question is answered first: starting over would pull the files from under it.
   const redoable =
     changed !== null && !recovering && view.turn === "you" && view.phase !== "asking";
   const runnable = onRun !== undefined && unrun.length > 0;
   if (!refusal && !recovering && !changed) return null;
 
   const stuck = recover.pending || view.turn === "agent";
-  // Stays beside the recovery choices: it is the copy to take before starting over.
   const patch = changed ? (
     <IconAction
       icon={Download}

@@ -15,7 +15,6 @@ export function DiffLines({
   below,
 }: {
   file: DevCandidateFile;
-  /** Present where a line can be commented on. */
   onLine?: (line: DevDiffLine) => void;
   below?: (line: DevDiffLine) => ReactNode;
 }) {

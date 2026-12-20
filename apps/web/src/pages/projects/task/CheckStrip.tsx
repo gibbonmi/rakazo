@@ -11,7 +11,6 @@ export function CheckStrip({
   pending,
 }: {
   lines: readonly CheckLine[];
-  /** Absent while nothing can be run. */
   onRun: ((name: string) => void) | undefined;
   pending: boolean;
 }) {

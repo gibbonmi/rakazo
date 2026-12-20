@@ -3,7 +3,6 @@ import { useSyncExternalStore } from "react";
 const refusals = new Map<string, string>();
 const listeners = new Set<() => void>();
 
-/** A refusal about the change is shown with the change, not in the thread. */
 export function reviewRefusal(taskId: string): string {
   return `review:${taskId}`;
 }

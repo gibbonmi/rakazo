@@ -14,7 +14,6 @@ export function FileDiff({
   below: (line: DevDiffLine) => ReactNode;
 }) {
   const { t } = useLingui();
-  // The letter `git status` prints for each kind of change.
   const [letter, status] = {
     added: ["A", t`Added`],
     modified: ["M", t`Modified`],

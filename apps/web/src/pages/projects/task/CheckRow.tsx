@@ -12,7 +12,6 @@ function duration(run: DevTaskCheck): string | null {
   return elapsed < 1000 ? null : formatCompactDuration(elapsed);
 }
 
-/** A command as a terminal prompt shows it; a built-in check is not a shell command. */
 export function asShell(summary: string): string {
   return summary.startsWith("builtin ") ? summary.slice("builtin ".length) : `$ ${summary}`;
 }

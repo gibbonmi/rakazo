@@ -9,7 +9,6 @@ import {
 } from "../../../lib/composer/composer-draft";
 import { IconAction } from "../IconAction";
 
-/** A comment on one line. Its words are saved as typed, so nothing but sending takes them away. */
 export function CommentBox({
   draftKey,
   pending,

@@ -72,7 +72,6 @@ function saidItems(snapshot: ThreadSnapshot | null): TimelineItem[] {
 function planItem(plan: DevPlanRevision, approved: boolean): TimelineItem {
   return {
     kind: "plan",
-    // One card for the task's plan: a revision replaces its content, not the row.
     key: "plan",
     at: plan.createdAt,
     plan,
@@ -142,7 +141,6 @@ export function timelineItems(
     ...editItems(task),
     ...checkItems(task),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  // Waiting for a yes again, it goes where the next move is made rather than where it was written.
   const again = planBeforeStartOver(task);
   if (again) items.push(planItem(again, false));
   if (quietSince === null) return items;

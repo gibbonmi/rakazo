@@ -23,7 +23,6 @@ import { reviewRefusal, setRefusal } from "./task-refusals";
 
 const unsentContinues = new Map<string, string>();
 
-/** One key per thing being retried, so a call that may have landed is not made twice. */
 function useRetryKeys() {
   const keys = useRef(new Map<string, string>());
   return {
@@ -45,7 +44,6 @@ type PlanEdit = {
   namedChecks: string[];
 };
 
-/** The task as it reads once `plan` is its current draft. */
 function withPlan(task: DevTaskDetail, plan: DevPlanRevision): DevTaskDetail {
   return {
     ...task,
@@ -126,7 +124,6 @@ export function useSavePlan(taskId: string, onSaved: () => void) {
   });
 }
 
-/** Runs named checks on the change, granting the run first where the plan's grant is missing. */
 export function useRunChecks(task: DevTaskDetail) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
@@ -179,7 +176,6 @@ export function useRunChecks(task: DevTaskDetail) {
 
 type LineComment = {
   draftKey: string;
-  /** The words as they stand in the box; the draft they came from holds exactly these. */
   text: string;
   taskId: string;
   candidateId: string;
@@ -190,7 +186,6 @@ type LineComment = {
   selectedText: string;
 };
 
-/** A comment on a changed line, which asks the agent to redo with it. */
 export function useLineComment(
   onSent: (draftKey: string) => void,
   afterSend: () => Promise<unknown>,

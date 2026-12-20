@@ -1137,7 +1137,6 @@ describe("The open task", () => {
 
   it("offers the plan again after starting over, and saves it for the new worktree on approval", async () => {
     const [plan] = sampleTaskDetail.plans;
-    // The worktree is new, so nothing of the old plan's approval or change belongs to the task.
     const reset: DevTaskDetail = {
       ...sampleTaskDetail,
       phase: "new",

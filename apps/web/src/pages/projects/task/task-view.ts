@@ -56,7 +56,6 @@ export function commandLine(check: ProjectCheckCommand): string {
   return argv.join(" ");
 }
 
-/** One check the plan names, with its latest run on the change as it stands. */
 export type CheckLine = { name: string; summary: string; run: DevTaskCheck | null };
 
 export function checkLines(task: DevTaskDetail): CheckLine[] {
@@ -69,7 +68,6 @@ export function checkLines(task: DevTaskDetail): CheckLine[] {
         (made) =>
           made.checkName === name &&
           made.candidateId === task.activeCandidate?.id &&
-          // A run from before this plan says nothing about it; the server reads it the same way.
           Date.parse(made.createdAt) >= Date.parse(plan.createdAt),
       )
       .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
@@ -79,7 +77,6 @@ export function checkLines(task: DevTaskDetail): CheckLine[] {
   });
 }
 
-/** Whether the person can run a check now: the server refuses one in any other state. */
 export function mayRunChecks(task: DevTaskDetail, view: TaskView): boolean {
   const { driftDetected, interrupted } = task.reconciliation;
   return (
@@ -91,7 +88,6 @@ export function mayRunChecks(task: DevTaskDetail, view: TaskView): boolean {
   );
 }
 
-/** Whether there is a plan or a change to show beside the thread, or files to recover. */
 export function hasReview(task: DevTaskDetail): boolean {
   const { driftDetected, interrupted } = task.reconciliation;
   return (

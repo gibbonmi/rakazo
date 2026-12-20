@@ -18,7 +18,6 @@ export function ReviewPane({
 }: {
   task: DevTaskDetail;
   lines: readonly CheckLine[];
-  /** Absent while nothing can be run. */
   onRun: ((name: string) => void) | undefined;
   running: boolean;
   onCommented: () => Promise<unknown>;
@@ -26,14 +25,12 @@ export function ReviewPane({
 }) {
   const { t } = useLingui();
   const [commenting, setCommenting] = useState<string | null>(null);
-  // Only the box whose words landed closes; another line's may be open by then.
   const comment = useLineComment(
     (sent) => setCommenting((open) => (open === sent ? null : open)),
     onCommented,
   );
   const candidate = task.activeCandidate;
   const { driftDetected, interrupted } = task.reconciliation;
-  // While the files are in doubt, the one move is to recover them.
   const commentable = task.archivedAt === null && !driftDetected && !interrupted;
 
   const keyOf = (file: DevCandidateFile, line: DevDiffLine) =>
