@@ -76,7 +76,7 @@ export function TaskComposer({
         )}
       </div>
       {error ? (
-        <FieldError id={errorId} className="px-1 text-body-sm">
+        <FieldError id={errorId} role="status" className="px-1 text-body-sm">
           {error}
         </FieldError>
       ) : null}
