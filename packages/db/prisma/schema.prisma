@@ -4385,11 +4385,15 @@ model DevTaskCandidate {
   planVersion         Int
   baseCommit          String
   treeDigest          String
+  treeId              String?
   patchText           String            @db.Text
   changedFiles        Json              @default("[]")
   summary             String?
   operationKey        String?
   artifactId          String?
+  acceptedRef         String?
+  acceptedCommit      String?
+  acceptedAt          DateTime?
   createdAt           DateTime          @default(now())
   feedback            DevTaskFeedback[]
   checks              DevTaskCheck[]

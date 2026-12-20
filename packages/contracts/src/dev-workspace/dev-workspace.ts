@@ -198,6 +198,19 @@ export const DevTaskCandidateSchema = z.object({
   summary: z.string().nullable(),
   operationKey: z.string().nullable(),
   artifactId: Id.nullable(),
+  /** The one branch name this change owns, recorded at its first accept and kept for good. */
+  acceptedRef: z.string().nullable().default(null),
+  acceptedCommit: z.string().nullable().default(null),
+  /**
+   * Recorded when this change is accepted and cleared by undo. Null beside a ref only when the
+   * branch still sits at acceptedCommit after an interrupted undo or a recreation.
+   */
+  acceptedAt: z.string().nullable().default(null),
+  /**
+   * Read from the repository on the task detail. "present": the branch is at the commit. "moved":
+   * it holds another commit or is a symbolic ref. "gone": no such branch.
+   */
+  acceptedRefState: z.enum(["present", "moved", "gone"]).nullable().default(null),
   createdAt: z.string(),
 });
 export type DevTaskCandidate = z.infer<typeof DevTaskCandidateSchema>;
@@ -273,6 +286,7 @@ export const DevTaskSummarySchema = z.object({
   latestCheckStatus: DevCheckStatusSchema.nullable(),
   phase: DevTaskPhaseSchema,
   changedFileCount: z.number().int().nonnegative(),
+  acceptedRef: z.string().nullable().default(null),
   archivedAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),

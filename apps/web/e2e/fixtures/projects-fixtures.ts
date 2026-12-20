@@ -153,6 +153,7 @@ export const sampleTaskSummary: DevTaskSummary = {
   latestCheckStatus: "passed",
   phase: "plan_ready",
   changedFileCount: 1,
+  acceptedRef: null,
   archivedAt: null,
   createdAt: now,
   updatedAt: now,
@@ -200,6 +201,10 @@ export const sampleCandidate = {
   summary: "Add PB branch",
   operationKey: "op-1",
   artifactId: null,
+  acceptedRef: null,
+  acceptedCommit: null,
+  acceptedAt: null,
+  acceptedRefState: null,
   createdAt: now,
 };
 
