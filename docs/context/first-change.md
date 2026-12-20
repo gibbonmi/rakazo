@@ -15,10 +15,11 @@ stated gap, not a parity failure.
 1. **Open the app.** With the Projects lab on, opening the app
    [starts on Projects](../../apps/web/src/pages/projects/screen/use-home-landing.ts); with it off, on the
    [chats](../../apps/web/src/pages/Shell.tsx).
-2. **Add a local Git repository.** Today a server operator lists repositories
-   ([operator setup](../self-host-configuration.md#projects-for-local-git-repositories)) and the
-   [project dialogs](../../apps/web/src/pages/projects/project-dialogs.tsx) open one. Adding a
-   repository from the app is not built.
+2. **Add a local Git repository.** A server operator lists repositories
+   ([operator setup](../self-host-configuration.md#projects-for-local-git-repositories)); the
+   [rail](../../apps/web/src/pages/projects/rail/ProjectsRail.tsx) lists them, opens one with a
+   click and, when there is none, shows the lines to set. Adding a repository the operator has not
+   listed is not built.
 3. **Describe a change.** A new task on the
    [Projects screen](../../apps/web/src/pages/projects/screen/ProjectsScreen.tsx) gets its own thread
    and worktree.

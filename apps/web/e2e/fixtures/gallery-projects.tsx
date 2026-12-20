@@ -35,6 +35,7 @@ function projectsScreen(id: string, path: string, reads: Record<string, unknown>
     "models/credentials": sampleCredentials,
     "models/list": sampleCatalog,
     "spacePolicy/get": openSpacePolicy,
+    "spaces/list": { current: { id: "space-1", name: "Product" }, spaces: [] },
     ...reads,
   };
   const name = id.slice("projects-".length).replace(/[-_]/g, " ");
@@ -95,5 +96,5 @@ export const projectsScenarios: PageScenario[] = [
   setupScenario("projects-setup-no-workspace-roots"),
   setupScenario("projects-setup-no-repository"),
   setupScenario("projects-setup-no-project"),
-  setupScenario("projects-setup-no-tasks"),
+  setupScenario("projects-setup-no-tasks-unopened-repository"),
 ];

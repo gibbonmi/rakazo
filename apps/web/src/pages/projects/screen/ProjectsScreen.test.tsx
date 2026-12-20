@@ -3,7 +3,7 @@
 import { i18n } from "@lingui/core";
 import { I18nProvider } from "@lingui/react";
 import type { DevProject, DevTaskDetail, ThreadSnapshot } from "@rakazo/contracts";
-import { flush } from "@rakazo/core/test-async";
+import { deferred, flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -433,7 +433,7 @@ describe("The Projects frame", () => {
     expect(composer()?.value).toBe("Only for petabytes");
   });
 
-  it("opens an authorized repository from the rail", async () => {
+  it("opens an authorized repository with one click on its row", async () => {
     answer("devWorkspace/projects/list", []);
     answer("devWorkspace/tasks/list", []);
     answer("devWorkspace/projects/create", () => {
@@ -442,18 +442,102 @@ describe("The Projects frame", () => {
     });
     await open("/app/projects");
 
-    await click("Open project", rail());
-    await press(
-      document.body.querySelector('[role="dialog"] button[type="submit"]'),
-      "dialog submit",
-    );
+    await press(repository("sample-repo").querySelector("button"), "repository row");
 
     expect(sentTo("devWorkspace/projects/create")).toEqual([
       { name: "sample-repo", repositoryKey: "root0:sample-repo", defaultBaseRef: "main" },
     ]);
     expect(repository("sample-repo")).toBeTruthy();
-    expect(address).toBe("/app/projects");
+    expect(address).toBe("/app/projects/proj-1");
     expect(host.textContent).toContain("Create your first task in sample-repo");
+  });
+
+  it("stays in the repository you moved to when an earlier open finishes, and lists the opened one", async () => {
+    answer("devWorkspace/projects/list", [secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    const opened = deferred<DevProject>();
+    answer("devWorkspace/projects/create", () => opened.promise);
+    await open("/app/projects");
+
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    await act(async () => opened.resolve(sampleProject));
+    await settle();
+
+    expect(address).toBe("/app/projects/proj-2");
+    expect(host.textContent).toContain("Create your first task in second-repo");
+    expect(control("Preferences", repository("sample-repo"))).toBeTruthy();
+  });
+
+  it("opens a repository whose folder name is longer than a project name may be", async () => {
+    const folder = "r".repeat(121);
+    answer("devWorkspace/capabilities", {
+      ...sampleCapabilities,
+      authorizedRepositories: [
+        { ...sampleCapabilities.authorizedRepositories[0]!, displayName: folder },
+      ],
+    });
+    answer("devWorkspace/projects/list", []);
+    answer("devWorkspace/tasks/list", []);
+    answer("devWorkspace/projects/create", sampleProject);
+    await open("/app/projects");
+
+    await press(repository(folder).querySelector("button"), "repository row");
+
+    expect(sentTo("devWorkspace/projects/create")[0]?.name).toBe("r".repeat(120));
+  });
+
+  it("opens a repository first when a new task is asked of one not opened yet", async () => {
+    answer("devWorkspace/projects/list", []);
+    answer("devWorkspace/tasks/list", []);
+    answer("devWorkspace/projects/create", () => {
+      answer("devWorkspace/projects/list", [sampleProject]);
+      return sampleProject;
+    });
+    await open("/app/projects");
+
+    await click("New task", repository("sample-repo"));
+
+    expect(sentTo("devWorkspace/projects/create")).toHaveLength(1);
+    expect(field("#dev-task-title")).toBeTruthy();
+  });
+
+  it("copies the documented setup for this Space while showing the Space by its name", async () => {
+    const copied: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+    answer("devWorkspace/capabilities", {
+      ...sampleCapabilities,
+      workspaceConfigured: false,
+      spaceAllowed: false,
+      authorizedRepositories: [],
+    });
+    answer("spaces/list", { current: { id: "space-7", name: "Team" }, spaces: [] });
+    await open("/app/projects");
+
+    expect(rail().textContent).not.toContain("space-7");
+    expect(rail().querySelector("var")?.textContent).toBe("Team");
+    await click("Copy setting", rail());
+    await click("Copy command", rail());
+    expect(copied).toEqual([
+      "RAKAZO_WORKSPACE_ROOTS=/path/to/your/repository",
+      'pnpm --filter @rakazo/api exec node --env-file="$PWD/.env" --import tsx src/cli/admin.ts space projects space-7 enable',
+    ]);
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+
+  it("says what a repository needs, and offers no setting, when the folder is set but lists none", async () => {
+    answer("devWorkspace/capabilities", { ...sampleCapabilities, authorizedRepositories: [] });
+    answer("devWorkspace/projects/list", []);
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects");
+
+    expect(rail().textContent).toContain("once it has a commit");
+    expect(control("Copy setting", rail())).toBeUndefined();
+    expect(rail().textContent).not.toContain("Restart");
   });
 
   it("creates a task in the repository it was asked from, keeping the words over a failed attempt", async () => {

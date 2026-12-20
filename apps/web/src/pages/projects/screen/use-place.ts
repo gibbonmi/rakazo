@@ -30,8 +30,8 @@ export function usePlace(projects: readonly { id: string; repositoryKey: string 
   const move = useCallback(
     (to: Destination, reason: Reason) => {
       const here = now.current;
-      if (reason.by === "default" && here.chosen) return;
-      if (reason.by === "request" && !samePlace(reason.startedIn, here.place)) return;
+      if (reason.by === "default" && here.chosen) return false;
+      if (reason.by === "request" && !samePlace(reason.startedIn, here.place)) return false;
       const replace = reason.by === "default" || samePlace(to, here.place);
       if (to.projectId && to.taskId) {
         void navigate(taskPath(to.projectId, to.taskId), { replace });
@@ -40,6 +40,7 @@ export function usePlace(projects: readonly { id: string; repositoryKey: string 
       } else {
         void navigate("/app/projects", { replace, state: { repositoryKey: to.repositoryKey } });
       }
+      return true;
     },
     [navigate],
   );

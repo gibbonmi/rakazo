@@ -1,10 +1,12 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import { Button, cn, Spinner } from "@rakazo/ui-web";
-import { Check, FolderGit2, FolderPlus, Plus, Sparkles, X } from "lucide-react";
+import { cn, Spinner } from "@rakazo/ui-web";
+import { Check, FolderGit2, Plus, Sparkles, X } from "lucide-react";
+import { CopyButton } from "../../../components/CopyButton";
+import { IconTooltip } from "../../../components/IconTooltip";
 import { IconAction } from "../IconAction";
 import { LineCounts } from "../task/LineCounts";
 import { TurnMark } from "../task/TurnMark";
-import type { RailRepository, RailTask } from "./rail-model";
+import type { RailRepository, RailTask, SetupLine } from "./rail-model";
 
 function TaskRow({
   task,
@@ -40,26 +42,131 @@ function TaskRow({
   );
 }
 
+function SetupCard({ line }: { line: Exclude<SetupLine, { kind: "eligibility" }> }) {
+  const { t } = useLingui();
+  const name = line.kind === "env" ? t`Copy setting` : t`Copy command`;
+  return (
+    <div className="rounded-lg border border-sidebar-border">
+      <div className="flex items-center justify-between gap-2 ps-2.5">
+        <span className="font-mono text-caption text-faint-foreground">
+          {line.kind === "env" ? ".env" : "$"}
+        </span>
+        <IconTooltip label={name}>
+          <CopyButton
+            text={line.kind === "env" ? line.text : `${line.before}${line.space.id}${line.after}`}
+            label={name}
+            iconOnly
+          />
+        </IconTooltip>
+      </div>
+      <code className="block px-2.5 pb-2 font-mono text-caption wrap-anywhere">
+        {line.kind === "env" ? (
+          line.text
+        ) : (
+          <>
+            {line.before}
+            <var className="rounded-sm bg-accent px-1 font-sans text-foreground not-italic">
+              {line.space.name}
+            </var>
+            {line.after}
+          </>
+        )}
+      </code>
+      {line.kind === "env" ? (
+        <p className="px-2.5 pb-2 text-caption text-muted-foreground">
+          <Trans>Restart the API and worker.</Trans>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function RepositoryGroup({
+  repository,
+  opening,
+  selectedTaskId,
+  onSelectTask,
+  onSelect,
+  onNewTask,
+  onShowPreferences,
+}: {
+  repository: RailRepository;
+  opening: boolean;
+  selectedTaskId: string | null;
+  onSelectTask: (repository: RailRepository, taskId: string) => void;
+  onSelect: () => void;
+  onNewTask: () => void;
+  onShowPreferences: (projectId: string) => void;
+}) {
+  const { t } = useLingui();
+  const { projectId, tasks } = repository;
+  return (
+    <section aria-label={repository.label}>
+      <div className="flex items-center">
+        <button
+          type="button"
+          onClick={onSelect}
+          className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-start text-body-sm hover:bg-accent"
+        >
+          {opening ? (
+            <Spinner className="size-4 shrink-0" />
+          ) : (
+            <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          )}
+          <span className="truncate font-medium" title={repository.label}>
+            {repository.label}
+          </span>
+          <span className="max-w-24 shrink-0 truncate font-mono text-caption text-faint-foreground">
+            {repository.branch}
+          </span>
+        </button>
+        {projectId ? (
+          <IconAction
+            icon={Sparkles}
+            name={t`Preferences`}
+            onClick={() => onShowPreferences(projectId)}
+          />
+        ) : null}
+        <IconAction icon={Plus} name={t`New task`} onClick={onNewTask} />
+      </div>
+      {projectId && tasks.length > 0 ? (
+        <ul className="mt-0.5 space-y-0.5">
+          {tasks.map((task) => (
+            <TaskRow
+              key={task.id}
+              task={task}
+              selected={task.id === selectedTaskId}
+              onSelect={() => onSelectTask(repository, task.id)}
+            />
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 export function ProjectsRail({
   repositories,
   selectedTaskId,
   loading,
+  openingKey,
+  setup,
   className,
   onSelectTask,
   onSelectRepository,
   onNewTask,
   onShowPreferences,
-  onOpenProject,
 }: {
   repositories: readonly RailRepository[];
   selectedTaskId: string | null;
   loading: boolean;
+  openingKey: string | null;
+  setup: readonly SetupLine[];
   className?: string;
   onSelectTask: (repository: RailRepository, taskId: string) => void;
   onSelectRepository: (repository: RailRepository) => void;
-  onNewTask: (projectId: string) => void;
+  onNewTask: (repository: RailRepository) => void;
   onShowPreferences: (projectId: string) => void;
-  onOpenProject?: () => void;
 }) {
   const { t } = useLingui();
   return (
@@ -76,53 +183,30 @@ export function ProjectsRail({
         </div>
       ) : (
         repositories.map((repository) => (
-          <section key={repository.key} aria-label={repository.name}>
-            <div className="flex items-center">
-              <button
-                type="button"
-                onClick={() => onSelectRepository(repository)}
-                className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-start text-body-sm hover:bg-accent"
-              >
-                <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate font-medium" title={repository.name}>
-                  {repository.name}
-                </span>
-                <span className="max-w-24 shrink-0 truncate font-mono text-caption text-faint-foreground">
-                  {repository.branch}
-                </span>
-              </button>
-              <IconAction
-                icon={Plus}
-                name={t`New task`}
-                onClick={() => onNewTask(repository.projectId)}
-              />
-              <IconAction
-                icon={Sparkles}
-                name={t`Preferences`}
-                onClick={() => onShowPreferences(repository.projectId)}
-              />
-            </div>
-            {repository.tasks.length > 0 ? (
-              <ul className="mt-0.5 space-y-0.5">
-                {repository.tasks.map((task) => (
-                  <TaskRow
-                    key={task.id}
-                    task={task}
-                    selected={task.id === selectedTaskId}
-                    onSelect={() => onSelectTask(repository, task.id)}
-                  />
-                ))}
-              </ul>
-            ) : null}
-          </section>
+          <RepositoryGroup
+            key={repository.key}
+            repository={repository}
+            opening={repository.key === openingKey}
+            selectedTaskId={selectedTaskId}
+            onSelectTask={onSelectTask}
+            onSelect={() => onSelectRepository(repository)}
+            onNewTask={() => onNewTask(repository)}
+            onShowPreferences={onShowPreferences}
+          />
         ))
       )}
-      {onOpenProject ? (
-        <Button variant="ghost" size="sm" className="justify-start" onClick={onOpenProject}>
-          <FolderPlus aria-hidden data-icon="inline-start" />
-          <Trans>Open project</Trans>
-        </Button>
-      ) : null}
+      {setup.map((line) =>
+        line.kind === "eligibility" ? (
+          <p key={line.kind} className="px-2 text-caption text-muted-foreground">
+            <Trans>
+              A Git repository shows here once it has a commit and is in a folder this server may
+              open.
+            </Trans>
+          </p>
+        ) : (
+          <SetupCard key={line.kind} line={line} />
+        ),
+      )}
     </aside>
   );
 }

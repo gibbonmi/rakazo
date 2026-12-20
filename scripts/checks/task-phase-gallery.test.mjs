@@ -42,7 +42,7 @@ const fixtures = `export const TASK_PHASE_FIXTURES: Record<TaskPhase, TaskFixtur
 
 const gallery = `export const projectsScenarios: PageScenario[] = [
   ...TASK_PHASES.map(taskScenario),
-  setupScenario("projects-setup-no-tasks"),
+  setupScenario("projects-setup-no-tasks-unopened-repository"),
 ];`;
 
 const spec = `for (const theme of ["dark", "light"] as const) {
@@ -68,7 +68,7 @@ const unpictured = [
 
 test("a mapping in a trailing comment does not count", () => {
   const commented = `export const projectsScenarios: PageScenario[] = [
-  setupScenario("projects-setup-no-tasks"), // ...TASK_PHASES.map(taskScenario),
+  setupScenario("projects-setup-no-tasks-unopened-repository"), // ...TASK_PHASES.map(taskScenario),
 ];`;
   assert.deepEqual(problems({ gallery: commented }), unpictured);
 });
@@ -104,7 +104,7 @@ test("a mapping that pictures something else does not count", () => {
 test("a mapping outside the exported list does not count", () => {
   const outside = `const tasks = [...TASK_PHASES.map(taskScenario)];
 export const projectsScenarios: PageScenario[] = [
-  setupScenario("projects-setup-no-tasks"),
+  setupScenario("projects-setup-no-tasks-unopened-repository"),
 ];
 const later = [...TASK_PHASES.map(taskScenario)];`;
   assert.deepEqual(problems({ gallery: outside }), unpictured);

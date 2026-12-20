@@ -7,13 +7,7 @@ import type { Page, TestInfo } from "@playwright/test";
 import { test as base, expect } from "@playwright/test";
 import type { DedicatedApi } from "../helpers/dedicated-api";
 import { startDedicatedApi } from "../helpers/dedicated-api";
-import {
-  chooseOption,
-  clickAndWaitForRpc,
-  completeOnboarding,
-  rpc,
-  signup,
-} from "../helpers/helpers";
+import { clickAndWaitForRpc, completeOnboarding, rpc, signup } from "../helpers/helpers";
 
 const execute = promisify(execFile);
 
@@ -64,23 +58,16 @@ test("a first change goes from an empty app to the engineer's repository", async
 
   await page.goto("/");
   await expect(page).toHaveURL(/\/app\/projects$/);
-  await expect(page.getByText("Open an authorized project", { exact: true })).toBeVisible();
+  const openRepository = page.getByRole("button", { name: `Open ${repository.name}` });
+  await expect(openRepository).toBeVisible();
   await capture(page, testInfo, "03-projects-empty");
   await page.getByRole("link", { name: "Chats", exact: true }).click();
   await expect(page.getByText("Chief").first()).toBeVisible();
   await expect(page).not.toHaveURL(/\/app\/projects/);
   await page.getByRole("link", { name: "Projects", exact: true }).click();
 
-  await page.getByRole("button", { name: "Open project", exact: true }).first().click();
-  const openDialog = page.getByRole("dialog");
-  await chooseOption(openDialog.locator("#dev-project-repo"), `${repository.name} (main)`);
-  await capture(page, testInfo, "04-open-project-dialog");
-  await clickAndWaitForRpc(
-    page,
-    openDialog.getByRole("button", { name: "Open project", exact: true }),
-    "devWorkspace/projects/create",
-  );
-  await expect(page.getByRole("button", { name: "New task", exact: true }).first()).toBeVisible();
+  await clickAndWaitForRpc(page, openRepository, "devWorkspace/projects/create");
+  await expect(page.getByText(`Create your first task in ${repository.name}`)).toBeVisible();
   await capture(page, testInfo, "05-project-without-tasks");
 
   await page.getByRole("button", { name: "New task", exact: true }).first().click();

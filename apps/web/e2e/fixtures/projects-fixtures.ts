@@ -633,7 +633,7 @@ export type SetupState =
   | "no-workspace-roots"
   | "no-repository"
   | "no-project"
-  | "no-tasks";
+  | "no-tasks-unopened-repository";
 
 const noRepositories: DevWorkspaceCapabilities = {
   ...sampleCapabilities,
@@ -654,5 +654,20 @@ export const SETUP_FIXTURES: Record<
   },
   "no-repository": { capabilities: noRepositories, projects: [] },
   "no-project": { capabilities: sampleCapabilities, projects: [] },
-  "no-tasks": { capabilities: sampleCapabilities, projects: [{ ...sampleProject, taskCount: 0 }] },
+  "no-tasks-unopened-repository": {
+    capabilities: {
+      ...sampleCapabilities,
+      authorizedRepositories: [
+        ...sampleCapabilities.authorizedRepositories,
+        {
+          repositoryKey: "root0:docs-site",
+          displayName: "docs-site",
+          defaultBaseRef: "trunk",
+          defaultBaseCommit: sampleProject.defaultBaseCommit,
+          detectedChecks: [],
+        },
+      ],
+    },
+    projects: [{ ...sampleProject, taskCount: 0 }],
+  },
 };
