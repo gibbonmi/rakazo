@@ -215,7 +215,7 @@ export async function promoteProjectPreference(
   if (existing.createdByUserId !== actor.userId) await requireSpaceOwner(deps.prisma, actor);
   await resolveAuthorizedRepository(deps.config.authorizedRoots, existing.repositoryKey);
   if (input.sourceTaskId) {
-    const task = await assertAuthorizedDevTask(deps.prisma, actor, input.sourceTaskId, {
+    const task = await assertAuthorizedDevTask(deps, actor, input.sourceTaskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
     if (task.projectId !== existing.id) throw new IsolationError();

@@ -33,7 +33,6 @@ import { ClientError } from "@rakazo/core";
 import type { HeldLease, Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   canViewBot,
-  heldLeases,
   IsolationError,
   LeaseHeldError,
   LeaseLostError,
@@ -41,7 +40,9 @@ import {
   withLease,
 } from "@rakazo/db";
 import * as z from "zod";
+import { interruptChecksLeftByEarlierWriter } from "./workspace-check-recovery.js";
 import { resolveAuthorizedRepository } from "./workspace-security.js";
+import { taskWriterLeaseKey } from "./workspace-task-writer.js";
 
 export type WorkspaceActor = Pick<Actor, "spaceId" | "userId">;
 
@@ -70,15 +71,6 @@ const CandidateFilesSchema = z.array(DevCandidateFileSchema);
 
 const TASK_WRITER_LEASE_TTL_MS = 30_000;
 
-function taskWriterLeaseKey(taskId: string): string {
-  return `dev-task-writer:${taskId}`;
-}
-
-export async function isTaskWriterActive(prisma: PrismaClient, taskId: string) {
-  const key = taskWriterLeaseKey(taskId);
-  return (await heldLeases(prisma, [key])).has(key);
-}
-
 export function workspaceStateDir(dataDir: string, override?: string): string {
   return path.resolve(override?.trim() || path.join(dataDir, "dev-workspaces"));
 }
@@ -93,7 +85,10 @@ export async function withTaskWriterLease<T>(
       deps.prisma,
       taskWriterLeaseKey(taskId),
       { ttlMs: deps.config.leaseTtlMs ?? TASK_WRITER_LEASE_TTL_MS },
-      work,
+      async (lease) => {
+        await interruptChecksLeftByEarlierWriter(deps, taskId, lease);
+        return work(lease);
+      },
     );
   } catch (error) {
     if (error instanceof LeaseHeldError) {
@@ -392,8 +387,8 @@ export async function invalidatePendingTaskGrants(
   prisma: Pick<PrismaClient | Prisma.TransactionClient, "devPlanGrant">,
   taskId: string,
   reason: string,
-): Promise<void> {
-  await prisma.devPlanGrant.updateMany({
+): Promise<number> {
+  const { count } = await prisma.devPlanGrant.updateMany({
     where: { taskId, status: { in: ["granted", "consumed"] } },
     data: {
       status: "invalidated",
@@ -401,6 +396,18 @@ export async function invalidatePendingTaskGrants(
       invalidationReason: reason,
     },
   });
+  return count;
+}
+
+async function withdrawGrantsOnRefusal(
+  deps: Pick<DevWorkspaceDeps, "prisma" | "events">,
+  actor: WorkspaceActor,
+  taskId: string,
+  reason: string,
+): Promise<void> {
+  if ((await invalidatePendingTaskGrants(deps.prisma, taskId, reason)) > 0) {
+    await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
+  }
 }
 
 export async function assertSpaceWorkspaceAccess(
@@ -424,11 +431,12 @@ export async function assertSpaceWorkspaceAccess(
 }
 
 export async function assertAuthorizedDevTask(
-  prisma: PrismaClient,
+  deps: Pick<DevWorkspaceDeps, "prisma" | "events">,
   actor: WorkspaceActor,
   taskId: string,
   options: { includeArchived?: boolean; authorizedRoots: readonly string[] },
 ) {
+  const { prisma } = deps;
   await assertSpaceWorkspaceAccess(prisma, actor);
   const task = await prisma.devTask.findFirst({
     where: {
@@ -455,7 +463,7 @@ export async function assertAuthorizedDevTask(
   if (!task) throw new IsolationError();
   const botAccessible = await canViewBot(prisma, actor, task.botId);
   if (!botAccessible || task.bot.archivedAt) {
-    await invalidatePendingTaskGrants(prisma, task.id, "Bot access revoked or bot archived.");
+    await withdrawGrantsOnRefusal(deps, actor, task.id, "Bot access revoked or bot archived.");
     throw new IsolationError();
   }
   if (task.executorKind !== "native") {
@@ -476,8 +484,9 @@ export async function assertAuthorizedDevTask(
       );
     }
   } catch (error) {
-    await invalidatePendingTaskGrants(
-      prisma,
+    await withdrawGrantsOnRefusal(
+      deps,
+      actor,
       task.id,
       "Repository root is no longer configured as authorized.",
     );

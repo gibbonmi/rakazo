@@ -10,6 +10,7 @@ import {
   PHASES_FILE,
   SPEC_FILE,
   taskPhases,
+  WEB_PHASES_FILE,
 } from "./task-phase-gallery.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -18,6 +19,7 @@ const read = (file) => readFileSync(path.join(root, file), "utf8");
 test("every task phase has a sample task and a gallery scenario", () => {
   const problems = galleryProblems({
     phases: read(PHASES_FILE),
+    web: read(WEB_PHASES_FILE),
     gallery: read(GALLERY_FILE),
     fixtures: read(FIXTURES_FILE),
     spec: read(SPEC_FILE),
@@ -25,15 +27,17 @@ test("every task phase has a sample task and a gallery scenario", () => {
   assert.deepEqual(problems, [], problems.join("\n"));
 });
 
-const phases = `export const TASK_PHASES = [
+const phases = `const DEV_TASK_PHASES = [
   "new",
   "plan_ready",
   // "retired",
 ] as const;`;
 
+const web = "export const TASK_PHASES = DevTaskPhaseSchema.options;";
+
 const fixtures = `export const TASK_PHASE_FIXTURES: Record<TaskPhase, TaskFixture> = {
-  new: fixture(created, [request]),
-  plan_ready: fixture({ ...created, status: "ready" }, planned),
+  new: fixture("new", created, [request]),
+  plan_ready: fixture("plan_ready", { ...created, status: "ready" }, planned),
 };`;
 
 const gallery = `export const projectsScenarios: PageScenario[] = [
@@ -49,11 +53,12 @@ const spec = `for (const theme of ["dark", "light"] as const) {
   });
 }`;
 
-const problems = (overrides) => galleryProblems({ phases, gallery, fixtures, spec, ...overrides });
+const problems = (overrides) =>
+  galleryProblems({ phases, web, gallery, fixtures, spec, ...overrides });
 
 test("reads the phase names and skips commented ones", () => {
   assert.deepEqual(taskPhases(phases), ["new", "plan_ready"]);
-  assert.throws(() => taskPhases("export const PHASES = [];"), /Cannot read TASK_PHASES/);
+  assert.throws(() => taskPhases("export const PHASES = [];"), /Cannot read DEV_TASK_PHASES/);
   assert.deepEqual(problems({}), []);
 });
 
@@ -119,9 +124,43 @@ test("a phase name the check cannot match to a sample task is refused", () => {
   }
 });
 
+test("an empty phase list is refused", () => {
+  assert.throws(
+    () => problems({ phases: "const DEV_TASK_PHASES = [] as const;" }),
+    /DEV_TASK_PHASES in .* names no phase: list every phase the server names/,
+  );
+});
+
+test("a hole between two phase names is refused", () => {
+  const holed = phases.replace('"new",', '"new",,');
+  assert.throws(() => problems({ phases: holed }), /DEV_TASK_PHASES in .* has an empty entry/);
+});
+
 test("a phase list cut short after the fact is refused", () => {
   const sliced = phases.replace("] as const;", "].slice(1);");
-  assert.throws(() => problems({ phases: sliced }), /Cannot read TASK_PHASES/);
+  assert.throws(() => problems({ phases: sliced }), /Cannot read DEV_TASK_PHASES/);
+});
+
+test("a web phase list of its own is refused", () => {
+  const own = `export const TASK_PHASES = ["new", "plan_ready"] as const;`;
+  assert.deepEqual(problems({ web: own }), [
+    `The web's task phases are not the server's: write "export const TASK_PHASES = DevTaskPhaseSchema.options;" in ${WEB_PHASES_FILE}.`,
+  ]);
+  const commented = `// export const TASK_PHASES = DevTaskPhaseSchema.options;\n${own}`;
+  assert.equal(problems({ web: commented }).length, 1);
+});
+
+test("a sample task whose phase is not its key is named", () => {
+  const other = fixtures.replace('fixture("plan_ready",', 'fixture("new",');
+  assert.deepEqual(problems({ fixtures: other }), [
+    `Sample task "plan_ready" carries phase "new": write plan_ready: fixture("plan_ready", ...) in ${FIXTURES_FILE}.`,
+  ]);
+  const unsaid = fixtures.replace('fixture("plan_ready", ', "fixture(");
+  assert.deepEqual(problems({ fixtures: unsaid }), [
+    `Sample task "plan_ready" does not say its phase: write plan_ready: fixture("plan_ready", ...) in ${FIXTURES_FILE}.`,
+  ]);
+  const commented = fixtures.replace('fixture("plan_ready", ', 'fixture(/* "plan_ready", */ ');
+  assert.equal(problems({ fixtures: commented }).length, 1);
 });
 
 test("a capture loop over part of the phases does not count", () => {

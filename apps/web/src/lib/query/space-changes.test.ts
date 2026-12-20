@@ -40,6 +40,8 @@ it("marks only the reads a change kind covers as stale", async () => {
     routines: key("routines", "list"),
     routineMentions: key("routines", "listForMentions"),
     bots: key("bots", "list"),
+    tasks: key("devWorkspace", "tasks", "list"),
+    task: key("devWorkspace", "tasks", "get"),
   };
   for (const queryKey of Object.values(keys)) client.setQueryData(queryKey, []);
   const invalidated = () =>

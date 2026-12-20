@@ -32,7 +32,6 @@ import {
   assertSpaceWorkspaceAccess,
   captureBotPinnedSkills,
   invalidatePendingTaskGrants,
-  isTaskWriterActive,
   mapCandidate,
   mapCheck,
   mapFeedback,
@@ -46,6 +45,15 @@ import {
   withTaskWriterLease,
   workspaceRequestId,
 } from "./workspace-service-shared.js";
+import {
+  isUnfinishedCheck,
+  liveCheckStatus,
+  readThreadTurns,
+  taskPhase,
+  taskPhaseGrantRead,
+  taskPhasePlanRead,
+} from "./workspace-task-phase.js";
+import { activeTaskWriters, isTaskWriterActive } from "./workspace-task-writer.js";
 
 const RecoveryReceiptSchema = z.object({
   operationKey: z.string(),
@@ -148,15 +156,8 @@ export async function listDevTasks(
           archivedAt: true,
         },
       },
-      thread: {
-        select: {
-          runs: {
-            where: { status: "waiting_input" },
-            take: 1,
-            select: { id: true },
-          },
-        },
-      },
+      plans: taskPhasePlanRead,
+      grants: taskPhaseGrantRead,
     },
     orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
   });
@@ -164,28 +165,40 @@ export async function listDevTasks(
   const activeCandidateIds = rows
     .map((row) => row.activeCandidateId)
     .filter((id): id is string => Boolean(id));
-  const [activeCandidates, activeChecks] =
+  const [activeCandidates, activeChecks, turns] = await Promise.all([
     activeCandidateIds.length > 0
-      ? await Promise.all([
-          deps.prisma.devTaskCandidate.findMany({
-            where: { id: { in: activeCandidateIds }, spaceId: actor.spaceId },
-            select: { id: true, changedFiles: true },
-          }),
-          deps.prisma.devTaskCheck.findMany({
-            where: { candidateId: { in: activeCandidateIds }, spaceId: actor.spaceId },
-            orderBy: { createdAt: "desc" },
-            select: { candidateId: true, status: true },
-          }),
-        ])
-      : [[], []];
+      ? deps.prisma.devTaskCandidate.findMany({
+          where: { id: { in: activeCandidateIds }, spaceId: actor.spaceId },
+          select: { id: true, changedFiles: true, planVersion: true, createdAt: true },
+        })
+      : [],
+    activeCandidateIds.length > 0
+      ? deps.prisma.devTaskCheck.findMany({
+          where: { candidateId: { in: activeCandidateIds }, spaceId: actor.spaceId },
+          orderBy: { createdAt: "desc" },
+          select: { candidateId: true, status: true, checkName: true, createdAt: true },
+        })
+      : [],
+    readThreadTurns(
+      deps.prisma,
+      rows.map((row) => ({ threadId: row.threadId, botId: row.botId })),
+    ),
+  ]);
 
   const candidateById = new Map(activeCandidates.map((candidate) => [candidate.id, candidate]));
-  const latestCheckByCandidateId = new Map<string, { candidateId: string; status: string }>();
+  const checksByCandidateId = new Map<string, (typeof activeChecks)[number][]>();
   for (const check of activeChecks) {
-    if (!latestCheckByCandidateId.has(check.candidateId)) {
-      latestCheckByCandidateId.set(check.candidateId, check);
-    }
+    const checks = checksByCandidateId.get(check.candidateId);
+    if (checks) checks.push(check);
+    else checksByCandidateId.set(check.candidateId, [check]);
   }
+
+  const checksOf = (row: (typeof rows)[number]) =>
+    (row.activeCandidateId && checksByCandidateId.get(row.activeCandidateId)) || [];
+  const writers = await activeTaskWriters(
+    deps.prisma,
+    rows.filter((row) => checksOf(row).some(isUnfinishedCheck)).map((row) => row.id),
+  );
 
   const summaries: DevTaskSummary[] = [];
   for (const row of rows) {
@@ -194,9 +207,10 @@ export async function listDevTasks(
     const activeCandidate = row.activeCandidateId
       ? (candidateById.get(row.activeCandidateId) ?? null)
       : null;
-    const latestCheck = activeCandidate
-      ? (latestCheckByCandidateId.get(activeCandidate.id) ?? null)
-      : null;
+    const checks = activeCandidate ? checksOf(row) : [];
+    const writerActive = writers.has(row.id);
+    const latestCheck = checks[0];
+    const turn = turns.get(row.threadId) ?? { kind: "idle" };
     summaries.push({
       id: row.id,
       spaceId: row.spaceId,
@@ -228,10 +242,19 @@ export async function listDevTasks(
       modelId: row.modelId,
       thinkingLevel: row.thinkingLevel,
       interruptionReason: row.interruptionReason,
-      hasPendingApproval: row.thread.runs.length > 0,
+      hasPendingApproval: turn.kind === "asking",
       latestCheckStatus: latestCheck
-        ? DevCheckStatusSchema.catch("failed").parse(latestCheck.status)
+        ? DevCheckStatusSchema.catch("failed").parse(liveCheckStatus(latestCheck, writerActive))
         : null,
+      phase: taskPhase({
+        task: row,
+        plans: row.plans,
+        grants: row.grants,
+        candidate: activeCandidate,
+        checks,
+        writerActive,
+        turn,
+      }),
       changedFileCount: activeCandidate
         ? parseCandidateFiles(activeCandidate.id, activeCandidate.changedFiles).length
         : 0,
@@ -248,7 +271,7 @@ export async function reconcileTaskWorkspace(
   actor: WorkspaceActor,
   taskId: string,
 ): Promise<DevWorkspaceReconciliation> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, taskId, {
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
   });
@@ -305,7 +328,7 @@ export async function reconcileTaskWorkspace(
       interruptionReason !== task.interruptionReason ||
       !task.lastReconciledAt)
   ) {
-    await deps.prisma.devTask.updateMany({
+    const reconciled = await deps.prisma.devTask.updateMany({
       where: {
         id: task.id,
         version: task.version,
@@ -318,6 +341,9 @@ export async function reconcileTaskWorkspace(
         lastReconciledAt: reconciledAt,
       },
     });
+    if (reconciled.count > 0 && nextStatus !== task.status) {
+      await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
+    }
   }
   return {
     workspaceExists,
@@ -335,14 +361,17 @@ export async function getDevTaskDetail(
   actor: WorkspaceActor,
   taskId: string,
 ): Promise<DevTaskDetail> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, taskId, {
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
   });
   const reconciliation = await reconcileTaskWorkspace(deps, actor, taskId);
-  const [freshTask, plans, grants, candidates, feedback, checks, waitingRuns, effectiveModel] =
+  const [freshTask, plans, grants, candidates, feedback, checks, turns, effectiveModel] =
     await Promise.all([
-      deps.prisma.devTask.findUniqueOrThrow({ where: { id: task.id } }),
+      deps.prisma.devTask.findUniqueOrThrow({
+        where: { id: task.id },
+        include: { grants: taskPhaseGrantRead },
+      }),
       deps.prisma.devPlanRevision.findMany({
         where: { taskId: task.id },
         orderBy: { version: "desc" },
@@ -365,16 +394,38 @@ export async function getDevTaskDetail(
         orderBy: { createdAt: "desc" },
         take: 50,
       }),
-      deps.prisma.run.count({
-        where: { threadId: task.threadId, status: "waiting_input" },
-      }),
+      readThreadTurns(deps.prisma, [{ threadId: task.threadId, botId: task.botId }]),
       resolveEffectiveModelForTask(deps, task),
     ]);
+  const turn = turns.get(task.threadId) ?? { kind: "idle" };
+  const phaseCandidate =
+    candidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null;
+  const phaseChecks = phaseCandidate
+    ? await deps.prisma.devTaskCheck.findMany({
+        where: { taskId: task.id, candidateId: phaseCandidate.id },
+        orderBy: { createdAt: "desc" },
+        select: { checkName: true, status: true, createdAt: true },
+      })
+    : [];
+  const writerActive =
+    [...checks, ...phaseChecks].some(isUnfinishedCheck) &&
+    (await isTaskWriterActive(deps.prisma, task.id));
+  const phase = taskPhase({
+    task: freshTask,
+    plans,
+    grants: freshTask.grants,
+    candidate: phaseCandidate,
+    checks: phaseChecks,
+    writerActive,
+    turn,
+  });
   const mappedCandidates = candidates.map(mapCandidate);
   const activeCandidate = freshTask.activeCandidateId
     ? (mappedCandidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null)
     : null;
-  const mappedChecks = checks.map(mapCheck);
+  const mappedChecks = checks.map((check) =>
+    mapCheck({ ...check, status: liveCheckStatus(check, writerActive) }),
+  );
   const latestActiveCheck = activeCandidate
     ? (mappedChecks.find((check) => check.candidateId === activeCandidate.id) ?? null)
     : null;
@@ -409,8 +460,9 @@ export async function getDevTaskDetail(
     modelId: freshTask.modelId,
     thinkingLevel: freshTask.thinkingLevel,
     interruptionReason: freshTask.interruptionReason,
-    hasPendingApproval: waitingRuns > 0,
+    hasPendingApproval: turn.kind === "asking",
     latestCheckStatus: latestActiveCheck?.status ?? null,
+    phase,
     changedFileCount: activeCandidate?.changedFiles.length ?? 0,
     archivedAt: freshTask.archivedAt?.toISOString() ?? null,
     createdAt: freshTask.createdAt.toISOString(),
@@ -539,7 +591,7 @@ export async function updateDevTask(
     taskPreferences?: TaskPreference[];
   },
 ): Promise<DevTaskDetail> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
     authorizedRoots: deps.config.authorizedRoots,
   });
   if (
@@ -569,7 +621,7 @@ export async function archiveDevTask(
   taskId: string,
   archived = true,
 ): Promise<DevTaskSummary> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, taskId, {
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
   });
@@ -586,7 +638,11 @@ export async function archiveDevTask(
       await invalidatePendingTaskGrants(tx, task.id, "Task archived.");
     }
   });
-  await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
+  try {
+    if (!archived) await reconcileTaskWorkspace(deps, actor, task.id);
+  } finally {
+    await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
+  }
   const all = await listDevTasks(deps, actor, { projectId: task.projectId, includeArchived: true });
   const found = all.find((item) => item.id === task.id);
   if (!found) throw new IsolationError();
@@ -602,8 +658,9 @@ export async function recoverTaskWorkspace(
     operationKey: string;
   },
 ): Promise<DevTaskDetail> {
+  let committed = false;
   await withTaskWriterLease(deps, input.taskId, async (lease) => {
-    const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+    const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
     const repo = await resolveAuthorizedRepository(
@@ -642,6 +699,7 @@ export async function recoverTaskWorkspace(
             snapshot,
           });
         });
+        committed = true;
         writeRecoveryReceipt(deps.config.stateDir, task.spaceId, task.id, {
           operationKey: input.operationKey,
           action: "capture_drift",
@@ -706,6 +764,7 @@ export async function recoverTaskWorkspace(
           },
         });
       });
+      committed = true;
     } else if (input.action === "clear_interruption") {
       if (existingReceipt) return;
       const activeCandidate = task.activeCandidateId
@@ -744,6 +803,7 @@ export async function recoverTaskWorkspace(
           },
         });
       });
+      committed = true;
       writeRecoveryReceipt(deps.config.stateDir, task.spaceId, task.id, {
         operationKey: input.operationKey,
         action: "clear_interruption",
@@ -752,7 +812,8 @@ export async function recoverTaskWorkspace(
         completedAt: new Date().toISOString(),
       });
     }
+  }).finally(async () => {
+    if (committed) await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
   });
-  await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
   return getDevTaskDetail(deps, actor, input.taskId);
 }
