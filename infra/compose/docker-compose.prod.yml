@@ -146,6 +146,7 @@ x-app-environment: &app-environment # Runtime
   RAKAZO_LOCAL_VISION_MODELS:
   RAKAZO_LOCAL_REASONING_MODELS:
   RAKAZO_LOCAL_CONTEXT_WINDOW:
+  RAKAZO_REPLAYED_TOOL_TEXT_BUDGET_BYTES:
   RAKAZO_LOCAL_MAX_TOKENS:
   RAKAZO_LOCAL_TOKENS_PER_MINUTE:
   RAKAZO_LOCAL_PROMPT_CACHE:
@@ -555,6 +556,9 @@ services:
     environment:
       DATABASE_URL: postgres://rakazo_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rakazo}
       DATABASE_MIGRATION_URL: postgres://${POSTGRES_USER:-rakazo}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-rakazo}
+      # Set by the updater and deploy script to the running release's migrations. No default: an
+      # empty value would hold back every deferred migration.
+      RAKAZO_DEPLOYED_MIGRATIONS:
     networks:
       - data
     depends_on:
@@ -804,6 +808,7 @@ services:
     image: ${TAILSCALE_IMAGE:-tailscale/tailscale:v1.94.2@sha256:95e528798bebe75f39b10e74e7051cf51188ee615934f232ba7ad06a3390ffa1}
     profiles: [tailscale-ingress]
     restart: unless-stopped
+    logging: *logging
     security_opt:
       - no-new-privileges:true
     environment:
