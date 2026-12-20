@@ -10,18 +10,18 @@ import {
   FormActions,
   Spinner,
 } from "@rakazo/ui-web";
-import { ChevronDown, Download, GitBranch, Play, RotateCcw, Undo2 } from "lucide-react";
+import { Download, GitBranch, Play, RotateCcw, Undo2 } from "lucide-react";
 import type { RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { CopyButton } from "../../../components/CopyButton";
 import { Notice } from "../../../components/Notice";
 import { IconAction } from "../IconAction";
-import type { useRecover } from "../screen/task-actions";
-import { useAcceptCandidate, useDownloadPatch, useUndoAccept } from "../screen/task-actions";
+import type { useAcceptCandidate, useRecover, useUndoAccept } from "../screen/task-actions";
+import { useDownloadPatch } from "../screen/task-actions";
 import { reviewRefusal, useRefusal } from "../screen/task-refusals";
 import type { AcceptanceView, CheckLine, TaskView } from "./task-view";
-import { gitSwitchCommand } from "./task-view";
+import { acceptanceOf, gitSwitchCommand } from "./task-view";
 
 function AcceptedBranchRow({
   acceptance,
@@ -78,6 +78,8 @@ function AcceptanceNotice({
   return null;
 }
 
+type PendingFocus = { target: "copy" | "accept"; fromTask: DevTaskDetail };
+
 export function ReviewBar({
   task,
   view,
@@ -85,6 +87,8 @@ export function ReviewBar({
   onRun,
   running,
   recover,
+  accept,
+  undo,
   composer,
   onShowThread,
 }: {
@@ -94,6 +98,8 @@ export function ReviewBar({
   onRun: ((names: string[]) => void) | undefined;
   running: boolean;
   recover: ReturnType<typeof useRecover>;
+  accept: ReturnType<typeof useAcceptCandidate>;
+  undo: ReturnType<typeof useUndoAccept>;
   composer: RefObject<HTMLTextAreaElement | null>;
   onShowThread: () => void;
 }) {
@@ -103,31 +109,71 @@ export function ReviewBar({
   const sectionRef = useRef<HTMLElement>(null);
   const copyRef = useRef<HTMLButtonElement>(null);
   const acceptRef = useRef<HTMLButtonElement>(null);
+  const taskRef = useRef(task);
+  taskRef.current = task;
   const [confirming, setConfirming] = useState(false);
-  const [pendingFocus, setPendingFocus] = useState<"copy" | "accept" | null>(null);
+  const [pendingFocus, setPendingFocus] = useState<PendingFocus | null>(null);
   const asked = useRef(false);
+  const busy =
+    accept.pending || undo.pending || recover.pending || running || view.turn === "agent";
 
   const focusWithinBar = () => {
     const active = document.activeElement;
     return active === document.body || Boolean(active && sectionRef.current?.contains(active));
   };
-  const accept = useAcceptCandidate(task, () => {
-    if (focusWithinBar()) setPendingFocus("copy");
-  });
-  const undo = useUndoAccept(task, () => {
-    if (focusWithinBar()) setPendingFocus("accept");
-  });
+
+  const runAccept = () => {
+    accept.run((settledDetail) => {
+      if (!focusWithinBar()) return;
+      const settledAcceptance = acceptanceOf(settledDetail);
+      if (
+        settledAcceptance.kind === "accepted" &&
+        settledAcceptance.refState !== "gone" &&
+        gitSwitchCommand(settledAcceptance.ref) !== null
+      ) {
+        setPendingFocus({ target: "copy", fromTask: taskRef.current });
+      }
+    });
+  };
+
+  const runUndo = () => {
+    undo.run((settledDetail) => {
+      if (!focusWithinBar()) return;
+      if (acceptanceOf(settledDetail).kind === "none") {
+        setPendingFocus({ target: "accept", fromTask: taskRef.current });
+      }
+    });
+  };
 
   useEffect(() => {
     if (!pendingFocus) return;
-    if (pendingFocus === "copy" && view.acceptance.kind === "accepted") {
+    const cancelOnFocusOutside = (event: FocusEvent) => {
+      const nextTarget = event.target;
+      if (nextTarget instanceof Node && !sectionRef.current?.contains(nextTarget)) {
+        setPendingFocus(null);
+      }
+    };
+    document.addEventListener("focusin", cancelOnFocusOutside);
+    return () => document.removeEventListener("focusin", cancelOnFocusOutside);
+  }, [pendingFocus]);
+
+  useEffect(() => {
+    if (!pendingFocus) return;
+    if (!focusWithinBar()) {
+      setPendingFocus(null);
+      return;
+    }
+    if (busy) return;
+    if (pendingFocus.target === "copy" && view.acceptance.kind === "accepted") {
       if (view.acceptance.refState !== "gone") copyRef.current?.focus();
       setPendingFocus(null);
-    } else if (pendingFocus === "accept" && view.acceptance.kind === "none") {
+    } else if (pendingFocus.target === "accept" && view.acceptance.kind === "none") {
       acceptRef.current?.focus();
       setPendingFocus(null);
+    } else if (task !== pendingFocus.fromTask) {
+      setPendingFocus(null);
     }
-  }, [pendingFocus, view.acceptance]);
+  }, [pendingFocus, task, view.acceptance, busy]);
 
   const goToBox = () => {
     asked.current = true;
@@ -150,8 +196,6 @@ export function ReviewBar({
     view.phase !== "archived" &&
     view.phase !== "asking" &&
     view.turn !== "agent";
-  const busy =
-    accept.pending || undo.pending || recover.pending || running || view.turn === "agent";
   const runnable = onRun !== undefined && unrun.length > 0 && acceptance.kind === "none";
   if (!refusal && !recovering && !changed) return null;
 
@@ -180,7 +224,6 @@ export function ReviewBar({
       >
         <RotateCcw data-icon="inline-start" aria-hidden />
         <Trans>Redo</Trans>
-        <ChevronDown data-icon="inline-end" aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         className="w-auto bg-popover shadow-lg ring-1 ring-border data-open:animate-none"
@@ -204,7 +247,7 @@ export function ReviewBar({
       variant={view.next === "accept" ? "default" : "secondary"}
       disabled={busy}
       aria-busy={accept.pending || undefined}
-      onClick={accept.run}
+      onClick={runAccept}
     >
       {accept.pending ? (
         <Spinner className="size-3.5" data-icon="inline-start" aria-hidden />
@@ -250,7 +293,7 @@ export function ReviewBar({
       variant={view.next === "undo" ? "default" : "secondary"}
       disabled={busy}
       aria-busy={undo.pending || undefined}
-      onClick={undo.run}
+      onClick={runUndo}
     >
       {undo.pending ? (
         <Spinner className="size-3.5" data-icon="inline-start" aria-hidden />

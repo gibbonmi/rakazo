@@ -39,7 +39,7 @@ function phaseFromStatus(task: DevTaskDetail, runStatus: RunStatus | null): Task
     if (candidate.planVersion < plan.version && mayWrite && !acceptedAfterWriteGrant) {
       return "stopped";
     }
-    if (candidate.acceptedAt !== null) return "accepted";
+    if (acceptedAt !== null) return "accepted";
     if (task.status === "verified") return "verified";
     if (task.latestCheckStatus === "failed") return "check_failed";
     if (task.latestCheckStatus === "interrupted") return "check_interrupted";

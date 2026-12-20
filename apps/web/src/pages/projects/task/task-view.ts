@@ -62,7 +62,7 @@ export function acceptanceOf(task: DevTaskDetail): AcceptanceView {
   if (!candidate?.acceptedRef || !candidate.acceptedCommit) return { kind: "none" };
   const branch = acceptedBranchShortName(candidate.acceptedRef);
   const shortCommit = candidate.acceptedCommit.slice(0, 7);
-  if (candidate.acceptedAt !== null) {
+  if (candidate.acceptedAt) {
     return {
       kind: "accepted",
       ref: candidate.acceptedRef,

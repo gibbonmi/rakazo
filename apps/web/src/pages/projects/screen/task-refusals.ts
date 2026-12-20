@@ -13,6 +13,10 @@ export function setRefusal(taskId: string, reason: string | null): void {
   for (const listener of listeners) listener();
 }
 
+export function clearRefusalIf(taskId: string, expected: string): void {
+  if (refusals.get(taskId) === expected) setRefusal(taskId, null);
+}
+
 export function clearRefusals(): void {
   refusals.clear();
 }
