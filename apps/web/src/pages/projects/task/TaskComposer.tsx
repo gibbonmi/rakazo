@@ -1,6 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import { FieldError, Spinner, Textarea } from "@rakazo/ui-web";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, Square } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 import { useId } from "react";
 import { IconAction } from "../IconAction";
@@ -17,6 +17,7 @@ export function TaskComposer({
   footer,
   error,
   inputRef,
+  stop,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -29,6 +30,7 @@ export function TaskComposer({
   footer: ReactNode;
   error: string | null;
   inputRef: Ref<HTMLTextAreaElement>;
+  stop?: { run: () => void; pending: boolean };
 }) {
   const { t } = useLingui();
   const errorId = useId();
@@ -65,7 +67,7 @@ export function TaskComposer({
         />
         {pending ? (
           <Spinner className="m-2" />
-        ) : (
+        ) : stop && !value.trim() ? null : (
           <IconAction
             icon={ArrowUp}
             name={t`Send message`}
@@ -74,6 +76,15 @@ export function TaskComposer({
             disabled={!sendable}
           />
         )}
+        {stop ? (
+          <IconAction
+            icon={Square}
+            name={t`Stop`}
+            variant="secondary"
+            disabled={stop.pending}
+            onClick={stop.run}
+          />
+        ) : null}
       </div>
       {error ? (
         <FieldError id={errorId} role="status" className="px-1 text-body-sm">

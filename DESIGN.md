@@ -19,7 +19,7 @@ fills:
   muted: tracks, wells, quiet containers
   accent: hover and pressed fill (ink at low opacity)
   secondary: quiet button fill
-  input: control borders and dark-mode selected fills # web and desktop selection may move to purple; see "Purple"
+  input: control borders and dark-mode selected fills # web and desktop: selection keeps this; see "Purple"
 ink:
   foreground: primary text
   muted-foreground: secondary text
@@ -52,14 +52,13 @@ as the mobile rule.
 
 This section holds on web and desktop only.
 
-Purple's role in the chrome is being measured. It is one of the main action, selection, focus or
-the working state. The result replaces this paragraph.
+Purple marks the main action: the one button that moves a change forward. AI judges reading
+screenshots could not separate the main action from selection, focus and the working state as
+purple's role, and the main action was the one with no confident wrong answer.
 
-Measured, not chosen: link text and the focus ring stop using blue, because a blue light enough to
-pass contrast on the gray sits too close to the purple under protanopia simulation (OKLab
-distance 4.0, scaled by 100, against a floor of 8). Until the measurement lands, `link` and `ring`
-use purple. The colour change sets `status-working` and `unread`, and the measurement may move
-them.
+`link` and `ring` use purple too, measured rather than chosen: a blue light enough to pass contrast
+on the gray sits too close to the purple under protanopia simulation (OKLab distance 4.0, scaled by
+100, against a floor of 8).
 
 ## Known gaps
 

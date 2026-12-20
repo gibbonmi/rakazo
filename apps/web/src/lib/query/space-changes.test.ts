@@ -50,7 +50,7 @@ it("marks only the reads a change kind covers as stale", async () => {
       .map(([name]) => name);
 
   await spaceChanged("runs", client);
-  expect(invalidated()).toEqual(["runs", "history", "usage", "tasks"]);
+  expect(invalidated()).toEqual(["runs", "history", "usage", "tasks", "task"]);
   await spaceChanged("routines", client);
   expect(invalidated()).toEqual([
     "runs",
@@ -59,6 +59,7 @@ it("marks only the reads a change kind covers as stale", async () => {
     "routines",
     "routineMentions",
     "tasks",
+    "task",
   ]);
   await spaceChanged("capabilities", client);
   expect(invalidated()).toEqual([
@@ -69,6 +70,7 @@ it("marks only the reads a change kind covers as stale", async () => {
     "routines",
     "routineMentions",
     "tasks",
+    "task",
   ]);
 });
 

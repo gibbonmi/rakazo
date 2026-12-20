@@ -84,26 +84,20 @@ test("a first change goes from an empty app to the engineer's repository", async
     page.getByRole("button", { name: "Send message", exact: true }),
     "devWorkspace/tasks/create",
   );
-  await expect(inspector(page).getByText(`Create ${file} containing`)).toBeVisible();
+  const plan = page.getByRole("region", { name: "Plan", exact: true });
+  const permissions = page.getByRole("region", { name: "Agent permissions" });
+  await expect(plan.getByText(`Create ${file} containing`)).toBeVisible();
   await expect(conversation(page).getByText("Plan saved for your approval.")).toBeVisible();
+  await expect(permissions).toHaveText("Read only");
   await capture(page, testInfo, "07-plan-waiting-for-approval");
 
   await clickAndWaitForRpc(
     page,
-    inspector(page).getByRole("button", { name: "Approve plan v1", exact: true }),
-    "devWorkspace/plans/approve",
-  );
-  await expect(
-    inspector(page).getByRole("button", { name: "Continue implementing", exact: true }),
-  ).toBeVisible();
-  await capture(page, testInfo, "08-plan-approved");
-
-  await clickAndWaitForRpc(
-    page,
-    inspector(page).getByRole("button", { name: "Continue implementing", exact: true }),
+    plan.getByRole("button", { name: "Approve", exact: true }),
     "threads/send",
   );
   await expect(conversation(page).getByText(`Created ${file}. Ready for review.`)).toBeVisible();
+  await expect(permissions.getByText(file, { exact: true })).toBeVisible();
   await expect(inspector(page).getByRole("tab", { name: "Changes (1)" })).toBeVisible();
   await capture(page, testInfo, "09-work-finished");
 
@@ -117,18 +111,8 @@ test("a first change goes from an empty app to the engineer's repository", async
   await inspector(page).getByRole("button", { name: "Cancel", exact: true }).click();
 
   await inspector(page).getByRole("tab", { name: "Checks" }).click();
-  await expect(
-    inspector(page).getByRole("button", { name: "Approve checks", exact: true }),
-  ).toBeVisible();
-  await capture(page, testInfo, "12-checks-need-approval");
-
-  await clickAndWaitForRpc(
-    page,
-    inspector(page).getByRole("button", { name: "Approve checks", exact: true }),
-    "devWorkspace/plans/approve",
-  );
   await expect(inspector(page).getByRole("button", { name: "Run", exact: true })).toBeEnabled();
-  await capture(page, testInfo, "13-checks-approved");
+  await capture(page, testInfo, "12-checks-ready");
 
   await clickAndWaitForRpc(
     page,

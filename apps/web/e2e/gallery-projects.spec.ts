@@ -10,10 +10,7 @@ import { captureScreenshot } from "./helpers/helpers";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-const OTHER_TABS = [
-  { id: "changes", name: /^Changes/ },
-  { id: "checks", name: "Checks" },
-] as const;
+const OTHER_TABS = [{ id: "checks", name: "Checks" }] as const;
 
 const SETUP_TEXT: Record<SetupState, string> = {
   "space-not-enabled": "Development workspaces are disabled by this Space policy.",
@@ -106,7 +103,7 @@ async function settledTask(page: Page, phase: TaskPhase) {
   }
   await expect(selectedRow(page)).toBeVisible();
   await expect(inspector(page).getByRole("tabpanel")).toBeVisible();
-  await expect(conversation(page).getByText("Claude Sonnet 4.6")).toBeVisible();
+  await expect(permissions(page)).toBeVisible();
   const last = snapshot.messages.at(-1)!.blocks.at(-1)!;
   if (last.kind === "text" || last.kind === "progress" || last.kind === "ask") {
     await expect(conversation(page).getByText(last.text)).toBeVisible();
@@ -129,7 +126,7 @@ async function picture(page: Page, testInfo: TestInfo, scenario: string, theme: 
 }
 
 async function visibleForm(page: Page) {
-  const header = conversation(page).locator("header");
+  const header = page.locator("main header");
   const panel = inspector(page).getByRole("tabpanel");
   const shown = (await inspector(page).count()) > 0;
   const tab = inspector(page).getByRole("tab", { selected: true });
@@ -137,6 +134,8 @@ async function visibleForm(page: Page) {
     taskRow: shown ? await renderedText(selectedRow(page)) : null,
     headerBadges: await header.locator('[data-slot="badge"]').allInnerTexts(),
     headerButtons: await enabledButtons(header),
+    permissions: shown ? await renderedText(permissions(page)) : null,
+    conversationButtons: await enabledButtons(conversation(page)),
     inspectorBadges: await inspector(page).locator('[data-slot="badge"]').allInnerTexts(),
     openTab: shown ? await renderedText(tab) : null,
     openTabButtons: await enabledButtons(panel),
@@ -167,6 +166,10 @@ function selectedRow(page: Page) {
   return page
     .getByRole("complementary", { name: "Repositories and tasks" })
     .locator('button[aria-current="page"]');
+}
+
+function permissions(page: Page) {
+  return page.getByRole("region", { name: "Agent permissions" });
 }
 
 function conversation(page: Page) {

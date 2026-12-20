@@ -320,7 +320,9 @@ export function summaryOf(task: DevTaskDetail): DevTaskSummary {
   return summary;
 }
 
-const draftPlan = sampleTaskDetail.plans[0]!;
+const after = (minutes: number) => new Date(Date.parse(now) + minutes * 60_000).toISOString();
+
+const draftPlan = { ...sampleTaskDetail.plans[0]!, createdAt: after(1.5) };
 const approvedPlan: DevPlanRevision = {
   ...draftPlan,
   status: "approved",
@@ -396,8 +398,8 @@ const edited: DevTaskDetail = {
   activeCandidateId: sampleCandidate.id,
   changedFileCount: sampleCandidate.changedFiles.length,
   grants: [grant("workspace.write", "consumed")],
-  activeCandidate: sampleCandidate,
-  candidates: [sampleCandidate],
+  activeCandidate: { ...sampleCandidate, createdAt: after(3.5) },
+  candidates: [{ ...sampleCandidate, createdAt: after(3.5) }],
   reconciliation: sampleTaskDetail.reconciliation,
 };
 
@@ -418,7 +420,9 @@ function withCheck(
         status,
         exitCode,
         output,
-        finishedAt: status === "running" ? null : now,
+        createdAt: after(4.5),
+        startedAt: after(4.5),
+        finishedAt: status === "running" ? null : after(4.6),
       },
     ],
   };
@@ -446,7 +450,7 @@ function message(
     seq,
     role,
     blocks,
-    createdAt: now,
+    createdAt: after(seq),
     ...(role === "bot" ? { botId: sampleBot.id, runId: "run-1" } : {}),
     ...extra,
   };

@@ -1,0 +1,34 @@
+import type { DevTaskDetail } from "@rakazo/contracts";
+import { describe, expect, it } from "vitest";
+import { sampleTaskDetail } from "../../../e2e/fixtures/projects-fixtures";
+import { phaseOf } from "./task-phase";
+
+const { phase: _phase, ...older } = sampleTaskDetail;
+const task = (over: Partial<DevTaskDetail>) => ({ ...older, ...over }) as DevTaskDetail;
+
+describe("phaseOf without a phase from the server", () => {
+  it("reads it from the run, the workspace and the plan", () => {
+    const approved = task({
+      approvedPlanVersion: 1,
+      approvedWorkspaceGeneration: 1,
+      plans: [{ ...sampleTaskDetail.plans[0]!, status: "approved" }],
+      grants: [
+        {
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.write",
+          status: "granted",
+        } as DevTaskDetail["grants"][number],
+      ],
+      activeCandidate: null,
+      latestCheckStatus: null,
+    });
+
+    expect(phaseOf(task({}), null)).toBe("plan_ready");
+    expect(phaseOf(task({}), "queued")).toBe("planning");
+    expect(phaseOf(approved, "running")).toBe("working");
+    expect(phaseOf(approved, "waiting_input")).toBe("asking");
+    expect(phaseOf(approved, "completed")).toBe("stopped");
+    expect(phaseOf(task({ status: "drifted" }), null)).toBe("drifted");
+  });
+});

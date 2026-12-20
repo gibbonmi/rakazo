@@ -1,60 +1,54 @@
 import type { DevTaskDetail } from "@rakazo/contracts";
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { useSpaceQueries } from "../../../lib/query/query";
-import { formatTaskModelLabel, useProjectLabels } from "../project-labels";
-import { TaskThreadPane } from "../TaskThreadPane";
 import { TaskWorkspaceInspector } from "../TaskWorkspaceInspector";
+import { TaskHeader } from "../task/TaskHeader";
+import { TaskTimeline } from "../task/TaskTimeline";
+import { taskView } from "../task/task-view";
+import { timelineItems } from "../task/timeline";
+import { useApprovePlan } from "./task-actions";
+import { useTaskThread } from "./use-task-thread";
 
 export type NarrowPane = "tasks" | "chat" | "review";
 
 export function TaskPanes({
   task,
+  repositoryLabel,
   activePane,
-  onShowChat,
   onTaskUpdated,
 }: {
   task: DevTaskDetail;
+  repositoryLabel: string;
   activePane: NarrowPane;
-  onShowChat: () => void;
   onTaskUpdated: () => void;
 }) {
-  const labels = useProjectLabels();
-  const queries = useSpaceQueries();
-  const credentials = useQuery(queries.models.credentials.queryOptions());
-  const catalog = useQuery(queries.models.list.queryOptions());
-  const [threadRefreshToken, setThreadRefreshToken] = useState(0);
-  const modelLabel = formatTaskModelLabel(
-    task.effectiveModel,
-    catalog.data ?? [],
-    credentials.data ?? [],
-    labels.defaultModelLabel,
-  );
+  const thread = useTaskThread(task, onTaskUpdated);
+  const approval = useApprovePlan(task, thread.moved);
+  const view = taskView(task, thread.snapshot?.run?.status ?? null);
+  const items = timelineItems(task, thread.snapshot);
 
   return (
-    <>
-      <TaskThreadPane
-        key={`${task.id}:${task.threadId}`}
-        task={task}
-        modelLabel={modelLabel}
-        refreshToken={threadRefreshToken}
-        activeOnNarrow={activePane === "chat"}
-        className={activePane === "chat" ? "flex" : "hidden lg:flex"}
-        onTaskUpdated={onTaskUpdated}
-      />
-      <TaskWorkspaceInspector
-        key={task.id}
-        task={task}
-        activeOnNarrow={activePane === "review"}
-        className={
-          activePane === "review"
-            ? "flex w-full lg:w-[400px] xl:w-[460px]"
-            : "hidden lg:flex lg:w-[400px] xl:w-[460px]"
-        }
-        onTaskUpdated={onTaskUpdated}
-        onThreadUpdated={() => setThreadRefreshToken((current) => current + 1)}
-        onShowChat={onShowChat}
-      />
-    </>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <TaskHeader task={task} view={view} repositoryLabel={repositoryLabel} />
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <TaskTimeline
+          task={task}
+          view={view}
+          items={items}
+          thread={thread}
+          approval={approval}
+          activeOnNarrow={activePane === "chat"}
+        />
+        <TaskWorkspaceInspector
+          task={task}
+          activeOnNarrow={activePane === "review"}
+          className={
+            activePane === "review"
+              ? "flex w-full lg:w-[400px] xl:w-[460px]"
+              : "hidden lg:flex lg:w-[400px] xl:w-[460px]"
+          }
+          onTaskUpdated={onTaskUpdated}
+          onThreadUpdated={() => void thread.reload()}
+        />
+      </div>
+    </div>
   );
 }

@@ -2,6 +2,13 @@ import type { DevPlanGrant, DevPlanRevision, DevTaskDetail } from "@rakazo/contr
 import { newClientId } from "@rakazo/core";
 import { useRef } from "react";
 
+export {
+  approvedCurrentPlan,
+  hasActiveGrant,
+  latestPlanRevision,
+  planApprovalKey,
+} from "./plan-state";
+
 export function useRetryKeyPool() {
   const keysRef = useRef(new Map<string, string>());
   return {
@@ -19,56 +26,6 @@ export function useRetryKeyPool() {
       keysRef.current.clear();
     },
   };
-}
-
-export function latestPlanRevision(task: DevTaskDetail): DevPlanRevision | null {
-  return (
-    task.plans.find(
-      (plan) =>
-        plan.version === task.activePlanVersion &&
-        plan.workspaceGeneration === task.workspaceGeneration,
-    ) ?? null
-  );
-}
-
-export function approvedCurrentPlan(task: DevTaskDetail): DevPlanRevision | null {
-  if (
-    task.approvedPlanVersion === null ||
-    task.approvedWorkspaceGeneration !== task.workspaceGeneration
-  ) {
-    return null;
-  }
-  const matched = task.plans.find(
-    (plan) =>
-      plan.version === task.approvedPlanVersion &&
-      plan.workspaceGeneration === task.workspaceGeneration &&
-      plan.status === "approved",
-  );
-  return matched ?? null;
-}
-
-export function hasActiveGrant(
-  task: DevTaskDetail,
-  plan: DevPlanRevision | null,
-  operation: "workspace.write" | "workspace.check",
-): boolean {
-  if (!plan) return false;
-  return task.grants.some(
-    (grant) =>
-      grant.planVersion === plan.version &&
-      grant.workspaceGeneration === task.workspaceGeneration &&
-      grant.operation === operation &&
-      (grant.status === "granted" || grant.status === "consumed"),
-  );
-}
-
-export function planApprovalKey(
-  planVersion: number,
-  workspaceGeneration: number,
-  operation: "workspace.write" | "workspace.check",
-): string {
-  const suffix = operation === "workspace.check" ? "check" : "write";
-  return `approve:v${planVersion}:g${workspaceGeneration}:${suffix}`;
 }
 
 export function applyApprovedPlanToTaskDetail(
