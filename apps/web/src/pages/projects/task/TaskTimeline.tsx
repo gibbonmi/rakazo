@@ -5,7 +5,7 @@ import type { DevTaskDetail } from "@rakazo/contracts";
 import { canRetryRun, normalizeRunError, runErrorOffersRetry } from "@rakazo/core";
 import { translateRunError } from "@rakazo/i18n/run-error";
 import { Button, Disclosure, FormActions, Spinner } from "@rakazo/ui-web";
-import { RotateCw, StepForward } from "lucide-react";
+import { CircleSlash, RotateCw, StepForward } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { AskCard } from "../../../components/messages/AskCard";
 import { SubagentCard } from "../../../components/messages/SubagentCard";
@@ -21,6 +21,9 @@ import { useQueryUserId } from "../../../lib/query/query";
 import { threadRunError } from "../../../lib/query/thread-events";
 import { useRefusal } from "../screen/task-refusals";
 import type { TaskThread } from "../screen/use-task-thread";
+import { CheckRow } from "./CheckRow";
+import { EditRow } from "./EditRow";
+import { LiveMark } from "./LiveMark";
 import { PlanCard } from "./PlanCard";
 import { TaskComposer } from "./TaskComposer";
 import type { TaskView } from "./task-view";
@@ -97,6 +100,57 @@ function Message({
   }
 }
 
+function TimelineRow({
+  task,
+  item,
+  thread,
+  view,
+  approval,
+}: {
+  task: DevTaskDetail;
+  item: TimelineItem;
+  thread: TaskThread;
+  view: TaskView;
+  approval: Approval;
+}) {
+  switch (item.kind) {
+    case "message":
+      return <Message task={task} item={item} thread={thread} />;
+    case "activity":
+      return (
+        <ToolActivityDisclosure
+          live={item.live}
+          stepCount={toolStepCount(item.steps)}
+          durationMs={item.durationMs}
+        >
+          <ToolSteps
+            steps={item.steps}
+            currentIndex={item.live ? item.steps.length - 1 : undefined}
+          />
+        </ToolActivityDisclosure>
+      );
+    case "plan":
+      return (
+        <PlanCard
+          task={task}
+          item={item}
+          approve={
+            view.next === "approve" || view.phase === "failed"
+              ? { ...approval, primary: view.next === "approve" }
+              : null
+          }
+          editable={view.turn === "you"}
+        />
+      );
+    case "edit":
+      return <EditRow file={item.file} />;
+    case "check":
+      return <CheckRow run={item.run} />;
+    case "tail":
+      return <LiveMark since={item.since} />;
+  }
+}
+
 function RunError({ task, thread }: { task: DevTaskDetail; thread: TaskThread }) {
   const { t } = useLingui();
   const viewerUserId = useQueryUserId() ?? task.ownerUserId;
@@ -161,60 +215,44 @@ export function TaskTimeline({
     approval.run();
     composer.current?.focus();
   };
-  const offersApproval = view.next === "approve" || view.phase === "failed";
+  const stoppedEmpty = view.phase === "stopped" && task.activeCandidate === null;
+  useEffect(() => {
+    if (stoppedEmpty && document.activeElement === document.body) composer.current?.focus();
+  }, [stoppedEmpty]);
 
   return (
     <section
       aria-label={t`Task conversation`}
       data-pane="chat"
       data-pane-active={activeOnNarrow ? "true" : "false"}
-      className={`${activeOnNarrow ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col border-e border-border bg-background`}
+      className={`${activeOnNarrow ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col border-border bg-background lg:border-e`}
     >
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4">
           {thread.loading ? <Spinner className="mx-auto" /> : null}
           {thread.loadError ? <Notice tone="error">{thread.loadError}</Notice> : null}
-          {items.map((item) =>
-            item.kind === "plan" ? (
-              <PlanCard
-                key={item.key}
-                task={task}
-                item={item}
-                approve={
-                  offersApproval
-                    ? { run: approve, pending: approval.pending, primary: view.next === "approve" }
-                    : null
-                }
-                editable={view.turn === "you"}
-              />
-            ) : item.kind === "activity" ? (
-              <ToolActivityDisclosure
-                key={item.key}
-                live={item.live}
-                stepCount={toolStepCount(item.steps)}
-                durationMs={item.durationMs}
-              >
-                <ToolSteps
-                  steps={item.steps}
-                  currentIndex={item.live ? item.steps.length - 1 : undefined}
-                />
-              </ToolActivityDisclosure>
-            ) : (
-              <Message key={item.key} task={task} item={item} thread={thread} />
-            ),
-          )}
+          {items.map((item) => (
+            <TimelineRow
+              key={item.key}
+              task={task}
+              item={item}
+              thread={thread}
+              view={view}
+              approval={{ run: approve, pending: approval.pending }}
+            />
+          ))}
           {view.next === "continue" ? (
-            <div className="flex justify-end">
+            <div className="flex items-center justify-end gap-3">
+              {stoppedEmpty ? (
+                <span className="me-auto flex items-center gap-2 text-body-sm text-muted-foreground">
+                  <CircleSlash aria-hidden className="size-3.5" />
+                  <Trans>No changes</Trans>
+                </span>
+              ) : null}
               <Button type="button" disabled={approval.pending} onClick={approve}>
                 <StepForward data-icon="inline-start" aria-hidden />
                 <Trans>Continue</Trans>
               </Button>
-            </div>
-          ) : null}
-          {view.turn === "agent" ? (
-            <div className="flex items-center gap-2 text-body-sm text-muted-foreground">
-              <Spinner className="size-3.5" />
-              <Trans>{task.bot.name} is working...</Trans>
             </div>
           ) : null}
           <div ref={end} />

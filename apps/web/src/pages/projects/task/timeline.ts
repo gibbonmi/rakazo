@@ -1,5 +1,7 @@
 import type {
+  DevCandidateFile,
   DevPlanRevision,
+  DevTaskCheck,
   DevTaskDetail,
   MessageBlock,
   ThreadMessage,
@@ -32,6 +34,9 @@ export type TimelineItem = { key: string; at: string } & (
       revision: number | null;
       standing: "draft" | "approved";
     }
+  | { kind: "edit"; file: DevCandidateFile }
+  | { kind: "check"; run: DevTaskCheck }
+  | { kind: "tail"; since: number }
 );
 
 function blockItem(
@@ -84,9 +89,52 @@ function planItems(task: DevTaskDetail): TimelineItem[] {
   return [planItem(plan, approved)];
 }
 
+function editItems(task: DevTaskDetail): TimelineItem[] {
+  const written = new Map<string, string>();
+  return task.candidates
+    .filter((candidate) => candidate.workspaceGeneration === task.workspaceGeneration)
+    .toSorted((a, b) => a.sequence - b.sequence)
+    .flatMap((candidate) =>
+      candidate.changedFiles
+        .filter((file) => written.get(file.path) !== file.patch)
+        .map((file) => {
+          written.set(file.path, file.patch);
+          const key = `edit:${candidate.id}:${file.path}`;
+          return { key, at: candidate.createdAt, kind: "edit" as const, file };
+        }),
+    );
+}
+
+function checkItems(task: DevTaskDetail): TimelineItem[] {
+  return task.checks
+    .filter((run) => run.workspaceGeneration === task.workspaceGeneration)
+    .map((run) => ({
+      key: `check:${run.id}:${run.status}`,
+      at: run.startedAt ?? run.createdAt,
+      kind: "check",
+      run,
+    }));
+}
+
+export function lastEventAt(
+  task: DevTaskDetail,
+  snapshot: ThreadSnapshot | null,
+  heardAt: number,
+): number {
+  const stamps = [
+    task.updatedAt,
+    snapshot?.run?.createdAt,
+    ...(snapshot?.messages.map((message) => message.createdAt) ?? []),
+    ...task.candidates.map((candidate) => candidate.createdAt),
+    ...task.checks.flatMap((run) => [run.createdAt, run.startedAt, run.finishedAt]),
+  ];
+  return Math.max(heardAt, ...stamps.flatMap((at) => (at ? [Date.parse(at)] : [])));
+}
+
 export function timelineItems(
   task: DevTaskDetail,
   snapshot: ThreadSnapshot | null,
+  quietSince: number | null,
 ): TimelineItem[] {
   const again = planBeforeStartOver(task);
   const phase = phaseOf(task, snapshot?.run?.status ?? null);
@@ -94,7 +142,11 @@ export function timelineItems(
     ...saidItems(snapshot),
     ...planItems(task),
     ...(again && phase !== "new" ? [planItem(again, false)] : []),
+    ...editItems(task),
+    ...checkItems(task),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   if (again && phase === "new") items.push(planItem(again, false));
-  return items;
+  if (quietSince === null) return items;
+  const at = new Date(quietSince).toISOString();
+  return [...items, { key: "tail", at, kind: "tail", since: quietSince }];
 }
