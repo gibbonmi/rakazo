@@ -1067,6 +1067,8 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["devWorkspace/workspace/applyEdit"],
       ["devWorkspace/candidates/list"],
       ["devWorkspace/candidates/exportPatch"],
+      ["devWorkspace/candidates/accept"],
+      ["devWorkspace/candidates/undoAccept"],
       ["devWorkspace/feedback/submit"],
       ["devWorkspace/checks/run"],
       ["devWorkspace/checks/list"],
