@@ -23,7 +23,6 @@ export type RailRepository = {
   key: string;
   projectId: string | null;
   name: string;
-  /** The name, or the shortest end of the key that tells it from a row with the same name and branch. */
   label: string;
   branch: string;
   tasks: RailTask[];

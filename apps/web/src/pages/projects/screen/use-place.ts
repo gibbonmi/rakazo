@@ -1,10 +1,8 @@
 import { useCallback, useRef } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 
-/** The repository the person is in, and the task they have open there. */
 export type Place = { repositoryKey: string; taskId: string | null };
 
-/** The only reasons the place changes. A list read is not one of them. */
 type Reason = { by: "default" } | { by: "person" } | { by: "request"; startedIn: Place | null };
 
 export type Destination = Place & { projectId: string | null };
@@ -16,10 +14,6 @@ const projectPath = (projectId: string) => `/app/projects/${projectId}`;
 
 const taskPath = (projectId: string, taskId: string) => `${projectPath(projectId)}/tasks/${taskId}`;
 
-/**
- * The address holds the place: a project or task in its path, or a repository the bare address
- * was given. `move` is the only way to change it from the screen.
- */
 export function usePlace(projects: readonly { id: string; repositoryKey: string }[]) {
   const navigate = useNavigate();
   const { state } = useLocation();

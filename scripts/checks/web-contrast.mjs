@@ -144,7 +144,6 @@ const DRAWN = [
   ["a highlighted delete menu item", "destructive", ["popover", "destructive-fill/10"], "light"],
   ["a highlighted delete menu item", "destructive", ["popover", "destructive-fill/20"], "dark"],
 ];
-/** Text whose colour a component names in its source, so the check measures what it draws. */
 export const DRAWN_IN_SOURCE = [
   {
     where: "the line counts on a selected task row",
