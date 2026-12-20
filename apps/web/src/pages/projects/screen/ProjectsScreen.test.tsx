@@ -1830,10 +1830,14 @@ describe("Accepting, redoing, and undoing a change", () => {
     expect(actionsBar().textContent).toContain(branch);
     expect(actionsBar().textContent).toContain("abcdef1");
     expect(control("Undo", actionsBar())).toBeTruthy();
-    expect(document.activeElement).toBe(control("Copy git switch command", actionsBar()));
+    const copyButton = control("Copy git switch", actionsBar()) as HTMLButtonElement;
+    expect(copyButton).toBeTruthy();
+    expect(copyButton.textContent).toContain("Copy git switch");
+    expect(document.activeElement).toBe(copyButton);
 
-    await click("Copy git switch command", actionsBar());
+    await click("Copy git switch", actionsBar());
     expect(writeText).toHaveBeenCalledWith(`git switch ${branch}`);
+    expect(copyButton.textContent).toContain("Copied git switch");
   });
 
   it("undoes an accepted change, restores Accept focus, and sends a fresh key on re-accept", async () => {
@@ -1949,15 +1953,26 @@ describe("Accepting, redoing, and undoing a change", () => {
     expect(control("Accept", actionsBar())).toBeUndefined();
   });
 
-  it("handles moved, gone, and leftover branches from the contract without offering broken copy", async () => {
+  it("handles moved, gone, and leftover branches truthfully across header, rail, and actions", async () => {
+    const otherAccepted: DevTaskDetail = {
+      ...acceptedTask,
+      id: "task-other",
+      threadId: "thread-other",
+      title: "Earlier accepted task",
+    };
     const movedTask: DevTaskDetail = {
       ...acceptedTask,
       activeCandidate: { ...acceptedTask.activeCandidate!, acceptedRefState: "moved" },
     };
-    serveTasks(movedTask);
+    serveTasks(movedTask, otherAccepted);
     await open();
-    expect(actionsBar().textContent).toContain("Branch moved since accept");
-    expect(control("Copy git switch command", actionsBar())).toBeTruthy();
+    expect(header().textContent).toContain("Accepted, branch moved");
+    expect(rail().querySelector('[aria-label="Accepted, branch moved"]')).toBeTruthy();
+    expect(rail().querySelector('[aria-label="Accepted"]')).toBeTruthy();
+    expect(actionsBar().textContent).toContain(
+      "Branch moved since accept. Undo leaves it in place.",
+    );
+    expect(control("Copy git switch", actionsBar())?.textContent).toContain("Copy git switch");
     expect(control("Undo", actionsBar())).toBeTruthy();
 
     const goneTask: DevTaskDetail = {
@@ -1966,10 +1981,23 @@ describe("Accepting, redoing, and undoing a change", () => {
     };
     serveTasks(goneTask);
     await rereadEverything();
+    expect(header().textContent).toContain("Accepted, branch removed");
+    expect(rail().querySelector('[aria-label="Accepted, branch removed"]')).toBeTruthy();
     expect(actionsBar().textContent).toContain("Branch removed from repository");
-    expect(control("Copy git switch command", actionsBar())).toBeUndefined();
+    expect(control("Copy git switch", actionsBar())).toBeUndefined();
     expect(control("Accept", actionsBar())).toBeTruthy();
-    expect(control("Undo", actionsBar())).toBeTruthy();
+    const clearButton = control("Clear accepted", actionsBar()) as HTMLButtonElement;
+    expect(clearButton).toBeTruthy();
+
+    answer("devWorkspace/candidates/undoAccept", () => {
+      serveTasks(verifiedTask);
+      return { ...verifiedTask, undone: "already_gone" };
+    });
+    clearButton.focus();
+    await press(clearButton, "Clear accepted");
+    expect(sentTo("devWorkspace/candidates/undoAccept")).toHaveLength(1);
+    expect(header().textContent).not.toContain("Accepted");
+    expect(document.activeElement).toBe(control("Accept", actionsBar()));
 
     const leftoverTask: DevTaskDetail = {
       ...verifiedTask,
@@ -1982,9 +2010,37 @@ describe("Accepting, redoing, and undoing a change", () => {
     };
     serveTasks(leftoverTask);
     await rereadEverything();
+    expect(header().textContent).not.toContain("Accepted");
     expect(actionsBar().textContent).toContain("Branch still exists in repository");
-    expect(control("Copy git switch command", actionsBar())).toBeTruthy();
-    expect(control("Undo", actionsBar())).toBeTruthy();
+    expect(control("Copy git switch", actionsBar())?.textContent).toContain("Copy git switch");
+    expect(control("Accept", actionsBar())).toBeTruthy();
+    const removeBranchButton = control("Remove branch", actionsBar()) as HTMLButtonElement;
+    expect(removeBranchButton).toBeTruthy();
+
+    answer("devWorkspace/candidates/undoAccept", () => {
+      serveTasks(verifiedTask);
+      return { ...verifiedTask, undone: "deleted" };
+    });
+    removeBranchButton.focus();
+    await press(removeBranchButton, "Remove branch");
+    expect(sentTo("devWorkspace/candidates/undoAccept")).toHaveLength(2);
+    expect(actionsBar().textContent).not.toContain("Branch still exists in repository");
+    expect(document.activeElement).toBe(control("Accept", actionsBar()));
+  });
+
+  it("shows a menu indicator on Redo and offers Accept directly when the plan has no checks", async () => {
+    const noChecks: DevTaskDetail = {
+      ...TASK_PHASE_FIXTURES.changed.task,
+      plans: [{ ...TASK_PHASE_FIXTURES.changed.task.plans[0]!, namedChecks: [] }],
+    };
+    serveTasks(noChecks);
+    await open();
+
+    const redoButton = control("Redo", actionsBar()) as HTMLButtonElement;
+    expect(redoButton).toBeTruthy();
+    expect(redoButton.getAttribute("aria-haspopup")).toBe("menu");
+    expect(redoButton.querySelectorAll("svg")).toHaveLength(2);
+    expect(control("Run checks", actionsBar())).toBeUndefined();
     expect(control("Accept", actionsBar())).toBeTruthy();
   });
 
