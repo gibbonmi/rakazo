@@ -6,7 +6,7 @@ import { initialBootstrapTarget } from "./bootstrap-target";
 import { markOnce } from "./platform/performance";
 import { rpc, selectedSpaceId } from "./query/rpc";
 
-let labs: readonly LabFeature[] = [];
+let labs: readonly LabFeature[] | null = null;
 let maxUploadSizeBytes = ATTACHMENT_MAX_BYTES;
 export function getMaxUploadSizeBytes() {
   return maxUploadSizeBytes;

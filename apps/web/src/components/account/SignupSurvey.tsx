@@ -303,7 +303,7 @@ function WalkthroughSignupSurvey({ onDone }: { onDone: () => void }) {
                     }}
                     className={`flex items-center justify-between rounded-2xl border px-5 py-4 text-left text-body-lg font-medium transition-colors ${
                       active
-                        ? "border-foreground bg-foreground text-background"
+                        ? "border-primary bg-primary text-primary-foreground"
                         : "border-border bg-transparent text-foreground hover:bg-muted/60"
                     }`}
                   >
@@ -333,7 +333,7 @@ function WalkthroughSignupSurvey({ onDone }: { onDone: () => void }) {
                     }}
                     className={`flex items-center justify-between rounded-2xl border px-5 py-4 text-left text-body-lg font-medium transition-colors ${
                       active
-                        ? "border-foreground bg-foreground text-background"
+                        ? "border-primary bg-primary text-primary-foreground"
                         : "border-border bg-transparent text-foreground hover:bg-muted/60"
                     }`}
                   >
@@ -394,7 +394,7 @@ function WalkthroughSignupSurvey({ onDone }: { onDone: () => void }) {
           <button
             type="button"
             onClick={next}
-            className="flex h-13 w-full items-center justify-center rounded-full bg-foreground text-body-lg font-medium text-background transition-opacity hover:opacity-90 active:opacity-80"
+            className="flex h-13 w-full items-center justify-center rounded-full bg-primary text-body-lg font-medium text-primary-foreground transition-colors hover:bg-primary-hover active:opacity-80"
           >
             {currentStep === "models" ? <Trans>Get started</Trans> : <Trans>Next</Trans>}
           </button>
@@ -402,7 +402,7 @@ function WalkthroughSignupSurvey({ onDone }: { onDone: () => void }) {
           <button
             type="button"
             onClick={next}
-            className="flex h-13 w-full items-center justify-center rounded-full bg-foreground text-body-lg font-medium text-background transition-opacity hover:opacity-90 active:opacity-80"
+            className="flex h-13 w-full items-center justify-center rounded-full bg-primary text-body-lg font-medium text-primary-foreground transition-colors hover:bg-primary-hover active:opacity-80"
           >
             <Trans>Continue</Trans>
           </button>

@@ -55,6 +55,7 @@ import { QueryUserProvider, setQueryUser } from "./lib/query/query";
 import { rpc } from "./lib/query/rpc";
 import { useWorkspaceApps } from "./lib/use-lab";
 import { IntegrationCallbackPage } from "./pages/integrations/IntegrationCallback";
+import { useHomeLanding } from "./pages/projects/screen/use-home-landing";
 import { ShellPage } from "./pages/Shell";
 import { AppRailLayout } from "./pages/shell/app-rail";
 
@@ -118,8 +119,8 @@ const CalendarPage = lazyComponent(() =>
 const CollectionsPage = lazyComponent(() =>
   import("./pages/space/Collections").then((module) => module.CollectionsPage),
 );
-const ProjectsPage = lazyComponent(() =>
-  import("./pages/projects/ProjectsPage").then((module) => module.ProjectsPage),
+const ProjectsScreen = lazyComponent(() =>
+  import("./pages/projects/screen/ProjectsScreen").then((module) => module.ProjectsScreen),
 );
 const MailPage = lazyComponent(() =>
   import("./pages/space/Mail").then((module) => module.MailPage),
@@ -214,6 +215,7 @@ function SessionApp() {
   const boardEnabled = workspaceApps.some((app) => app.id === "board");
   const collectionsEnabled = workspaceApps.some((app) => app.id === "collections");
   const projectsEnabled = workspaceApps.some((app) => app.id === "projects");
+  useHomeLanding();
   const session = authClient.useSession();
   const { pathname, search } = useLocation();
   const screen = analyticsScreen(pathname);
@@ -577,11 +579,11 @@ function SessionApp() {
                   ) : null}
                   {projectsEnabled ? (
                     <Route element={<CallLayout />}>
-                      <Route path="/app/projects" element={<ProjectsPage />} />
-                      <Route path="/app/projects/:projectId" element={<ProjectsPage />} />
+                      <Route path="/app/projects" element={<ProjectsScreen />} />
+                      <Route path="/app/projects/:projectId" element={<ProjectsScreen />} />
                       <Route
                         path="/app/projects/:projectId/tasks/:taskId"
-                        element={<ProjectsPage />}
+                        element={<ProjectsScreen />}
                       />
                     </Route>
                   ) : null}

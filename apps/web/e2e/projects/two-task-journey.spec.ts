@@ -167,7 +167,7 @@ function conversation(page: Page) {
 
 async function openTask(page: Page, task: ProjectTask) {
   await page
-    .getByRole("complementary", { name: "Projects and tasks" })
+    .getByRole("complementary", { name: "Repositories and tasks" })
     .getByRole("button", { name: task.title })
     .click();
   await expect(page.getByLabel(`Message for ${task.title}`, { exact: true })).toBeVisible();

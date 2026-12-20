@@ -1,0 +1,890 @@
+// @vitest-environment jsdom
+
+import { i18n } from "@lingui/core";
+import { I18nProvider } from "@lingui/react";
+import type { DevProject, DevTaskDetail, ThreadSnapshot } from "@rakazo/contracts";
+import { flush } from "@rakazo/core/test-async";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  now,
+  openSpacePolicy,
+  sampleBot,
+  sampleCandidate,
+  sampleCapabilities,
+  sampleCatalog,
+  sampleCredentials,
+  sampleProject,
+  sampleSnapshot,
+  sampleTaskDetail,
+  sampleTaskSummary,
+  secondFilePatch,
+  summaryOf,
+} from "../../../../e2e/fixtures/projects-fixtures";
+import { writeComposerDraft } from "../../../lib/composer/composer-draft";
+import { ProjectsScreen } from "./ProjectsScreen";
+
+type Input = Record<string, unknown>;
+type Read = (input: Input) => unknown;
+
+let reads: Record<string, Read>;
+let sent: Record<string, Input[]>;
+let failures: Record<string, number>;
+let events: unknown[];
+let signals: ReadableStreamDefaultController<Uint8Array> | null;
+
+const sentTo = (path: string) => sent[path] ?? [];
+
+function answer(path: string, read: Read | unknown) {
+  reads[path] = typeof read === "function" ? (read as Read) : () => read;
+}
+
+function dropNext(path: string) {
+  failures[path] = (failures[path] ?? 0) + 1;
+}
+
+const encoder = new TextEncoder();
+const streamed = (frame: unknown) =>
+  encoder.encode(`event: message\ndata: ${JSON.stringify({ json: frame })}\n\n`);
+
+function openStream(
+  frames: readonly unknown[],
+  opened?: (controller: ReadableStreamDefaultController<Uint8Array>) => void,
+): Response {
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const frame of frames) controller.enqueue(streamed(frame));
+        opened?.(controller);
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+}
+
+async function signal(type: string) {
+  signals?.enqueue(streamed({ type }));
+  await settle();
+}
+
+async function fakeServer(request: Request): Promise<Response> {
+  const path = new URL(request.url).pathname.slice("/rpc/".length);
+  if (path === "threads/subscribe" && events.length > 0) return openStream(events);
+  if (path === "notifications/subscribe") {
+    return openStream([], (controller) => {
+      signals = controller;
+    });
+  }
+  if (path.endsWith("/subscribe")) return new Promise<Response>(() => {});
+  const body = (await request
+    .clone()
+    .json()
+    .catch(() => null)) as { json?: Input } | null;
+  const input = body?.json ?? {};
+  sent[path] = [...sentTo(path), input];
+  if (failures[path]) {
+    failures[path] -= 1;
+    throw new TypeError("offline");
+  }
+  const read = reads[path];
+  if (!read) throw new Error(`No fake for ${path}`);
+  return Response.json({ json: await read(input) });
+}
+
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+let queryClient: QueryClient;
+let address = "";
+
+async function settle() {
+  for (let i = 0; i < 8; i += 1) {
+    await act(async () => {
+      await flush();
+    });
+  }
+}
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  i18n.load("en", {});
+  i18n.activate("en");
+  Element.prototype.scrollIntoView = () => {};
+  for (const thread of ["thread-1", "thread-2", "thread-fresh", "thread-model"]) {
+    writeComposerDraft(`devTask:space-1:user-1:${thread}`, "");
+  }
+  reads = {};
+  sent = {};
+  failures = {};
+  events = [];
+  signals = null;
+  vi.stubGlobal("fetch", fakeServer);
+  // Avatars ask about reduced motion, which jsdom does not answer.
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+
+  answer("bots/list", [sampleBot]);
+  answer("models/credentials", sampleCredentials);
+  answer("models/list", sampleCatalog);
+  answer("spacePolicy/get", openSpacePolicy);
+  answer("devWorkspace/capabilities", sampleCapabilities);
+  answer("devWorkspace/projects/list", [sampleProject]);
+  answer("devWorkspace/tasks/list", [sampleTaskSummary]);
+  answer("devWorkspace/tasks/get", sampleTaskDetail);
+  answer("devWorkspace/feedback/submit", { id: "fb-1" });
+  answer("devWorkspace/checks/run", sampleTaskDetail.checks[0]);
+  answer("devWorkspace/workspace/recover", sampleTaskDetail);
+  answer("threads/get", sampleSnapshot);
+  answer("threads/head", { threadId: "thread-1", cursor: 1 });
+  answer("threads/send", { runId: "run-2", messageId: "msg-2" });
+  answer("threads/retry", { runId: "run-retry" });
+  answer("threads/answerToolQuestion", { ok: true });
+  answer("threads/stopHelper", { ok: true });
+
+  let approved = sampleTaskDetail;
+  answer("devWorkspace/plans/approve", (input: Input) => {
+    const plan = { ...approved.plans[0]!, status: "approved" as const };
+    const grant = {
+      ...input,
+      id: `grant-${input.operation}`,
+      planRevisionId: plan.id,
+      status: "granted" as const,
+      grantedAt: now,
+      consumedAt: null,
+      invalidatedAt: null,
+      invalidationReason: null,
+    } as unknown as DevTaskDetail["grants"][number];
+    approved = {
+      ...approved,
+      plans: [plan],
+      grants: [grant, ...approved.grants],
+      approvedPlanVersion: plan.version,
+      approvedWorkspaceGeneration: plan.workspaceGeneration,
+    };
+    answer("devWorkspace/tasks/get", approved);
+    return { plan, grant };
+  });
+
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  queryClient.clear();
+  document.body.innerHTML = "";
+});
+
+function Address() {
+  address = useLocation().pathname;
+  return null;
+}
+
+async function open(at = "/app/projects/proj-1/tasks/task-1") {
+  await act(async () => {
+    root.render(
+      <I18nProvider i18n={i18n}>
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[at]}>
+            <Address />
+            <Routes>
+              <Route path="/app" element={<p>Chats home</p>} />
+              <Route path="/app/projects" element={<ProjectsScreen />} />
+              <Route path="/app/projects/:projectId" element={<ProjectsScreen />} />
+              <Route path="/app/projects/:projectId/tasks/:taskId" element={<ProjectsScreen />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+  });
+  await settle();
+}
+
+async function rereadEverything() {
+  await act(async () => {
+    await queryClient.invalidateQueries();
+  });
+  await settle();
+}
+
+async function press(element: Element | null | undefined, what: string) {
+  if (!element) throw new Error(`Missing ${what}`);
+  await act(async () => (element as HTMLElement).click());
+  await settle();
+}
+
+const all = <T extends Element = HTMLElement>(
+  selector: string,
+  within: ParentNode = document.body,
+) => [...within.querySelectorAll<T>(selector)];
+
+function control(name: string, within: ParentNode = document.body) {
+  return all('button, [role="menuitem"]', within).find(
+    (item) => item.getAttribute("aria-label") === name || item.textContent?.includes(name),
+  );
+}
+
+const click = (name: string, within?: ParentNode) =>
+  press(control(name, within), `control ${name}`);
+
+const clickTab = (label: string) =>
+  press(
+    all('[role="tab"]').find((item) => item.textContent?.includes(label)),
+    `tab ${label}`,
+  );
+
+const runCheck = (name: string) =>
+  press(
+    all("button").find(
+      (item) =>
+        item.textContent?.trim() === "Run" && item.parentElement?.textContent?.startsWith(name),
+    ),
+    `Run for check ${name}`,
+  );
+
+const field = (selector: string) =>
+  document.body.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+
+async function enterText(selector: string, text: string) {
+  const target = field(selector);
+  if (!target) throw new Error(`Missing field ${selector}`);
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), "value")!.set!;
+    setter.call(target, text);
+    target.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return target;
+}
+
+const composer = () => field("textarea[aria-label^='Message for']");
+
+const rail = () => document.body.querySelector('[aria-label="Repositories and tasks"]')!;
+
+const repository = (name: string) => rail().querySelector(`section[aria-label="${name}"]`)!;
+
+const openTask = (title: string) =>
+  press(
+    all("li button", rail()).find((item) => item.textContent?.includes(title)),
+    `task ${title}`,
+  );
+
+const secondProject: DevProject = {
+  ...sampleProject,
+  id: "proj-2",
+  name: "second-repo",
+  repositoryKey: "root0:second-repo",
+  preferences: [],
+};
+
+const formatTask: DevTaskDetail = {
+  ...sampleTaskDetail,
+  id: "task-2",
+  threadId: "thread-2",
+  title: "Format counts",
+};
+
+function serveTasks(...tasks: DevTaskDetail[]) {
+  answer("devWorkspace/tasks/list", tasks.map(summaryOf));
+  answer("devWorkspace/tasks/get", ({ taskId }: Input) => tasks.find((task) => task.id === taskId));
+}
+
+describe("The Projects frame", () => {
+  it("lists every repository with its tasks and opens a task from any of them", async () => {
+    const elsewhere: DevTaskDetail = {
+      ...sampleTaskDetail,
+      id: "task-proj-2",
+      projectId: "proj-2",
+      projectName: "second-repo",
+      threadId: "thread-2",
+      title: "Second project task",
+      project: secondProject,
+    };
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    serveTasks(sampleTaskDetail, elsewhere);
+    await open();
+
+    expect(repository("sample-repo").textContent).toContain(sampleTaskDetail.title);
+    expect(repository("sample-repo").textContent).not.toContain(elsewhere.title);
+    await openTask(elsewhere.title);
+
+    expect(address).toBe("/app/projects/proj-2/tasks/task-proj-2");
+    expect(composer()?.getAttribute("aria-label")).toContain(elsewhere.title);
+    expect(rail().querySelector('[aria-current="page"]')?.textContent).toContain(elsewhere.title);
+  });
+
+  it("opens the newest task from a bare address and stays on it when the list reorders", async () => {
+    serveTasks(sampleTaskDetail, formatTask);
+    await open("/app/projects");
+    expect(composer()?.getAttribute("aria-label")).toContain(sampleTaskDetail.title);
+
+    serveTasks(formatTask, sampleTaskDetail);
+    await rereadEverything();
+    expect(composer()?.getAttribute("aria-label")).toContain(sampleTaskDetail.title);
+  });
+
+  it("keeps you where you are when a list read reorders the repositories or adds a task", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects");
+    expect(host.textContent).toContain("Create your first task in sample-repo");
+
+    answer("devWorkspace/projects/list", [secondProject, sampleProject]);
+    serveTasks({ ...formatTask, projectId: secondProject.id, project: secondProject });
+    await rereadEverything();
+    expect(address).toBe("/app/projects");
+    expect(host.textContent).toContain("Create your first task in sample-repo");
+  });
+
+  it("does not show a different task when opening a stale link", async () => {
+    await open("/app/projects/proj-1/tasks/archived-task");
+    expect(sentTo("threads/get")).toHaveLength(0);
+    expect(host.textContent).toContain("Task unavailable");
+  });
+
+  const taskRow = (title: string) =>
+    all("li button", rail()).find((item) => item.textContent?.includes(title))!;
+
+  it("keeps a task the agent is working on marked as the agent's after you leave it", async () => {
+    serveTasks({ ...sampleTaskDetail, phase: "planning" }, formatTask);
+    await open();
+    await openTask(formatTask.title);
+
+    expect(
+      taskRow(sampleTaskDetail.title).querySelector('[aria-label="Agent working"]'),
+    ).toBeTruthy();
+    expect(taskRow(sampleTaskDetail.title).querySelector('[aria-label="Your turn"]')).toBeNull();
+  });
+
+  it("moves the mark of a task you are not looking at with one list read when a run changes", async () => {
+    serveTasks({ ...sampleTaskDetail, phase: "working" }, formatTask);
+    await open();
+    await openTask(formatTask.title);
+    expect(
+      taskRow(sampleTaskDetail.title).querySelector('[aria-label="Agent working"]'),
+    ).toBeTruthy();
+
+    const reads = sentTo("devWorkspace/tasks/list").length;
+    serveTasks({ ...sampleTaskDetail, phase: "changed" }, formatTask);
+    await signal("runs");
+    expect(sentTo("devWorkspace/tasks/list")).toHaveLength(reads + 1);
+    expect(
+      taskRow(sampleTaskDetail.title).querySelector('[aria-label="Agent working"]'),
+    ).toBeNull();
+    expect(taskRow(sampleTaskDetail.title).querySelector('[aria-label="Your turn"]')).toBeTruthy();
+  });
+
+  it("keeps preferences with their repository", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/projects/promotePreference", secondProject);
+    await open();
+    const openPreferences = async (name: string) => {
+      await click("Preferences", repository(name));
+    };
+
+    await openPreferences("sample-repo");
+    expect(document.body.textContent).toContain(sampleProject.preferences[0]!.label);
+    await enterText('input[aria-label="Preference name"]', "Unsaved rule");
+    await click("Close");
+
+    await openPreferences("second-repo");
+    expect(document.body.textContent).not.toContain(sampleProject.preferences[0]!.label);
+    expect(field('input[aria-label="Preference name"]')?.value).toBe("");
+    await enterText('input[aria-label="Preference name"]', "Tests");
+    await enterText('input[aria-label="Rule shared across tasks"]', "Add one per change");
+    await click("Save preference");
+    expect(sentTo("devWorkspace/projects/promotePreference")).toEqual([
+      { projectId: "proj-2", label: "Tests", value: "Add one per change" },
+    ]);
+  });
+
+  it("shows one column at a time on a narrow screen and goes back to the chats", async () => {
+    await open();
+    const navigation = document.body.querySelector('nav[aria-label="Projects navigation"]')!;
+    await click("Review", navigation);
+    const active = (pane: string) =>
+      document.body.querySelector(`[data-pane="${pane}"]`)?.getAttribute("data-pane-active");
+    expect(active("review")).toBe("true");
+    expect(active("chat")).toBe("false");
+
+    const back = navigation.querySelector('a[aria-label="Back to chats"]');
+    expect(back?.getAttribute("href")).toBe("/app");
+    await press(back, "Back to chats");
+    expect(host.textContent).toContain("Chats home");
+  });
+
+  it("keeps an unsent draft with its own task across task switches", async () => {
+    serveTasks(sampleTaskDetail, formatTask);
+    await open();
+    await openTask(formatTask.title);
+    await openTask(sampleTaskDetail.title);
+    await enterText("textarea[aria-label^='Message for']", "Only for petabytes");
+    await openTask(formatTask.title);
+    expect(composer()?.getAttribute("aria-label")).toContain(formatTask.title);
+    expect(composer()?.value).toBe("");
+    await openTask(sampleTaskDetail.title);
+    expect(composer()?.value).toBe("Only for petabytes");
+  });
+
+  it("opens an authorized repository from the rail", async () => {
+    answer("devWorkspace/projects/list", []);
+    answer("devWorkspace/tasks/list", []);
+    answer("devWorkspace/projects/create", () => {
+      answer("devWorkspace/projects/list", [sampleProject]);
+      return sampleProject;
+    });
+    await open("/app/projects");
+
+    await click("Open project", rail());
+    await press(
+      document.body.querySelector('[role="dialog"] button[type="submit"]'),
+      "dialog submit",
+    );
+
+    expect(sentTo("devWorkspace/projects/create")).toEqual([
+      { name: "sample-repo", repositoryKey: "root0:sample-repo", defaultBaseRef: "main" },
+    ]);
+    expect(repository("sample-repo")).toBeTruthy();
+    expect(address).toBe("/app/projects");
+    expect(host.textContent).toContain("Create your first task in sample-repo");
+  });
+
+  it("creates a task in the repository it was asked from, keeping the words over a failed attempt", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    const created: DevTaskDetail = {
+      ...sampleTaskDetail,
+      id: "task-new",
+      threadId: "thread-fresh",
+      projectId: "proj-2",
+      title: "Format counts",
+    };
+    answer("devWorkspace/tasks/create", () => {
+      serveTasks(created, sampleTaskDetail);
+      return created;
+    });
+    dropNext("devWorkspace/tasks/create");
+    await open();
+
+    await click("New task", repository("second-repo"));
+    const title = await enterText("#dev-task-title", "Format counts");
+    const prompt = await enterText("#dev-task-prompt", "Inspect the count formatter");
+    await click("Create task");
+    expect(title.value).toBe("Format counts");
+    expect(prompt.value).toBe("Inspect the count formatter");
+
+    await click("Create task");
+    const [first, second] = sentTo("devWorkspace/tasks/create");
+    expect(first?.clientNonce).toMatch(/^task:/);
+    expect(second).toEqual({
+      clientNonce: first?.clientNonce,
+      title: "Format counts",
+      initialPrompt: "Inspect the count formatter",
+      botId: sampleBot.id,
+      projectId: "proj-2",
+    });
+    expect(address).toBe("/app/projects/proj-2/tasks/task-new");
+    expect(sentTo("bots/update")).toHaveLength(0);
+  });
+
+  it("offers a model choice per task without changing the bot, and locks it under a Space policy", async () => {
+    const created: DevTaskDetail = {
+      ...sampleTaskDetail,
+      id: "task-model",
+      threadId: "thread-model",
+      title: "Use Claude for refactor",
+    };
+    answer("devWorkspace/tasks/create", () => {
+      serveTasks(created, sampleTaskDetail);
+      return created;
+    });
+    await open();
+    const modelField = () => document.body.querySelector<HTMLButtonElement>("#dev-task-model")!;
+
+    await click("New task", rail());
+    expect(modelField().textContent).toContain("Bot default (GPT-5)");
+    await press(modelField(), "model field");
+    await press(
+      all('[role="option"]').find((option) => option.textContent?.includes("Claude Sonnet 4.6")),
+      "Claude option",
+    );
+    await enterText("#dev-task-title", "Use Claude for refactor");
+    await click("Create task");
+
+    expect(sentTo("devWorkspace/tasks/create")).toEqual([
+      expect.objectContaining({ modelProvider: "anthropic", modelId: "claude-sonnet-4-6" }),
+    ]);
+    expect(sentTo("bots/update")).toHaveLength(0);
+
+    answer("spacePolicy/get", {
+      ...openSpacePolicy,
+      model: { provider: "openai", modelId: "gpt-5" },
+    });
+    await rereadEverything();
+    await click("New task", rail());
+    expect(modelField().disabled).toBe(true);
+    expect(document.body.textContent).toContain("Locked by Space policy");
+  });
+});
+
+describe("The open task", () => {
+  const addedLine = () =>
+    all("button").find((button) => button.textContent?.includes("if (n >= 1e15) return '1 PB';"));
+  const feedbackField = 'textarea[aria-label="Line feedback comment"]';
+
+  it("takes plan approval, diff line feedback and a named check run", async () => {
+    await open();
+    expect(host.textContent).toContain("Drafted plan v1 for petabyte formatting.");
+    expect(host.textContent).toContain("Add PB formatting branch and unit test");
+
+    await click("Approve plan");
+    expect(sentTo("devWorkspace/plans/approve")[0]).toMatchObject({
+      taskId: "task-1",
+      planVersion: 1,
+      workspaceGeneration: 1,
+      operation: "workspace.write",
+      operationKey: "approve:v1:g1:write",
+    });
+    await click("Approve checks");
+
+    await clickTab("Changes");
+    expect(host.textContent).toContain("src/format.js");
+    await press(addedLine(), "added line");
+    await enterText(
+      'textarea[placeholder*="Request a change on this line"]',
+      "Use exact binary divisor 1024 ** 5.",
+    );
+    await click("Send feedback");
+    expect(sentTo("devWorkspace/feedback/submit")[0]).toMatchObject({
+      taskId: "task-1",
+      candidateId: "cand-1",
+      path: "src/format.js",
+      side: "add",
+      lineStart: 2,
+      lineEnd: 2,
+      comment: "Use exact binary divisor 1024 ** 5.",
+      sendToThread: true,
+      clientNonce: expect.stringMatching(/^feedback:/),
+    });
+
+    await clickTab("Checks");
+    expect(host.textContent).toContain("ok 1 - formatBytes PB");
+    await runCheck("test");
+    expect(sentTo("devWorkspace/checks/run")[0]).toMatchObject({
+      taskId: "task-1",
+      candidateId: "cand-1",
+      checkName: "test",
+    });
+  });
+
+  it("saves a first plan on a fresh task, approves its checks and continues implementing", async () => {
+    let fresh: DevTaskDetail = {
+      ...sampleTaskDetail,
+      id: "task-fresh",
+      threadId: "thread-fresh",
+      title: "Fresh task",
+      status: "planning",
+      activePlanVersion: 0,
+      approvedPlanVersion: null,
+      approvedWorkspaceGeneration: null,
+      plans: [],
+      grants: [],
+      activeCandidateId: null,
+      activeCandidate: null,
+      candidates: [],
+      changedFileCount: 0,
+      checks: [],
+    };
+    const saved: DevTaskDetail["plans"][number] = {
+      id: "plan-fresh-1",
+      taskId: fresh.id,
+      version: 1,
+      workspaceGeneration: 1,
+      baseCommit: fresh.baseCommit,
+      summary: "Implement parser changes",
+      planSteps: [{ id: "step-1", title: "Add parser rule" }],
+      writeScope: ["src/parser.ts"],
+      namedChecks: ["patch-whitespace", "test"],
+      status: "draft",
+      createdByActor: "user",
+      approvedByUserId: null,
+      approvedAt: null,
+      createdAt: now,
+    };
+    answer("devWorkspace/tasks/list", [sampleTaskSummary, summaryOf(fresh)]);
+    answer("devWorkspace/tasks/get", ({ taskId }: Input) =>
+      taskId === fresh.id ? fresh : sampleTaskDetail,
+    );
+    answer("devWorkspace/plans/save", () => {
+      fresh = { ...fresh, activePlanVersion: 1, plans: [saved] };
+      return saved;
+    });
+    answer("devWorkspace/plans/approve", (input: Input) => {
+      const plan = { ...saved, status: "approved" as const };
+      const grant: DevTaskDetail["grants"][number] = {
+        id: `grant-${input.operation}`,
+        taskId: fresh.id,
+        planRevisionId: plan.id,
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operation: input.operation as "workspace.write",
+        operationKey: input.operationKey as string,
+        status: "granted",
+        grantedAt: now,
+        consumedAt: null,
+        invalidatedAt: null,
+        invalidationReason: null,
+      };
+      fresh = {
+        ...fresh,
+        status: "ready",
+        approvedPlanVersion: 1,
+        approvedWorkspaceGeneration: 1,
+        plans: [plan],
+        grants: [grant, ...fresh.grants],
+      };
+      return { plan, grant };
+    });
+
+    await open();
+    expect(host.textContent).toContain("Plan v1");
+
+    await openTask("Fresh task");
+    expect(field("#plan-summary")?.value).toBe("");
+    await enterText("#plan-summary", "Implement parser changes");
+    await enterText("#plan-steps", "Add parser rule");
+    await enterText("#plan-scope", "src/parser.ts");
+    await click("Save plan");
+    expect(sentTo("devWorkspace/plans/save")).toEqual([
+      {
+        taskId: "task-fresh",
+        summary: "Implement parser changes",
+        planSteps: [{ id: "step-1", title: "Add parser rule" }],
+        writeScope: ["src/parser.ts"],
+        namedChecks: ["patch-whitespace", "test"],
+      },
+    ]);
+    expect(host.textContent).toContain("Implement parser changes");
+
+    await click("Approve plan v1");
+    await click("Approve checks");
+    expect(sentTo("devWorkspace/plans/approve").at(-1)).toMatchObject({
+      taskId: "task-fresh",
+      operation: "workspace.check",
+      operationKey: "approve:v1:g1:check",
+    });
+
+    dropNext("threads/send");
+    await click("Continue implementing");
+    await click("Continue implementing");
+    const [first, retried] = sentTo("threads/send");
+    expect(first).toMatchObject({ devTaskId: "task-fresh", expectedThreadId: "thread-fresh" });
+    expect(retried?.clientNonce).toBe(first?.clientNonce);
+  });
+
+  const drifted: DevTaskDetail = {
+    ...sampleTaskDetail,
+    status: "drifted",
+    reconciliation: {
+      workspaceExists: true,
+      driftDetected: true,
+      interrupted: false,
+      currentTreeDigest: "digest-external",
+      expectedTreeDigest: "digest-1",
+      interruptionReason: null,
+      reconciledAt: now,
+    },
+  };
+
+  it("captures a diverged workspace as a candidate", async () => {
+    answer("devWorkspace/tasks/get", drifted);
+    await open();
+    expect(host.textContent).toContain("Workspace files diverged from the saved candidate");
+    await click("Capture drift as candidate");
+    expect(sentTo("devWorkspace/workspace/recover")[0]).toMatchObject({
+      taskId: "task-1",
+      action: "capture_drift",
+    });
+  });
+
+  it("keeps operation keys over a dropped connection and issues fresh ones for real reruns", async () => {
+    answer("devWorkspace/tasks/get", drifted);
+    dropNext("devWorkspace/workspace/recover");
+    await open();
+    await click("Capture drift as candidate");
+    await click("Capture drift as candidate");
+    const [recovered, recoveredAgain] = sentTo("devWorkspace/workspace/recover");
+    expect(recovered?.operationKey).toBeTruthy();
+    expect(recoveredAgain?.operationKey).toBe(recovered?.operationKey);
+
+    await click("Approve plan");
+    await click("Approve checks");
+    await clickTab("Checks");
+    dropNext("devWorkspace/checks/run");
+    await runCheck("test");
+    await runCheck("test");
+    await runCheck("test");
+    const [run, retried, rerun] = sentTo("devWorkspace/checks/run");
+    expect(retried?.operationKey).toBe(run?.operationKey);
+    expect(rerun?.operationKey).not.toBe(retried?.operationKey);
+
+    await clickTab("Changes");
+    await press(addedLine(), "added line");
+    await enterText(feedbackField, "Check binary divisor");
+    dropNext("devWorkspace/feedback/submit");
+    await click("Send feedback");
+    await click("Send feedback");
+    const [feedback, feedbackAgain] = sentTo("devWorkspace/feedback/submit");
+    expect(feedback?.clientNonce).toBeTruthy();
+    expect(feedbackAgain?.clientNonce).toBe(feedback?.clientNonce);
+  });
+
+  it("resets feedback text and target when switching files or candidates", async () => {
+    const twoFiles = {
+      ...sampleCandidate,
+      changedFiles: [
+        sampleCandidate.changedFiles[0]!,
+        {
+          path: "src/units.js",
+          status: "modified" as const,
+          additions: 1,
+          deletions: 0,
+          patch: secondFilePatch,
+        },
+      ],
+    };
+    let detail: DevTaskDetail = {
+      ...sampleTaskDetail,
+      changedFileCount: 2,
+      activeCandidate: twoFiles,
+      candidates: [twoFiles],
+    };
+    answer("devWorkspace/tasks/get", () => detail);
+    await open();
+    await clickTab("Changes");
+
+    await press(addedLine(), "added line");
+    await enterText(feedbackField, "Only about format.js");
+    await click("src/units.js");
+    expect(field(feedbackField)).toBeNull();
+    await press(
+      all("button").find((button) => button.textContent?.includes("'PB',")),
+      "units line",
+    );
+    expect(field(feedbackField)?.value).toBe("");
+    await enterText(feedbackField, "Only about cand-1");
+
+    detail = {
+      ...detail,
+      activeCandidateId: "cand-2",
+      activeCandidate: { ...twoFiles, id: "cand-2", sequence: 2 },
+    };
+    await rereadEverything();
+    expect(field(feedbackField)).toBeNull();
+  });
+
+  it("offers a retry after a failed run, and answers a pending tool question and stops a helper", async () => {
+    answer("threads/get", {
+      ...sampleSnapshot,
+      cursor: 5,
+      run: {
+        id: "run-failed-1",
+        status: "failed",
+        trigger: "user",
+        userId: "user-1",
+        retryable: true,
+        error: "Temporary provider timeout",
+      },
+      messages: [
+        ...sampleSnapshot.messages,
+        {
+          id: "msg-helper",
+          threadId: "thread-1",
+          seq: 2,
+          role: "assistant",
+          createdAt: now,
+          runId: "run-failed-1",
+          blocks: [
+            { kind: "progress", text: "Streaming live output..." },
+            {
+              kind: "subagent",
+              agentId: "helper-1",
+              name: "Scan tests",
+              status: "running",
+              progress: "Checking 3 files",
+            },
+            {
+              kind: "tool_question",
+              status: "pending",
+              question: { source: "workspace", message: "Proceed with test run?", fields: [] },
+            },
+          ],
+        },
+      ],
+    } as unknown as ThreadSnapshot);
+    await open();
+
+    expect(host.textContent).toContain("Streaming live output...");
+    expect(host.textContent).toContain("Scan tests");
+    expect(host.textContent).toContain("Proceed with test run?");
+    expect(document.body.querySelector('[data-testid="task-run-error"]')).toBeTruthy();
+
+    await click("Try again");
+    expect(sentTo("threads/retry")).toEqual([{ devTaskId: "task-1", runId: "run-failed-1" }]);
+
+    await click("Accept");
+    expect(sentTo("threads/answerToolQuestion")[0]).toMatchObject({
+      devTaskId: "task-1",
+      messageId: "msg-helper",
+      action: "accept",
+    });
+
+    await press(document.body.querySelector('button[aria-label="Stop"]'), "Stop helper");
+    expect(sentTo("threads/stopHelper")).toEqual([
+      { devTaskId: "task-1", messageId: "msg-helper" },
+    ]);
+  });
+
+  it("shows the live stream and sends a retried message once on a fresh thread", async () => {
+    answer("threads/get", { ...sampleSnapshot, cursor: -1, messages: [], run: null });
+    answer("threads/head", { threadId: "thread-1", cursor: -1 });
+    events = [
+      {
+        id: "evt-1",
+        seq: 1,
+        threadId: "thread-1",
+        runId: "run-live",
+        type: "run.started",
+        createdAt: now,
+        payload: { trigger: "user", userId: "user-1" },
+      },
+      {
+        id: "evt-2",
+        seq: 2,
+        threadId: "thread-1",
+        runId: "run-live",
+        type: "thread.progress",
+        createdAt: now,
+        payload: { text: "Live stream chunk" },
+      },
+    ];
+    await open();
+    expect(host.textContent).toContain("Live stream chunk");
+
+    await enterText("textarea[aria-label^='Message for']", "Check retry nonce");
+    dropNext("threads/send");
+    await click("Send message");
+    await click("Send message");
+
+    const [first, retried] = sentTo("threads/send");
+    expect(sentTo("threads/send")).toHaveLength(2);
+    expect(first?.clientNonce).toBeTruthy();
+    expect(retried?.clientNonce).toBe(first?.clientNonce);
+  });
+});

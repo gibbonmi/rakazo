@@ -62,11 +62,14 @@ test("a first change goes from an empty app to the engineer's repository", async
   await expect(page.getByText("Chief").first()).toBeVisible();
   await capture(page, testInfo, "02-home-with-projects-enabled");
 
-  await page.goto("/app/projects");
-  await expect(
-    page.getByRole("button", { name: "Open project", exact: true }).first(),
-  ).toBeVisible();
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/app\/projects$/);
+  await expect(page.getByText("Open an authorized project", { exact: true })).toBeVisible();
   await capture(page, testInfo, "03-projects-empty");
+  await page.getByRole("link", { name: "Chats", exact: true }).click();
+  await expect(page.getByText("Chief").first()).toBeVisible();
+  await expect(page).not.toHaveURL(/\/app\/projects/);
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
 
   await page.getByRole("button", { name: "Open project", exact: true }).first().click();
   const openDialog = page.getByRole("dialog");

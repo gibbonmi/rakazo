@@ -169,7 +169,7 @@ describe("primed space isolation", () => {
     discardPrimedBootstrap(discarded);
     await discarded;
     expect(getMaxUploadSizeBytes()).toBe(initialLimit);
-    expect(getLabs()).toEqual([]);
+    expect(getLabs()).toBeNull();
     expect(listener).not.toHaveBeenCalled();
     await primeSpaceBootstrap("space-b");
     expect(getMaxUploadSizeBytes()).toBe(initialLimit);
