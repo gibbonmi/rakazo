@@ -14,6 +14,7 @@ import {
   latestPlanRevision,
   planBeforeStartOver,
 } from "../plan-state";
+import { phaseOf } from "../task-phase";
 
 type Block<Kind extends MessageBlock["kind"]> = Extract<MessageBlock, { kind: Kind }>;
 
@@ -135,14 +136,16 @@ export function timelineItems(
   snapshot: ThreadSnapshot | null,
   quietSince: number | null,
 ): TimelineItem[] {
+  const again = planBeforeStartOver(task);
+  const phase = phaseOf(task, snapshot?.run?.status ?? null);
   const items = [
     ...saidItems(snapshot),
     ...planItems(task),
+    ...(again && phase !== "new" ? [planItem(again, false)] : []),
     ...editItems(task),
     ...checkItems(task),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  const again = planBeforeStartOver(task);
-  if (again) items.push(planItem(again, false));
+  if (again && phase === "new") items.push(planItem(again, false));
   if (quietSince === null) return items;
   const at = new Date(quietSince).toISOString();
   return [...items, { key: "tail", at, kind: "tail", since: quietSince }];

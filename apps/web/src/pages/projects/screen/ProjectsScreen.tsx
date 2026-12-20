@@ -232,10 +232,14 @@ export function ProjectsScreen() {
       );
     }
     if (!detail) return <Loading />;
+    const repositoryLabel =
+      repositories.find((item) => item.projectId === detail.projectId)?.label ??
+      detail.project.name;
     return (
       <TaskPanes
         key={`${detail.id}:${detail.threadId}`}
         task={detail}
+        repositoryLabel={repositoryLabel}
         activePane={pane}
         onTaskUpdated={data.refresh}
         onShowThread={() => setActivePane("chat")}

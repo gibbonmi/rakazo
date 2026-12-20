@@ -23,7 +23,7 @@ function ChipRow({ label, children }: { label: ReactNode; children: ReactNode })
   );
 }
 
-function touches(rule: string, path: string): boolean {
+function matchesScopeHint(rule: string, path: string): boolean {
   const base = rule.replace(/^\.\//, "").replace(/\/?\**$/, "");
   return base === "" || base === "." || path === base || path.startsWith(`${base}/`);
 }
@@ -46,7 +46,7 @@ function PlanBody({
     return { name, command: check ? commandLine(check) : name, run };
   });
   const written = (rule: string) =>
-    candidate?.changedFiles.some((file) => touches(rule, file.path));
+    candidate?.changedFiles.some((file) => matchesScopeHint(rule, file.path));
   return (
     <div className="space-y-3">
       <p className="text-body-sm break-words">{plan.summary}</p>

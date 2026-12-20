@@ -21,7 +21,7 @@ import { planBeforeStartOver } from "../plan-state";
 import { approvalGrants } from "../task/plan-approval";
 import { reviewRefusal, setRefusal } from "./task-refusals";
 
-const unsentContinues = new Map<string, string>();
+const pendingContinueNonces = new Map<string, string>();
 
 function useRetryKeys() {
   const keys = useRef(new Map<string, string>());
@@ -62,12 +62,12 @@ export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unk
       let sending = false;
       setRefusal(taskId, null);
       try {
-        const task = resave
+        const active = resave
           ? withPlan(clicked, await client.devWorkspace.plans.save(resave))
           : clicked;
-        const planVersion = task.activePlanVersion;
-        const { workspaceGeneration } = task;
-        for (const grant of approvalGrants(task)) {
+        const planVersion = active.activePlanVersion;
+        const { workspaceGeneration } = active;
+        for (const grant of approvalGrants(active)) {
           await client.devWorkspace.plans.approve({
             taskId,
             planVersion,
@@ -77,16 +77,16 @@ export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unk
         }
         sending = true;
         const slot = `${taskId}:${planVersion}:${workspaceGeneration}`;
-        const clientNonce = unsentContinues.get(slot) ?? `continue:${newClientId()}`;
-        unsentContinues.set(slot, clientNonce);
+        const clientNonce = pendingContinueNonces.get(slot) ?? `continue:${newClientId()}`;
+        pendingContinueNonces.set(slot, clientNonce);
         const input = { planVersion };
         await client.threads.send({
           devTaskId: taskId,
-          expectedThreadId: task.threadId,
+          expectedThreadId: active.threadId,
           text: t`Plan v${input.planVersion} is approved. Continue implementing the approved plan.`,
           clientNonce,
         });
-        unsentContinues.delete(slot);
+        pendingContinueNonces.delete(slot);
       } catch (error) {
         const failed = sending ? t`Could not start implementation` : t`Could not approve plan`;
         setRefusal(taskId, errorText(error, failed));
@@ -100,12 +100,13 @@ export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unk
 
   function submission() {
     const plan = planBeforeStartOver(task);
+    const configured = new Set(task.project.checkCommands.map((check) => check.name));
     const resave = plan && {
       taskId: task.id,
       summary: plan.summary,
       planSteps: plan.planSteps,
       writeScope: plan.writeScope,
-      namedChecks: plan.namedChecks,
+      namedChecks: plan.namedChecks.filter((name) => configured.has(name)),
     };
     return { clicked: task, resave };
   }

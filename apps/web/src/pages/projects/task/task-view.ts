@@ -13,7 +13,8 @@ import {
 import type { TaskPhase } from "../task-phase";
 import { phaseOf, TASK_PHASE_TURN } from "../task-phase";
 
-export type Permission = { paths: string[]; commands: string[] };
+type PermissionCommand = { name: string; command: string };
+export type Permission = { paths: string[]; commands: PermissionCommand[] };
 
 type NextStep =
   | "message"
@@ -109,7 +110,7 @@ function permissionOf(task: DevTaskDetail): Permission {
     commands: hasActiveGrant(task, plan, "workspace.check")
       ? plan.namedChecks.map((name) => {
           const configured = task.project.checkCommands.find((check) => check.name === name);
-          return configured ? commandLine(configured) : name;
+          return { name, command: configured ? commandLine(configured) : name };
         })
       : [],
   };

@@ -10,7 +10,7 @@ export function approvalGrants(task: DevTaskDetail) {
   return operations
     .filter((operation) => !hasActiveGrant(task, plan, operation))
     .map((operation) => {
-      const withdrawn = task.grants.filter(
+      const invalidatedGrantCount = task.grants.filter(
         (grant) =>
           grant.planVersion === plan.version &&
           grant.workspaceGeneration === task.workspaceGeneration &&
@@ -18,6 +18,9 @@ export function approvalGrants(task: DevTaskDetail) {
           grant.status === "invalidated",
       ).length;
       const key = planApprovalKey(plan.version, task.workspaceGeneration, operation);
-      return { operation, operationKey: withdrawn ? `${key}:${withdrawn}` : key };
+      return {
+        operation,
+        operationKey: invalidatedGrantCount ? `${key}:${invalidatedGrantCount}` : key,
+      };
     });
 }

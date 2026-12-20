@@ -1592,6 +1592,288 @@ describe("Approving a plan", () => {
 
     expect(field("#plan-summary")?.value).toBe("Label exabytes too");
   });
+
+  it("shows, filters checks on, and re-approves the plan after resetting to base", async () => {
+    const resetTask: DevTaskDetail = {
+      ...plannedTask,
+      phase: "new",
+      status: "planning",
+      workspaceGeneration: 2,
+      activePlanVersion: 1,
+      approvedPlanVersion: null,
+      approvedWorkspaceGeneration: null,
+      grants: [],
+      plans: [
+        {
+          ...plannedTask.plans[0]!,
+          workspaceGeneration: 1,
+          status: "approved",
+          namedChecks: ["removed-check", "test"],
+        },
+      ],
+    };
+    const server = servePlanned(resetTask);
+    answer("devWorkspace/plans/save", (input: Input) => {
+      const saved = {
+        ...resetTask.plans[0]!,
+        id: "plan-2",
+        version: 2,
+        workspaceGeneration: resetTask.workspaceGeneration,
+        status: "draft" as const,
+        summary: input.summary as string,
+        planSteps: input.planSteps as DevTaskDetail["plans"][number]["planSteps"],
+        writeScope: input.writeScope as string[],
+        namedChecks: input.namedChecks as string[],
+      };
+      server.task = {
+        ...server.task,
+        phase: "plan_ready",
+        activePlanVersion: 2,
+        plans: [...server.task.plans, saved],
+      };
+      return saved;
+    });
+    answer("devWorkspace/plans/approve", (input: Input) => {
+      const current = server.task.plans.find(
+        (plan) =>
+          plan.version === server.task.activePlanVersion &&
+          plan.workspaceGeneration === server.task.workspaceGeneration,
+      )!;
+      const plan = { ...current, status: "approved" as const };
+      const grant = {
+        id: `grant-${input.operation}`,
+        taskId: server.task.id,
+        planRevisionId: plan.id,
+        planVersion: plan.version,
+        workspaceGeneration: server.task.workspaceGeneration,
+        operation: input.operation as string,
+        operationKey: input.operationKey as string,
+        status: "granted" as const,
+        grantedAt: now,
+        consumedAt: null,
+        invalidatedAt: null,
+        invalidationReason: null,
+      };
+      server.task = {
+        ...server.task,
+        phase: "stopped",
+        plans: server.task.plans.map((item) => (item.id === plan.id ? plan : item)),
+        grants: [...server.task.grants, grant],
+        approvedPlanVersion: plan.version,
+        approvedWorkspaceGeneration: server.task.workspaceGeneration,
+      };
+      return { plan, grant };
+    });
+    await open();
+
+    expect(document.body.querySelector('section[aria-label="Plan"]')).toBeTruthy();
+    expect(control("Edit plan")).toBeTruthy();
+    expect(control("Approve")).toBeTruthy();
+
+    await click("Approve");
+
+    expect(sentTo("devWorkspace/plans/save")).toEqual([
+      expect.objectContaining({
+        taskId: "task-1",
+        namedChecks: ["test"],
+      }),
+    ]);
+    expect(sentTo("devWorkspace/plans/approve")).toEqual([
+      expect.objectContaining({
+        planVersion: 2,
+        workspaceGeneration: 2,
+        operation: "workspace.write",
+      }),
+      expect.objectContaining({
+        planVersion: 2,
+        workspaceGeneration: 2,
+        operation: "workspace.check",
+      }),
+    ]);
+    expect(sentTo("threads/send")[0]).toMatchObject({
+      text: "Plan v2 is approved. Continue implementing the approved plan.",
+    });
+  });
+
+  it("keeps the prior plan above a newer question after resetting to base", async () => {
+    const askingAfterReset: DevTaskDetail = {
+      ...plannedTask,
+      phase: "asking",
+      status: "planning",
+      workspaceGeneration: 2,
+      activePlanVersion: 1,
+      approvedPlanVersion: null,
+      approvedWorkspaceGeneration: null,
+      grants: [],
+      plans: [
+        {
+          ...plannedTask.plans[0]!,
+          workspaceGeneration: 1,
+          status: "approved",
+          createdAt: "2026-04-06T00:01:00.000Z",
+        },
+      ],
+    };
+    servePlanned(askingAfterReset);
+    answer("threads/get", {
+      ...sampleSnapshot,
+      run: { id: "run-ask", status: "waiting_input", trigger: "user", userId: "user-1" },
+      messages: [
+        ...sampleSnapshot.messages,
+        {
+          id: "msg-ask",
+          threadId: "thread-1",
+          role: "assistant",
+          runId: "run-ask",
+          createdAt: "2026-04-06T00:06:00.000Z",
+          blocks: [
+            {
+              kind: "ask",
+              text: "Should I update README too?",
+              status: "pending",
+              options: ["Yes", "No"],
+            },
+          ],
+        },
+      ],
+    });
+    await open();
+
+    const planRegion = document.body.querySelector('section[aria-label="Plan"]');
+    const questionNode = Array.from(document.body.querySelectorAll("p")).find((node) =>
+      node.textContent?.includes("Should I update README too?"),
+    );
+    expect(planRegion).toBeTruthy();
+    expect(questionNode).toBeTruthy();
+    expect(
+      planRegion!.compareDocumentPosition(questionNode!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("groups each permission icon with its own chips and keys commands by check name", async () => {
+    const sharedCommandProject: DevProject = {
+      ...sampleProject,
+      checkCommands: [
+        { name: "test", command: "node", args: ["--test", "test/format.test.js"] },
+        { name: "smoke", command: "node", args: ["--test", "test/format.test.js"] },
+      ],
+    };
+    const approvedTask: DevTaskDetail = {
+      ...sampleTaskDetail,
+      project: sharedCommandProject,
+      phase: "working",
+      plans: [
+        {
+          ...sampleTaskDetail.plans[0]!,
+          status: "approved",
+          namedChecks: ["test", "smoke"],
+        },
+      ],
+      approvedPlanVersion: 1,
+      approvedWorkspaceGeneration: 1,
+      grants: [
+        {
+          id: "grant-write",
+          taskId: "task-1",
+          planRevisionId: "plan-1",
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.write",
+          operationKey: "approve:v1:g1:write",
+          status: "granted",
+          grantedAt: now,
+          consumedAt: null,
+          invalidatedAt: null,
+          invalidationReason: null,
+        },
+        {
+          id: "grant-check",
+          taskId: "task-1",
+          planRevisionId: "plan-1",
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.check",
+          operationKey: "approve:v1:g1:check",
+          status: "granted",
+          grantedAt: now,
+          consumedAt: null,
+          invalidatedAt: null,
+          invalidationReason: null,
+        },
+      ],
+    };
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      answer("devWorkspace/projects/list", [sharedCommandProject]);
+      serveTasks(approvedTask);
+      await open();
+
+      const strip = document.body.querySelector('section[aria-label="Agent permissions"]');
+      const editIcon = strip?.querySelector('[aria-label="May edit"]');
+      const runIcon = strip?.querySelector('[aria-label="May run"]');
+      expect(editIcon).toBeTruthy();
+      expect(runIcon).toBeTruthy();
+      expect(editIcon?.parentElement).not.toBe(strip);
+      expect(runIcon?.parentElement).not.toBe(strip);
+      expect(editIcon?.parentElement?.textContent).toContain("src/format.js");
+      expect(editIcon?.parentElement?.textContent).not.toContain("node --test");
+      expect(runIcon?.parentElement?.textContent).toContain("node --test test/format.test.js");
+      expect(consoleError).not.toHaveBeenCalledWith(
+        expect.stringContaining("same key"),
+        expect.anything(),
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("disambiguates alike-named repositories in the task header", async () => {
+    const projectA: DevProject = {
+      ...sampleProject,
+      id: "proj-a",
+      name: "sample-repo",
+      repositoryKey: "team-a/sample-repo",
+    };
+    const projectB: DevProject = {
+      ...sampleProject,
+      id: "proj-b",
+      name: "sample-repo",
+      repositoryKey: "team-b/sample-repo",
+    };
+    const taskA: DevTaskDetail = {
+      ...plannedTask,
+      projectId: "proj-a",
+      project: projectA,
+    };
+    answer("devWorkspace/projects/list", [projectA, projectB]);
+    serveTasks(taskA);
+    await open("/app/projects/proj-a/tasks/task-1");
+
+    const header = document.body.querySelector("main header");
+    expect(header?.textContent).toContain("team-a/sample-repo");
+  });
+
+  it("does not reload the old thread after switching away while a send settles", async () => {
+    const heldSend = deferred<{ ok: true }>();
+    serveTasks(plannedTask, formatTask);
+    answer("threads/send", () => heldSend.promise);
+    await open();
+
+    await enterText("textarea[aria-label^='Message for']", "Keep scope narrow");
+    await click("Send message", composerForm());
+    await openTask(formatTask.title);
+    const taskOneReadsAfterLeave = sentTo("threads/get").filter(
+      (input) => input.devTaskId === plannedTask.id,
+    ).length;
+
+    heldSend.resolve({ ok: true });
+    await settle();
+
+    const taskOneReadsAfterSettle = sentTo("threads/get").filter(
+      (input) => input.devTaskId === plannedTask.id,
+    ).length;
+    expect(taskOneReadsAfterSettle).toBe(taskOneReadsAfterLeave);
+  });
 });
 
 describe("Watching a run", () => {
@@ -1757,5 +2039,73 @@ describe("What the agent did", () => {
     expect(thread().textContent).toContain("No changes");
     expect(control("Continue", thread())).toBeTruthy();
     expect(document.activeElement).toBe(composer());
+  });
+
+  it("does not attribute a prior plan's passed check to a revised approved plan", async () => {
+    const revisedPlan = {
+      ...approvedPlan,
+      id: "plan-2",
+      version: 2,
+      createdAt: "2026-04-06T00:05:00.000Z",
+    };
+    const revisedTask: DevTaskDetail = {
+      ...ran,
+      phase: "stopped",
+      activePlanVersion: 2,
+      approvedPlanVersion: 2,
+      plans: [approvedPlan, revisedPlan],
+      grants: [
+        {
+          planVersion: 2,
+          workspaceGeneration: 1,
+          operation: "workspace.write",
+          status: "granted",
+        } as DevTaskDetail["grants"][number],
+      ],
+      checks: [
+        {
+          ...sampleTaskDetail.checks[0]!,
+          status: "passed",
+          createdAt: "2026-04-06T00:04:30.000Z",
+        },
+      ],
+    };
+    serveTasks(revisedTask);
+    await open();
+
+    await press(
+      thread().querySelector('[aria-label="Plan"] button') as HTMLElement,
+      "revised plan",
+    );
+
+    expect(mark("Plan")!.querySelector('[aria-label="Passed"]')).toBeNull();
+  });
+
+  it("shows patch metadata when expanding a binary or rename edit with no hunks", async () => {
+    const binaryCandidate = {
+      ...sampleTaskDetail.activeCandidate!,
+      changedFiles: [
+        {
+          path: "assets/logo.png",
+          status: "modified" as const,
+          additions: 0,
+          deletions: 0,
+          patch:
+            "diff --git a/assets/logo.png b/assets/logo.png\nindex 1111111..2222222 100644\nBinary files a/assets/logo.png and b/assets/logo.png differ\n",
+        },
+      ],
+    };
+    serveTasks({
+      ...ran,
+      activeCandidate: binaryCandidate,
+      candidates: [binaryCandidate],
+    });
+    await open();
+
+    await click("assets/logo.png", thread());
+
+    expect(thread().textContent).toContain(
+      "Binary files a/assets/logo.png and b/assets/logo.png differ",
+    );
   });
 });

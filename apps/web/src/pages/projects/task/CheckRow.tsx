@@ -62,11 +62,13 @@ export function CheckRow({
       </div>
       {output ? (
         <CollapsibleContent>
-          {/* A reversed column starts scrolled to its end, even in a pane not yet on screen. */}
-          <div className="mt-1 flex max-h-50 flex-col-reverse overflow-auto rounded-lg bg-muted px-3 py-2">
-            <pre className="shrink-0 font-mono text-caption leading-5 whitespace-pre-wrap">
-              {output}
-            </pre>
+          <div className="mt-1 rounded-lg bg-muted py-2">
+            {/* A reversed column starts scrolled to its end, even in a pane not yet on screen. */}
+            <div className="flex max-h-50 flex-col-reverse overflow-y-auto px-3">
+              <pre className="shrink-0 font-mono text-caption leading-5 break-words whitespace-pre-wrap">
+                {output}
+              </pre>
+            </div>
           </div>
         </CollapsibleContent>
       ) : null}
