@@ -31,6 +31,8 @@ const prSmokeSpecs = [
   "chat/unusable-answer-retry.spec.ts",
   "computers/computer-boot-leave.spec.ts",
   "pages/page-web-app.spec.ts",
+  "projects/first-change-journey.spec.ts",
+  "projects/two-task-journey.spec.ts",
   "settings/integration-setup.spec.ts",
   "shell/point-ask.spec.ts",
   "shell/space-switch.spec.ts",
