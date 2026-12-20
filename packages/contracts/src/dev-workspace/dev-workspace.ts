@@ -202,8 +202,8 @@ export const DevTaskCandidateSchema = z.object({
   acceptedRef: z.string().nullable().default(null),
   acceptedCommit: z.string().nullable().default(null),
   /**
-   * When the name was found holding the commit, or a branch built on it; cleared by undo. Null
-   * beside a ref while such a branch is there but not yet recorded.
+   * Recorded when this change is accepted and cleared by undo. Null beside a ref only when the
+   * branch still sits at acceptedCommit after an interrupted undo or a recreation.
    */
   acceptedAt: z.string().nullable().default(null),
   /**

@@ -2880,7 +2880,7 @@ describePostgres(
       ).toBe(capturedBranch);
       const both = [branch, capturedBranch].sort().join("\n");
 
-      await client.devWorkspace.workspace.recover({
+      const reset = await client.devWorkspace.workspace.recover({
         taskId: task.id,
         action: "reset_to_base",
         operationKey: "reset",
@@ -2905,6 +2905,15 @@ describePostgres(
       expect(branches()).toBe(capturedBranch);
       await client.devWorkspace.candidates.undoAccept(call(first.id, "undo-first-again"));
       expect(branches()).toBe(capturedBranch);
+      await expect(
+        client.devWorkspace.candidates.accept(call(captured.id, "accept-captured")),
+      ).resolves.toMatchObject({ workspaceGeneration: reset.workspaceGeneration });
+      const replayedReset = await client.devWorkspace.workspace.recover({
+        taskId: task.id,
+        action: "reset_to_base",
+        operationKey: "reset",
+      });
+      expect(replayedReset.workspaceGeneration).toBe(reset.workspaceGeneration);
       expect(git("rev-parse", "HEAD")).toBe(head);
       expect(git("status", "--porcelain")).toBe("");
     });
@@ -3760,14 +3769,16 @@ describePostgres(
           expect((await fixture.row(clashing)).acceptedRef).toBe(name);
         }
 
+        const branchShort = name.slice("refs/heads/".length);
+        const occupiedMessage = `Branch "${branchShort}" is in the way, so nothing was accepted. Rename it, then accept again.`;
         await fixture.accept("accept-a", first);
-        await expect(acceptSecond("accept-b"), second).rejects.toThrow("is in the way");
+        await expect(acceptSecond("accept-b"), second).rejects.toThrow(occupiedMessage);
         await fixture.check(`${second}: the second change was refused`);
         fixture.git("reflog", "expire", "--expire=all", name);
         await fixture.check(`${second}: the person expired the branch's log`);
-        fixture.git("branch", "-D", name.slice("refs/heads/".length));
-        fixture.git("branch", name.slice("refs/heads/".length), "main");
-        await expect(acceptSecond("accept-b2"), second).rejects.toThrow("is in the way");
+        fixture.git("branch", "-D", branchShort);
+        fixture.git("branch", branchShort, "main");
+        await expect(acceptSecond("accept-b2"), second).rejects.toThrow(occupiedMessage);
         await fixture.check(
           `${second}: the second change was refused after the person replaced the branch`,
         );

@@ -206,7 +206,9 @@ describe("accepting a task change into the person's repository", () => {
     const commit = await buildAcceptedCommit(candidate);
     git(repoPath, ["branch", NAME, head]);
     const before = refs(repoPath);
-    await expect(accept(candidate, commit)).rejects.toThrow(`Branch "${NAME}" is in the way`);
+    await expect(accept(candidate, commit)).rejects.toThrow(
+      `Branch "${NAME}" is in the way, so nothing was accepted. Rename it, then accept again.`,
+    );
     expect(refs(repoPath)).toBe(before);
 
     git(repoPath, ["branch", "-m", NAME, "kept"]);
@@ -224,7 +226,9 @@ describe("accepting a task change into the person's repository", () => {
       "theirs",
     ]);
     git(repoPath, ["update-ref", BRANCH, followUp]);
-    await expect(accept(candidate, commit)).rejects.toThrow(`Branch "${NAME}" is in the way`);
+    await expect(accept(candidate, commit)).rejects.toThrow(
+      `Branch "${NAME}" is in the way, so nothing was accepted. Rename it, then accept again.`,
+    );
     expect(git(repoPath, ["rev-parse", BRANCH])).toBe(followUp);
   });
 
@@ -681,6 +685,46 @@ describe("accepting a task change into the person's repository", () => {
     leaveSibling();
     git(repoPath, ["branch", "-D", upperName]);
     expect(() => git(repoPath, ["rev-parse", "--verify", "-q", ref])).toThrow();
+  });
+
+  it("on a case-insensitive repo, undo ignores an unrelated Rakazo/ checkout while still guarding the target branch and creation", async () => {
+    const { root, repoPath, head, candidate } = await setup();
+    git(repoPath, ["config", "core.ignorecase", "true"]);
+    const { commit, ref } = await accept(candidate);
+    const sibling = path.join(root, "sibling");
+    git(repoPath, ["worktree", "add", "-q", "--detach", sibling, head]);
+
+    git(sibling, ["switch", "-q", "--orphan", "Rakazo/other"]);
+    await expect(undoRef(repoPath, ref, commit)).resolves.toBe("deleted");
+    expect(() => git(repoPath, ["rev-parse", "--verify", "-q", ref])).toThrow();
+    expect(git(sibling, ["symbolic-ref", "HEAD"])).toBe("refs/heads/Rakazo/other");
+
+    await expect(accept(candidate, commit)).rejects.toThrow(
+      `Branch "Rakazo/other" is in the way of this change's branch "${NAME}"`,
+    );
+    expect(() => git(repoPath, ["rev-parse", "--verify", "-q", ref])).toThrow();
+
+    git(sibling, ["switch", "-q", "--detach", head]);
+    await accept(candidate, commit);
+    git(sibling, ["switch", "-q", NAME]);
+    await expect(undoRef(repoPath, ref, commit), NAME).rejects.toThrow(
+      `Branch "${NAME}" is checked out, so branch "${NAME}" was left in place.`,
+    );
+    expect(git(repoPath, ["rev-parse", ref]), NAME).toBe(commit);
+
+    for (const targetVariant of [
+      NAME.replace("rakazo/", "Rakazo/"),
+      NAME.replace("add-a-thing", "Add-A-Thing"),
+    ]) {
+      git(sibling, ["switch", "-q", "--orphan", targetVariant]);
+      await expect(undoRef(repoPath, ref, commit), targetVariant).rejects.toThrow(
+        `Branch "${targetVariant}" is checked out, so branch "${NAME}" was left in place.`,
+      );
+      expect(git(repoPath, ["rev-parse", ref]), targetVariant).toBe(commit);
+    }
+
+    git(sibling, ["switch", "-q", "--detach", head]);
+    await expect(undoRef(repoPath, ref, commit)).resolves.toBe("deleted");
   });
 
   it("runs no hook from the person's repository", async () => {

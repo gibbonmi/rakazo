@@ -345,9 +345,13 @@ export function readAcceptedBranch(input: {
 }
 
 function inTheWay(blocking: string, ref: string): ClientError {
+  const blocker = blocking.replace("refs/heads/", "");
+  const target = ref.replace("refs/heads/", "");
   return new ClientError(
     "CONFLICT",
-    `Branch "${blocking.replace("refs/heads/", "")}" is in the way of this change's branch "${ref.replace("refs/heads/", "")}", so nothing was accepted. Rename it, then accept again.`,
+    blocker === target
+      ? `Branch "${target}" is in the way, so nothing was accepted. Rename it, then accept again.`
+      : `Branch "${blocker}" is in the way of this change's branch "${target}", so nothing was accepted. Rename it, then accept again.`,
   );
 }
 
@@ -630,7 +634,7 @@ export async function deleteAcceptedBranch(
     const checkedOut = await checkedOutBranches(repoPath, signal);
     const ignoreCase = await isCaseInsensitiveRepo(repoPath, signal);
     const held = checkedOut.find((name) =>
-      ignoreCase ? refNamesCollide(name, ref) : name === ref,
+      ignoreCase ? foldRefName(name) === foldRefName(ref) : name === ref,
     );
     if (held) {
       throw new ClientError(

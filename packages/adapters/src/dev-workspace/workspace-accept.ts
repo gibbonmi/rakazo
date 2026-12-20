@@ -194,12 +194,6 @@ export async function acceptDevTaskCandidate(
         "The task's files no longer match the change you reviewed, so nothing was accepted. Capture them to review what is there now.",
       );
     }
-    if (candidate.acceptedCommit && state === "unrelated") {
-      throw new ClientError(
-        "CONFLICT",
-        `Branch "${ref.replace("refs/heads/", "")}" is in the way of this change's branch "${ref.replace("refs/heads/", "")}", so nothing was accepted. Rename it, then accept again.`,
-      );
-    }
     if (!candidate.acceptedCommit) await assertNameFree(repoPath, branches, ref, signal);
     let commit = candidate.acceptedCommit;
     if (
