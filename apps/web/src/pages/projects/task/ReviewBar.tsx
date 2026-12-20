@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { CopyButton } from "../../../components/CopyButton";
 import { Notice } from "../../../components/Notice";
+import { useEventListener } from "../../../lib/use-event-listener";
 import { IconAction } from "../IconAction";
 import type { useAcceptCandidate, useRecover, useUndoAccept } from "../screen/task-actions";
 import { useDownloadPatch } from "../screen/task-actions";
@@ -145,17 +146,12 @@ export function ReviewBar({
     });
   };
 
-  useEffect(() => {
-    if (!pendingFocus) return;
-    const cancelOnFocusOutside = (event: FocusEvent) => {
-      const nextTarget = event.target;
-      if (nextTarget instanceof Node && !sectionRef.current?.contains(nextTarget)) {
-        setPendingFocus(null);
-      }
-    };
-    document.addEventListener("focusin", cancelOnFocusOutside);
-    return () => document.removeEventListener("focusin", cancelOnFocusOutside);
-  }, [pendingFocus]);
+  useEventListener(pendingFocus ? document : null, "focusin", (event) => {
+    const nextTarget = event.target;
+    if (nextTarget instanceof Node && !sectionRef.current?.contains(nextTarget)) {
+      setPendingFocus(null);
+    }
+  });
 
   useEffect(() => {
     if (!pendingFocus) return;
