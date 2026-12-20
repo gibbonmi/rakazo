@@ -10,6 +10,7 @@ import type { TaskPhase } from "../task-phase";
 import { TASK_PHASE_TURN } from "../task-phase";
 
 export type RowTurn = (typeof TASK_PHASE_TURN)[TaskPhase] | "unknown";
+type RailAcceptedState = "present" | "moved" | "gone";
 
 export type RailTask = {
   id: string;
@@ -17,7 +18,7 @@ export type RailTask = {
   turn: RowTurn;
   stats: { additions: number; deletions: number } | null;
   checks: "passed" | "failed" | null;
-  accepted: boolean;
+  accepted: RailAcceptedState | null;
 };
 
 export type RailRepository = {
@@ -32,7 +33,14 @@ export type RailRepository = {
 function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask {
   // compat-shim(after v0.32.0): a server one release older sends no phase.
   const phase: TaskPhase | undefined = summary.phase;
-  const files = open?.id === summary.id ? open.activeCandidate?.changedFiles : undefined;
+  const openCandidate = open?.id === summary.id ? open.activeCandidate : undefined;
+  const files = openCandidate?.changedFiles;
+  const accepted: RailAcceptedState | null =
+    phase === "accepted"
+      ? openCandidate?.acceptedAt
+        ? (openCandidate.acceptedRefState ?? "present")
+        : "present"
+      : null;
   return {
     id: summary.id,
     title: summary.title,
@@ -44,7 +52,7 @@ function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask
         }
       : null,
     checks: phase === "verified" ? "passed" : phase === "check_failed" ? "failed" : null,
-    accepted: phase === "accepted",
+    accepted,
   };
 }
 

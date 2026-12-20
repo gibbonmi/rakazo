@@ -10,12 +10,11 @@ import {
   FormActions,
   Spinner,
 } from "@rakazo/ui-web";
-import { Download, GitBranch, Play, RotateCcw, Undo2 } from "lucide-react";
+import { ChevronDown, Download, GitBranch, Play, RotateCcw, Undo2 } from "lucide-react";
 import type { RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { CopyButton } from "../../../components/CopyButton";
-import { IconTooltip } from "../../../components/IconTooltip";
 import { Notice } from "../../../components/Notice";
 import { IconAction } from "../IconAction";
 import {
@@ -30,17 +29,10 @@ import { gitSwitchCommand } from "./task-view";
 
 function AcceptedBranchRow({
   acceptance,
-  copyPrimary,
-  copyRef,
 }: {
   acceptance: Exclude<AcceptanceView, { kind: "none" }>;
-  copyPrimary: boolean;
-  copyRef: RefObject<HTMLButtonElement | null>;
 }) {
-  const { t } = useLingui();
-  const branchMissing = acceptance.kind === "accepted" && acceptance.refState === "gone";
   const branchHealthy = acceptance.kind === "accepted" && acceptance.refState === "present";
-  const switchCommand = branchMissing ? null : gitSwitchCommand(acceptance.ref);
 
   return (
     <div className="flex min-w-0 items-center gap-2">
@@ -57,20 +49,6 @@ function AcceptedBranchRow({
       >
         {acceptance.shortCommit}
       </code>
-      {switchCommand ? (
-        <IconTooltip label={t`Copy git switch command`}>
-          <CopyButton
-            ref={copyRef}
-            text={switchCommand}
-            label={t`Copy git switch command`}
-            copiedLabel={t`Copied git switch command`}
-            fallbackTitle={t`Copy git switch command`}
-            iconOnly
-            size="icon-sm"
-            variant={copyPrimary ? "default" : "ghost"}
-          />
-        </IconTooltip>
-      ) : null}
     </div>
   );
 }
@@ -90,7 +68,7 @@ function AcceptanceNotice({
   if (acceptance.refState === "moved") {
     return (
       <Notice tone="warning">
-        <Trans>Branch moved since accept</Trans>
+        <Trans>Branch moved since accept. Undo leaves it in place.</Trans>
       </Notice>
     );
   }
@@ -147,12 +125,8 @@ export function ReviewBar({
 
   useEffect(() => {
     if (!pendingFocus) return;
-    if (
-      pendingFocus === "copy" &&
-      view.acceptance.kind === "accepted" &&
-      view.acceptance.refState !== "gone"
-    ) {
-      copyRef.current?.focus();
+    if (pendingFocus === "copy" && view.acceptance.kind === "accepted") {
+      if (view.acceptance.refState !== "gone") copyRef.current?.focus();
       setPendingFocus(null);
     } else if (pendingFocus === "accept" && view.acceptance.kind === "none") {
       acceptRef.current?.focus();
@@ -211,8 +185,12 @@ export function ReviewBar({
       >
         <RotateCcw data-icon="inline-start" aria-hidden />
         <Trans>Redo</Trans>
+        <ChevronDown data-icon="inline-end" aria-hidden />
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="w-auto" finalFocus={finalFocus}>
+      <DropdownMenuContent
+        className="w-auto bg-popover shadow-lg ring-1 ring-border data-open:animate-none"
+        finalFocus={finalFocus}
+      >
         <DropdownMenuItem onClick={goToBox}>
           <Trans>Ask for changes</Trans>
         </DropdownMenuItem>
@@ -242,6 +220,34 @@ export function ReviewBar({
     </Button>
   ) : null;
 
+  const branchMissing = acceptance.kind === "accepted" && acceptance.refState === "gone";
+  const switchCommand =
+    acceptance.kind !== "none" && !branchMissing ? gitSwitchCommand(acceptance.ref) : null;
+
+  const copySwitchButton =
+    canAct && switchCommand ? (
+      <CopyButton
+        ref={copyRef}
+        text={switchCommand}
+        label={t`Copy git switch`}
+        copiedLabel={t`Copied git switch`}
+        fallbackTitle={t`Copy git switch command`}
+        title={switchCommand}
+        size="sm"
+        variant={view.next === "copy" ? "default" : "ghost"}
+        disabled={busy}
+      />
+    ) : null;
+
+  const undoLabel =
+    acceptance.kind === "leftover_branch" ? (
+      <Trans>Remove branch</Trans>
+    ) : branchMissing ? (
+      <Trans>Clear accepted</Trans>
+    ) : (
+      <Trans>Undo</Trans>
+    );
+
   const undoButton = canAct ? (
     <Button
       type="button"
@@ -256,7 +262,7 @@ export function ReviewBar({
       ) : (
         <Undo2 data-icon="inline-start" aria-hidden />
       )}
-      <Trans>Undo</Trans>
+      {undoLabel}
     </Button>
   ) : null;
 
@@ -272,10 +278,6 @@ export function ReviewBar({
       <Trans>Run checks</Trans>
     </Button>
   ) : null;
-
-  const showReaccept =
-    acceptance.kind === "leftover_branch" ||
-    (acceptance.kind === "accepted" && acceptance.refState === "gone");
 
   return (
     <section
@@ -333,25 +335,28 @@ export function ReviewBar({
       {changed && !recovering && acceptance.kind !== "none" ? (
         <>
           <AcceptanceNotice acceptance={acceptance} />
-          <AcceptedBranchRow
-            acceptance={acceptance}
-            copyPrimary={view.next === "copy"}
-            copyRef={copyRef}
-          />
-          <FormActions destructive={redoMenu}>
-            {patch}
-            {acceptance.kind === "leftover_branch" ? (
-              <>
+          <AcceptedBranchRow acceptance={acceptance} />
+          {acceptance.kind === "leftover_branch" ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {redoMenu}
+                <div className="ms-auto flex items-center gap-2">
+                  {patch}
+                  {copySwitchButton}
+                </div>
+              </div>
+              <FormActions>
                 {acceptButton}
                 {undoButton}
-              </>
-            ) : (
-              <>
-                {undoButton}
-                {showReaccept ? acceptButton : null}
-              </>
-            )}
-          </FormActions>
+              </FormActions>
+            </>
+          ) : (
+            <FormActions destructive={redoMenu}>
+              {patch}
+              {undoButton}
+              {branchMissing ? acceptButton : copySwitchButton}
+            </FormActions>
+          )}
         </>
       ) : null}
       {changed && !recovering && acceptance.kind === "none" ? (

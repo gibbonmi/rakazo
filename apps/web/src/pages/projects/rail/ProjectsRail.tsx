@@ -35,8 +35,17 @@ function TaskRow({
         {task.accepted ? (
           <GitBranch
             role="img"
-            aria-label={t`Accepted`}
-            className="size-3.5 shrink-0 text-success"
+            aria-label={
+              task.accepted === "moved"
+                ? t`Accepted, branch moved`
+                : task.accepted === "gone"
+                  ? t`Accepted, branch removed`
+                  : t`Accepted`
+            }
+            className={cn(
+              "size-3.5 shrink-0",
+              task.accepted === "present" ? "text-success" : "text-warning",
+            )}
           />
         ) : task.checks === "passed" ? (
           <Check role="img" aria-label={t`Checks passed`} className="size-3.5 text-success" />
