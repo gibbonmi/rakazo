@@ -157,7 +157,7 @@ export function devWorkspaceRoutes(ctx: RouterContext) {
                 : `L${input.lineStart}-L${input.lineEnd}`;
             const nonce = `dev-feedback:${feedback.id}`;
             const text = [
-              `Review feedback on ${input.path} (${lineLabel}, ${input.side}, candidate ${input.candidateId.slice(0, 8)}):`,
+              `Review feedback on ${input.path} (${lineLabel}, ${input.side}):`,
               `> ${input.selectedText.split("\n").join("\n> ")}`,
               "",
               input.comment.trim(),
