@@ -17,12 +17,8 @@ import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { CopyButton } from "../../../components/CopyButton";
 import { Notice } from "../../../components/Notice";
 import { IconAction } from "../IconAction";
-import {
-  useAcceptCandidate,
-  useDownloadPatch,
-  useRecover,
-  useUndoAccept,
-} from "../screen/task-actions";
+import type { useRecover } from "../screen/task-actions";
+import { useAcceptCandidate, useDownloadPatch, useUndoAccept } from "../screen/task-actions";
 import { reviewRefusal, useRefusal } from "../screen/task-refusals";
 import type { AcceptanceView, CheckLine, TaskView } from "./task-view";
 import { gitSwitchCommand } from "./task-view";
@@ -82,28 +78,27 @@ function AcceptanceNotice({
   return null;
 }
 
-/** The next move on the change, on screen under whichever pane is showing. */
 export function ReviewBar({
   task,
   view,
   unrun,
   onRun,
   running,
+  recover,
   composer,
   onShowThread,
 }: {
   task: DevTaskDetail;
   view: TaskView;
   unrun: readonly CheckLine[];
-  /** Absent while nothing can be run. */
   onRun: ((names: string[]) => void) | undefined;
   running: boolean;
+  recover: ReturnType<typeof useRecover>;
   composer: RefObject<HTMLTextAreaElement | null>;
   onShowThread: () => void;
 }) {
   const { t } = useLingui();
   const refusal = useRefusal(reviewRefusal(task.id));
-  const recover = useRecover(task);
   const download = useDownloadPatch(task.id);
   const sectionRef = useRef<HTMLElement>(null);
   const copyRef = useRef<HTMLButtonElement>(null);
@@ -166,7 +161,7 @@ export function ReviewBar({
       name={t`Download patch`}
       variant="ghost"
       size="icon-sm"
-      disabled={download.pending}
+      disabled={download.pending || recover.pending}
       onClick={() => download.run(changed.id)}
     />
   ) : null;
@@ -174,12 +169,12 @@ export function ReviewBar({
   const redoMenu = canAct ? (
     <DropdownMenu>
       <DropdownMenuTrigger
+        disabled={busy}
         render={
           <Button
             type="button"
             size="sm"
             variant={view.next === "redo" ? "default" : "secondary"}
-            disabled={busy}
           />
         }
       >
@@ -313,6 +308,7 @@ export function ReviewBar({
               <Button
                 type="button"
                 size="sm"
+                variant={interrupted ? "secondary" : "default"}
                 disabled={busy}
                 onClick={() => recover.run("capture_drift")}
               >

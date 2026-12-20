@@ -10,7 +10,6 @@ export function latestPlanRevision(task: DevTaskDetail): DevPlanRevision | null 
   );
 }
 
-/** After a start over the plan is still the person's, but not yet saved for the new worktree. */
 export function planBeforeStartOver(task: DevTaskDetail): DevPlanRevision | null {
   if (latestPlanRevision(task)) return null;
   return task.plans.find((plan) => plan.version === task.activePlanVersion) ?? null;

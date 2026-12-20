@@ -2,7 +2,6 @@ import { useNow } from "@rakazo/chat-ui/hooks";
 import { formatCompactDuration } from "@rakazo/core";
 import { TurnMark } from "./TurnMark";
 
-/** The agent has the turn, and this long since anything arrived: what tells working from stuck. */
 export function LiveMark({ since }: { since: number }) {
   const seconds = Math.max(1, Math.floor((useNow(1000) - since) / 1000));
   return (

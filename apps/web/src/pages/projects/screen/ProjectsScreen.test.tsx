@@ -7,7 +7,7 @@ import { deferred, flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   now,
@@ -23,7 +23,11 @@ import {
   summaryOf,
   TASK_PHASE_FIXTURES,
 } from "../../../../e2e/fixtures/projects-fixtures";
-import { clearComposerDrafts } from "../../../lib/composer/composer-draft";
+import {
+  clearComposerDrafts,
+  composerBlocksRequiredReload,
+  composerHoldsUnsavedWork,
+} from "../../../lib/composer/composer-draft";
 import { ProjectsScreen } from "./ProjectsScreen";
 import { clearTaskActionKeys } from "./task-actions";
 import { clearRefusals } from "./task-refusals";
@@ -219,7 +223,15 @@ function Page({ client, at, tracked }: { client: QueryClient; at: string; tracke
         <MemoryRouter initialEntries={[at]}>
           {tracked ? <Address /> : null}
           <Routes>
-            <Route path="/app" element={<p>Chats home</p>} />
+            <Route
+              path="/app"
+              element={
+                <div>
+                  <p>Chats home</p>
+                  <Link to="/app/projects/proj-1">Return to project</Link>
+                </div>
+              }
+            />
             <Route path="/app/projects" element={<ProjectsScreen />} />
             <Route path="/app/projects/:projectId" element={<ProjectsScreen />} />
             <Route path="/app/projects/:projectId/tasks/:taskId" element={<ProjectsScreen />} />
@@ -884,14 +896,273 @@ describe("The Projects frame", () => {
     expect([...made.values()]).toEqual(["Format counts"]);
   });
 
+  it("shows a refusal when you keep editing while a send is in flight, keeps the edited words, and clears the notice after a later edit", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<Response>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await describeChange("Format counts and totals");
+    await act(async () => answered.resolve(refusal("Repository is busy")));
+    await settle();
+    expect(describeBox()?.value).toBe("Format counts and totals");
+    expect(host.querySelector('[role="alert"]')?.textContent ?? "").toContain("Repository is busy");
+
+    await describeChange("Format counts and totals clearly");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(describeBox()?.value).toBe("Format counts and totals clearly");
+
+    serveCreate(startedTask({ title: "Format counts and totals clearly" }));
+    await send();
+    const [first, second] = sentTo("devWorkspace/tasks/create");
+    expect(second?.clientNonce).not.toBe(first?.clientNonce);
+    expect(address).toBe("/app/projects/proj-1/tasks/task-new");
+  });
+
+  it("shows a refusal and reuses the retry key when local storage is unavailable", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const blocked = () => {
+      throw new DOMException("Storage unavailable", "SecurityError");
+    };
+    const getSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+    const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+    const removeSpy = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(blocked);
+    try {
+      answer("devWorkspace/tasks/create", () =>
+        refusal("This repository is busy. Try again soon."),
+      );
+      await open("/app/projects/proj-1");
+      await describeChange("Format counts");
+      await send();
+      expect(describeBox()?.value).toBe("Format counts");
+      expect(host.querySelector('[role="alert"]')?.textContent ?? "").toContain(
+        "This repository is busy. Try again soon.",
+      );
+
+      await press(
+        all("a").find((link) => link.textContent?.includes("Back to chats")),
+        "link back to the chats",
+      );
+      await press(
+        all("a").find((link) => link.textContent?.includes("Return to project")),
+        "link back to the project",
+      );
+      expect(describeBox()?.value).toBe("Format counts");
+      expect(host.querySelector('[role="alert"]')?.textContent ?? "").toContain(
+        "This repository is busy. Try again soon.",
+      );
+
+      serveCreate(startedTask({}));
+      await send();
+      const [first, retry] = sentTo("devWorkspace/tasks/create");
+      expect(retry?.clientNonce).toBe(first?.clientNonce);
+      expect(address).toBe("/app/projects/proj-1/tasks/task-new");
+    } finally {
+      getSpy.mockRestore();
+      setSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
+  });
+
+  it("shows a tab's own refusal and preserves another tab's stored retry key when two tabs send in the same repository", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const answerA = deferred<Response>();
+    const answerB = deferred<Response>();
+    answer("devWorkspace/tasks/create", (input: Input) => {
+      if (input.initialPrompt === "Format counts") return answerA.promise;
+      return answerB.promise;
+    });
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    const tabB = await openTab("/app/projects/proj-1");
+    await describeChange("Fix rounding in receipts", tabB.host);
+    await send(tabB.host);
+
+    await act(async () => answerA.resolve(refusal("This repository is busy. Try again soon.")));
+    await settle();
+    expect(describeBox()?.value).toBe("Format counts");
+    expect(host.querySelector('[role="alert"]')?.textContent ?? "").toContain(
+      "This repository is busy. Try again soon.",
+    );
+    expect(tabB.host.querySelector('[role="alert"]')).toBeNull();
+
+    await tabB.reload();
+    expect(describeBox(tabB.host)?.value).toBe("Fix rounding in receipts");
+
+    const made = serveCreatePerKey();
+    await send(tabB.host);
+    await send();
+    const [firstA, firstB, retryB, retryA] = sentTo("devWorkspace/tasks/create");
+    expect(firstA?.clientNonce).not.toBe(firstB?.clientNonce);
+    expect(retryB?.clientNonce).toBe(firstB?.clientNonce);
+    expect(retryA?.clientNonce).toBe(firstA?.clientNonce);
+    expect([...made.values()]).toEqual(["Fix rounding in receipts", "Format counts"]);
+  });
+
+  it("opens the created task when you return from an existing task or chats before the send finishes", async () => {
+    const firstCreated = startedTask({ id: "task-from-task", title: "Format counts" });
+    const firstAnswer = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await firstAnswer.promise;
+      serveTasks(created, sampleTaskDetail);
+      return created;
+    });
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await openTask(sampleTaskDetail.title);
+    expect(address).toBe("/app/projects/proj-1/tasks/task-1");
+    await click("New task", repository("sample-repo"));
+    expect(address).toBe("/app/projects/proj-1");
+    expect(sendButton()).toBeUndefined();
+
+    await act(async () => firstAnswer.resolve(firstCreated));
+    await settle();
+    expect(address).toBe("/app/projects/proj-1/tasks/task-from-task");
+
+    const secondCreated = startedTask({ id: "task-from-chats", title: "Tidy headings" });
+    const secondAnswer = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await secondAnswer.promise;
+      serveTasks(created, firstCreated, sampleTaskDetail);
+      return created;
+    });
+    await click("New task", repository("sample-repo"));
+    await describeChange("Tidy headings");
+    await send();
+
+    await press(
+      all("a").find((link) => link.textContent?.includes("Back to chats")),
+      "link back to the chats",
+    );
+    expect(address).toBe("/app");
+    await press(
+      all("a").find((link) => link.textContent?.includes("Return to project")),
+      "link back to the project",
+    );
+    expect(address).toBe("/app/projects/proj-1");
+    expect(sendButton()).toBeUndefined();
+
+    await act(async () => secondAnswer.resolve(secondCreated));
+    await settle();
+    expect(address).toBe("/app/projects/proj-1/tasks/task-from-chats");
+  });
+
+  it("does not redirect, switch panes or steal focus when an earlier send finishes after you move elsewhere", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    const taskAnswer = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await taskAnswer.promise;
+      serveTasks(created, sampleTaskDetail);
+      return created;
+    });
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await openTask(sampleTaskDetail.title);
+    const threadComposer = composer()!;
+    threadComposer.focus();
+    await enterText("textarea[aria-label^='Message for']", "Working on task one");
+    const navigation = document.body.querySelector('nav[aria-label="Projects navigation"]')!;
+    await click("Review", navigation);
+    threadComposer.focus();
+
+    await act(async () => taskAnswer.resolve(startedTask({ id: "task-late" })));
+    await settle();
+    expect(address).toBe("/app/projects/proj-1/tasks/task-1");
+    expect(threadComposer.value).toBe("Working on task one");
+    expect(document.activeElement).toBe(threadComposer);
+    expect(
+      document.body.querySelector('[data-pane="review"]')?.getAttribute("data-pane-active"),
+    ).toBe("true");
+    expect(rail().textContent).toContain("Format counts");
+
+    const repoAnswer = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await repoAnswer.promise;
+      serveTasks(created, sampleTaskDetail);
+      return created;
+    });
+    await click("New task", repository("sample-repo"));
+    await describeChange("Second background task");
+    await send();
+
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    const secondBox = describeBox()!;
+    await describeChange("Typing in second repo");
+    secondBox.focus();
+    await act(async () =>
+      repoAnswer.resolve(startedTask({ id: "task-late-2", title: "Second background task" })),
+    );
+    await settle();
+    expect(address).toBe("/app/projects/proj-2");
+    expect(describeBox()).toBe(secondBox);
+    expect(secondBox.value).toBe("Typing in second repo");
+    expect(document.activeElement).toBe(secondBox);
+  });
+
+  it("blocks required update reloads while a first-run send is in flight, even after navigating away", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<Response>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    expect(composerBlocksRequiredReload()).toBe(false);
+    expect(composerHoldsUnsavedWork()).toBe(false);
+
+    await send();
+    expect(composerBlocksRequiredReload()).toBe(true);
+    expect(composerHoldsUnsavedWork()).toBe(true);
+
+    await press(
+      all("a").find((link) => link.textContent?.includes("Back to chats")),
+      "link back to the chats",
+    );
+    expect(composerBlocksRequiredReload()).toBe(true);
+    expect(composerHoldsUnsavedWork()).toBe(true);
+
+    await act(async () => answered.resolve(refusal("Repository is busy")));
+    await settle();
+    expect(composerBlocksRequiredReload()).toBe(false);
+    expect(composerHoldsUnsavedWork()).toBe(false);
+
+    await press(
+      all("a").find((link) => link.textContent?.includes("Return to project")),
+      "link back to the project",
+    );
+    const succeeded = deferred<DevTaskDetail>();
+    answer("devWorkspace/tasks/create", async () => {
+      const created = await succeeded.promise;
+      serveTasks(created);
+      return created;
+    });
+    await send();
+    expect(composerBlocksRequiredReload()).toBe(true);
+    await act(async () => succeeded.resolve(startedTask({})));
+    await settle();
+    expect(composerBlocksRequiredReload()).toBe(false);
+    expect(composerHoldsUnsavedWork()).toBe(false);
+  });
+
   it("shows how far a description is over the limit and holds Send until it fits", async () => {
     await open("/app/projects/proj-1");
     const box = await describeChange("x".repeat(20_003));
+    const error = document.getElementById(box.getAttribute("aria-describedby")!);
     expect(box.getAttribute("aria-invalid")).toBe("true");
-    expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toContain(
-      "3",
-    );
+    expect(error?.textContent).toContain("3");
+    expect(error?.getAttribute("role")).toBe("status");
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
     expect(sendButton()?.disabled).toBe(true);
+
+    await describeChange("x".repeat(20_002));
+    expect(error?.textContent).toContain("2");
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
 
     await describeChange("x".repeat(20_000));
     expect(box.getAttribute("aria-invalid")).toBeNull();
@@ -1151,7 +1422,6 @@ describe("The open task", () => {
 
   it("offers the plan again after starting over, and saves it for the new worktree on approval", async () => {
     const [plan] = sampleTaskDetail.plans;
-    // The worktree is new, so nothing of the old plan's approval or change belongs to the task.
     const reset: DevTaskDetail = {
       ...sampleTaskDetail,
       phase: "new",
@@ -1288,6 +1558,312 @@ describe("The open task", () => {
     expect(commentBox()?.value).toBe("About petabytes");
   });
 
+  it("retries an interrupted check with a fresh key on one click without duplicating unknown failures", async () => {
+    const approved = {
+      ...sampleTaskDetail,
+      phase: "changed" as const,
+      approvedPlanVersion: 1,
+      approvedWorkspaceGeneration: 1,
+      plans: [{ ...sampleTaskDetail.plans[0]!, status: "approved" as const }],
+      grants: [
+        {
+          id: "grant-write",
+          taskId: "task-1",
+          planRevisionId: "plan-1",
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.write",
+          operationKey: "approve:v1:g1:write",
+          status: "consumed" as const,
+          grantedAt: now,
+          consumedAt: now,
+          invalidatedAt: null,
+          invalidationReason: null,
+        },
+        {
+          id: "grant-check",
+          taskId: "task-1",
+          planRevisionId: "plan-1",
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.check",
+          operationKey: "approve:v1:g1:check",
+          status: "granted" as const,
+          grantedAt: now,
+          consumedAt: null,
+          invalidatedAt: null,
+          invalidationReason: null,
+        },
+      ],
+      checks: [],
+    };
+    let current: DevTaskDetail = approved;
+    const receipts = new Map<string, DevTaskDetail["checks"][number]>();
+    let executions = 0;
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/checks/run", (input: Input) => {
+      const key = input.operationKey as string;
+      const replay = receipts.get(key);
+      if (replay) return replay;
+      executions += 1;
+      if (executions === 1) {
+        const interrupted: DevTaskDetail["checks"][number] = {
+          ...sampleTaskDetail.checks[0]!,
+          id: "check-int-1",
+          status: "interrupted",
+          exitCode: null,
+          operationKey: key,
+          output: "Isolated check timed out.",
+        };
+        receipts.set(key, interrupted);
+        current = {
+          ...current,
+          phase: "check_interrupted",
+          latestCheckStatus: "interrupted",
+          checks: [interrupted],
+        };
+        throw new TypeError("runner crashed");
+      }
+      const passed: DevTaskDetail["checks"][number] = {
+        ...sampleTaskDetail.checks[0]!,
+        id: "check-pass-2",
+        status: "passed",
+        exitCode: 0,
+        operationKey: key,
+        output: "ok 1 - formatBytes PB",
+      };
+      receipts.set(key, passed);
+      current = {
+        ...current,
+        phase: "verified",
+        status: "verified",
+        latestCheckStatus: "passed",
+        checks: [passed, ...current.checks],
+      };
+      return passed;
+    });
+    await open();
+
+    await click("Run checks");
+    expect(executions).toBe(1);
+    expect(host.textContent).toContain("runner crashed");
+
+    await click("Run checks");
+    const [firstCall, retryCall] = sentTo("devWorkspace/checks/run");
+    expect(retryCall?.operationKey).not.toBe(firstCall?.operationKey);
+    expect(executions).toBe(2);
+    expect(current.phase).toBe("verified");
+  });
+
+  it("uses candidate-specific retry keys for diff line comments across candidate updates", async () => {
+    let current = sampleTaskDetail;
+    const savedByNonce = new Map<string, { candidateId: string; comment: string }>();
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/feedback/submit", (input: Input) => {
+      const nonce = input.clientNonce as string;
+      const candidateId = input.candidateId as string;
+      const comment = input.comment as string;
+      const existing = savedByNonce.get(nonce);
+      if (existing && (existing.candidateId !== candidateId || existing.comment !== comment)) {
+        return Response.json(
+          {
+            json: {
+              defined: false,
+              code: "CONFLICT",
+              status: 409,
+              message: "Feedback has changed. Submit it as a new comment.",
+            },
+          },
+          { status: 409 },
+        );
+      }
+      if (!existing && candidateId === "cand-1") {
+        savedByNonce.set(nonce, { candidateId, comment });
+        throw new TypeError("offline");
+      }
+      savedByNonce.set(nonce, { candidateId, comment });
+      return { id: `fb-${candidateId}` };
+    });
+    await open();
+
+    await press(addedLine(), "added line on cand-1");
+    await writeComment("Use exact binary divisor");
+    await sendComment();
+    expect(host.textContent).toContain("offline");
+
+    const cand2 = { ...sampleTaskDetail.activeCandidate!, id: "cand-2", sequence: 2 };
+    current = {
+      ...sampleTaskDetail,
+      activeCandidateId: "cand-2",
+      activeCandidate: cand2,
+      candidates: [...sampleTaskDetail.candidates, cand2],
+    };
+    await rereadEverything();
+
+    await press(addedLine(), "added line on cand-2");
+    await writeComment("Use exact binary divisor");
+    await sendComment();
+
+    const [first, second] = sentTo("devWorkspace/feedback/submit");
+    expect(first?.candidateId).toBe("cand-1");
+    expect(second?.candidateId).toBe("cand-2");
+    expect(second?.clientNonce).not.toBe(first?.clientNonce);
+    expect(host.textContent).not.toContain("Feedback has changed");
+    expect(commentBox()).toBeNull();
+  });
+
+  it("disables redo, checks and patch download while starting over is in flight", async () => {
+    const heldReset = deferred<DevTaskDetail>();
+    const unrunTask: DevTaskDetail = {
+      ...sampleTaskDetail,
+      phase: "changed",
+      approvedPlanVersion: 1,
+      approvedWorkspaceGeneration: 1,
+      plans: [{ ...sampleTaskDetail.plans[0]!, status: "approved" }],
+      grants: [
+        {
+          id: "grant-write",
+          taskId: "task-1",
+          planRevisionId: "plan-1",
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.write",
+          operationKey: "approve:v1:g1:write",
+          status: "consumed",
+          grantedAt: now,
+          consumedAt: now,
+          invalidatedAt: null,
+          invalidationReason: null,
+        },
+        {
+          id: "grant-check",
+          taskId: "task-1",
+          planRevisionId: "plan-1",
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.check",
+          operationKey: "approve:v1:g1:check",
+          status: "granted",
+          grantedAt: now,
+          consumedAt: null,
+          invalidatedAt: null,
+          invalidationReason: null,
+        },
+      ],
+      checks: [],
+    };
+    serveTasks(unrunTask);
+    answer("devWorkspace/workspace/recover", () => heldReset.promise);
+    await open();
+
+    await click("Redo", document.body);
+    await click("Start over");
+    await click("Start over", document.body.querySelector('[role="alertdialog"]')!);
+
+    expect((control("Redo") as HTMLButtonElement).disabled).toBe(true);
+    expect((control("Run checks") as HTMLButtonElement).disabled).toBe(true);
+    expect((control("Download patch") as HTMLButtonElement).disabled).toBe(true);
+    expect((control("Run test", review()) as HTMLButtonElement).disabled).toBe(true);
+
+    heldReset.resolve(unrunTask);
+    await settle();
+  });
+
+  it("renders Resume as the single primary action when both drift and interruption are true", async () => {
+    serveTasks({
+      ...drifted,
+      status: "interrupted",
+      phase: "interrupted",
+      reconciliation: {
+        ...drifted.reconciliation,
+        driftDetected: true,
+        interrupted: true,
+      },
+    });
+    await open();
+
+    const changeBar = document.body.querySelector('section[aria-label="Change actions"]')!;
+    const primaryButtons = all("button", changeBar).filter((button) =>
+      button.className.split(/\s+/).includes("bg-primary"),
+    );
+    expect(primaryButtons.map((button) => button.textContent?.trim())).toEqual(["Resume"]);
+    expect(control("Keep these edits", changeBar)).toBeTruthy();
+  });
+
+  it("keeps an opened check output row open in the review strip across status updates", async () => {
+    const initial: DevTaskDetail = {
+      ...sampleTaskDetail,
+      phase: "check_interrupted",
+      approvedPlanVersion: 1,
+      approvedWorkspaceGeneration: 1,
+      plans: [{ ...sampleTaskDetail.plans[0]!, status: "approved" }],
+      checks: [
+        {
+          ...sampleTaskDetail.checks[0]!,
+          status: "interrupted",
+          exitCode: null,
+          output: "Timed out waiting for runner",
+        },
+      ],
+    };
+    let current = initial;
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    await open();
+
+    await click("$ node --test test/format.test.js", review());
+    expect(review().textContent).toContain("Timed out waiting for runner");
+
+    current = {
+      ...initial,
+      phase: "check_failed",
+      checks: [
+        {
+          ...sampleTaskDetail.checks[0]!,
+          status: "failed",
+          exitCode: 1,
+          output: "Assertion failed on PB line",
+        },
+      ],
+    };
+    await rereadEverything();
+
+    expect(review().textContent).toContain("Assertion failed on PB line");
+  });
+
+  it("dismisses a line comment on Escape, returns focus to the diff line and enforces the comment limit", async () => {
+    await open();
+
+    const trigger = addedLine()!;
+    await press(trigger, "added line");
+    expect(commentBox()).toBeTruthy();
+
+    await act(async () => {
+      commentBox()!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    await settle();
+    expect(commentBox()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    await press(trigger, "added line again");
+    await click("Cancel", commentBox()!.closest("form")!);
+    expect(commentBox()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    await press(trigger, "added line limit");
+    await writeComment("x".repeat(8_001));
+    const form = commentBox()!.closest("form")!;
+    const status = form.querySelector('[role="status"]');
+    expect(status?.textContent).toContain("1 character over the limit");
+    expect(form.querySelector('[role="alert"]')).toBeNull();
+    expect((control("Comment", form) as HTMLButtonElement).disabled).toBe(true);
+    expect(sentTo("devWorkspace/feedback/submit")).toEqual([]);
+  });
+
   it("offers a retry after a failed run, and answers a pending tool question and stops a helper", async () => {
     answer("threads/get", {
       ...sampleSnapshot,
@@ -1399,7 +1975,6 @@ const plannedTask: DevTaskDetail = {
   changedFileCount: 0,
 };
 
-/** A server holding one task whose plan it grants operation by operation. */
 function servePlanned(first: DevTaskDetail = plannedTask) {
   const server = { task: first, refuse: new Set<string>() };
   answer("devWorkspace/tasks/list", () => [summaryOf(server.task)]);
@@ -1608,6 +2183,288 @@ describe("Approving a plan", () => {
 
     expect(field("#plan-summary")?.value).toBe("Label exabytes too");
   });
+
+  it("shows, filters checks on, and re-approves the plan after resetting to base", async () => {
+    const resetTask: DevTaskDetail = {
+      ...plannedTask,
+      phase: "new",
+      status: "planning",
+      workspaceGeneration: 2,
+      activePlanVersion: 1,
+      approvedPlanVersion: null,
+      approvedWorkspaceGeneration: null,
+      grants: [],
+      plans: [
+        {
+          ...plannedTask.plans[0]!,
+          workspaceGeneration: 1,
+          status: "approved",
+          namedChecks: ["removed-check", "test"],
+        },
+      ],
+    };
+    const server = servePlanned(resetTask);
+    answer("devWorkspace/plans/save", (input: Input) => {
+      const saved = {
+        ...resetTask.plans[0]!,
+        id: "plan-2",
+        version: 2,
+        workspaceGeneration: resetTask.workspaceGeneration,
+        status: "draft" as const,
+        summary: input.summary as string,
+        planSteps: input.planSteps as DevTaskDetail["plans"][number]["planSteps"],
+        writeScope: input.writeScope as string[],
+        namedChecks: input.namedChecks as string[],
+      };
+      server.task = {
+        ...server.task,
+        phase: "plan_ready",
+        activePlanVersion: 2,
+        plans: [...server.task.plans, saved],
+      };
+      return saved;
+    });
+    answer("devWorkspace/plans/approve", (input: Input) => {
+      const current = server.task.plans.find(
+        (plan) =>
+          plan.version === server.task.activePlanVersion &&
+          plan.workspaceGeneration === server.task.workspaceGeneration,
+      )!;
+      const plan = { ...current, status: "approved" as const };
+      const grant = {
+        id: `grant-${input.operation}`,
+        taskId: server.task.id,
+        planRevisionId: plan.id,
+        planVersion: plan.version,
+        workspaceGeneration: server.task.workspaceGeneration,
+        operation: input.operation as string,
+        operationKey: input.operationKey as string,
+        status: "granted" as const,
+        grantedAt: now,
+        consumedAt: null,
+        invalidatedAt: null,
+        invalidationReason: null,
+      };
+      server.task = {
+        ...server.task,
+        phase: "stopped",
+        plans: server.task.plans.map((item) => (item.id === plan.id ? plan : item)),
+        grants: [...server.task.grants, grant],
+        approvedPlanVersion: plan.version,
+        approvedWorkspaceGeneration: server.task.workspaceGeneration,
+      };
+      return { plan, grant };
+    });
+    await open();
+
+    expect(document.body.querySelector('section[aria-label="Plan"]')).toBeTruthy();
+    expect(control("Edit plan")).toBeTruthy();
+    expect(control("Approve")).toBeTruthy();
+
+    await click("Approve");
+
+    expect(sentTo("devWorkspace/plans/save")).toEqual([
+      expect.objectContaining({
+        taskId: "task-1",
+        namedChecks: ["test"],
+      }),
+    ]);
+    expect(sentTo("devWorkspace/plans/approve")).toEqual([
+      expect.objectContaining({
+        planVersion: 2,
+        workspaceGeneration: 2,
+        operation: "workspace.write",
+      }),
+      expect.objectContaining({
+        planVersion: 2,
+        workspaceGeneration: 2,
+        operation: "workspace.check",
+      }),
+    ]);
+    expect(sentTo("threads/send")[0]).toMatchObject({
+      text: "Plan v2 is approved. Continue implementing the approved plan.",
+    });
+  });
+
+  it("keeps the prior plan above a newer question after resetting to base", async () => {
+    const askingAfterReset: DevTaskDetail = {
+      ...plannedTask,
+      phase: "asking",
+      status: "planning",
+      workspaceGeneration: 2,
+      activePlanVersion: 1,
+      approvedPlanVersion: null,
+      approvedWorkspaceGeneration: null,
+      grants: [],
+      plans: [
+        {
+          ...plannedTask.plans[0]!,
+          workspaceGeneration: 1,
+          status: "approved",
+          createdAt: "2026-04-06T00:01:00.000Z",
+        },
+      ],
+    };
+    servePlanned(askingAfterReset);
+    answer("threads/get", {
+      ...sampleSnapshot,
+      run: { id: "run-ask", status: "waiting_input", trigger: "user", userId: "user-1" },
+      messages: [
+        ...sampleSnapshot.messages,
+        {
+          id: "msg-ask",
+          threadId: "thread-1",
+          role: "assistant",
+          runId: "run-ask",
+          createdAt: "2026-04-06T00:06:00.000Z",
+          blocks: [
+            {
+              kind: "ask",
+              text: "Should I update README too?",
+              status: "pending",
+              options: ["Yes", "No"],
+            },
+          ],
+        },
+      ],
+    });
+    await open();
+
+    const planRegion = document.body.querySelector('section[aria-label="Plan"]');
+    const questionNode = Array.from(document.body.querySelectorAll("p")).find((node) =>
+      node.textContent?.includes("Should I update README too?"),
+    );
+    expect(planRegion).toBeTruthy();
+    expect(questionNode).toBeTruthy();
+    expect(
+      planRegion!.compareDocumentPosition(questionNode!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("groups each permission icon with its own chips and keys commands by check name", async () => {
+    const sharedCommandProject: DevProject = {
+      ...sampleProject,
+      checkCommands: [
+        { name: "test", command: "node", args: ["--test", "test/format.test.js"] },
+        { name: "smoke", command: "node", args: ["--test", "test/format.test.js"] },
+      ],
+    };
+    const approvedTask: DevTaskDetail = {
+      ...sampleTaskDetail,
+      project: sharedCommandProject,
+      phase: "working",
+      plans: [
+        {
+          ...sampleTaskDetail.plans[0]!,
+          status: "approved",
+          namedChecks: ["test", "smoke"],
+        },
+      ],
+      approvedPlanVersion: 1,
+      approvedWorkspaceGeneration: 1,
+      grants: [
+        {
+          id: "grant-write",
+          taskId: "task-1",
+          planRevisionId: "plan-1",
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.write",
+          operationKey: "approve:v1:g1:write",
+          status: "granted",
+          grantedAt: now,
+          consumedAt: null,
+          invalidatedAt: null,
+          invalidationReason: null,
+        },
+        {
+          id: "grant-check",
+          taskId: "task-1",
+          planRevisionId: "plan-1",
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.check",
+          operationKey: "approve:v1:g1:check",
+          status: "granted",
+          grantedAt: now,
+          consumedAt: null,
+          invalidatedAt: null,
+          invalidationReason: null,
+        },
+      ],
+    };
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      answer("devWorkspace/projects/list", [sharedCommandProject]);
+      serveTasks(approvedTask);
+      await open();
+
+      const strip = document.body.querySelector('section[aria-label="Agent permissions"]');
+      const editIcon = strip?.querySelector('[aria-label="May edit"]');
+      const runIcon = strip?.querySelector('[aria-label="May run"]');
+      expect(editIcon).toBeTruthy();
+      expect(runIcon).toBeTruthy();
+      expect(editIcon?.parentElement).not.toBe(strip);
+      expect(runIcon?.parentElement).not.toBe(strip);
+      expect(editIcon?.parentElement?.textContent).toContain("src/format.js");
+      expect(editIcon?.parentElement?.textContent).not.toContain("node --test");
+      expect(runIcon?.parentElement?.textContent).toContain("node --test test/format.test.js");
+      expect(consoleError).not.toHaveBeenCalledWith(
+        expect.stringContaining("same key"),
+        expect.anything(),
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("disambiguates alike-named repositories in the task header", async () => {
+    const projectA: DevProject = {
+      ...sampleProject,
+      id: "proj-a",
+      name: "sample-repo",
+      repositoryKey: "team-a/sample-repo",
+    };
+    const projectB: DevProject = {
+      ...sampleProject,
+      id: "proj-b",
+      name: "sample-repo",
+      repositoryKey: "team-b/sample-repo",
+    };
+    const taskA: DevTaskDetail = {
+      ...plannedTask,
+      projectId: "proj-a",
+      project: projectA,
+    };
+    answer("devWorkspace/projects/list", [projectA, projectB]);
+    serveTasks(taskA);
+    await open("/app/projects/proj-a/tasks/task-1");
+
+    const header = document.body.querySelector("main header");
+    expect(header?.textContent).toContain("team-a/sample-repo");
+  });
+
+  it("does not reload the old thread after switching away while a send settles", async () => {
+    const heldSend = deferred<{ ok: true }>();
+    serveTasks(plannedTask, formatTask);
+    answer("threads/send", () => heldSend.promise);
+    await open();
+
+    await enterText("textarea[aria-label^='Message for']", "Keep scope narrow");
+    await click("Send message", composerForm());
+    await openTask(formatTask.title);
+    const taskOneReadsAfterLeave = sentTo("threads/get").filter(
+      (input) => input.devTaskId === plannedTask.id,
+    ).length;
+
+    heldSend.resolve({ ok: true });
+    await settle();
+
+    const taskOneReadsAfterSettle = sentTo("threads/get").filter(
+      (input) => input.devTaskId === plannedTask.id,
+    ).length;
+    expect(taskOneReadsAfterSettle).toBe(taskOneReadsAfterLeave);
+  });
 });
 
 describe("Watching a run", () => {
@@ -1773,6 +2630,74 @@ describe("What the agent did", () => {
     expect(thread().textContent).toContain("No changes");
     expect(control("Continue", thread())).toBeTruthy();
     expect(document.activeElement).toBe(composer());
+  });
+
+  it("does not attribute a prior plan's passed check to a revised approved plan", async () => {
+    const revisedPlan = {
+      ...approvedPlan,
+      id: "plan-2",
+      version: 2,
+      createdAt: "2026-04-06T00:05:00.000Z",
+    };
+    const revisedTask: DevTaskDetail = {
+      ...ran,
+      phase: "stopped",
+      activePlanVersion: 2,
+      approvedPlanVersion: 2,
+      plans: [approvedPlan, revisedPlan],
+      grants: [
+        {
+          planVersion: 2,
+          workspaceGeneration: 1,
+          operation: "workspace.write",
+          status: "granted",
+        } as DevTaskDetail["grants"][number],
+      ],
+      checks: [
+        {
+          ...sampleTaskDetail.checks[0]!,
+          status: "passed",
+          createdAt: "2026-04-06T00:04:30.000Z",
+        },
+      ],
+    };
+    serveTasks(revisedTask);
+    await open();
+
+    await press(
+      thread().querySelector('[aria-label="Plan"] button') as HTMLElement,
+      "revised plan",
+    );
+
+    expect(mark("Plan")!.querySelector('[aria-label="Passed"]')).toBeNull();
+  });
+
+  it("shows patch metadata when expanding a binary or rename edit with no hunks", async () => {
+    const binaryCandidate = {
+      ...sampleTaskDetail.activeCandidate!,
+      changedFiles: [
+        {
+          path: "assets/logo.png",
+          status: "modified" as const,
+          additions: 0,
+          deletions: 0,
+          patch:
+            "diff --git a/assets/logo.png b/assets/logo.png\nindex 1111111..2222222 100644\nBinary files a/assets/logo.png and b/assets/logo.png differ\n",
+        },
+      ],
+    };
+    serveTasks({
+      ...ran,
+      activeCandidate: binaryCandidate,
+      candidates: [binaryCandidate],
+    });
+    await open();
+
+    await click("assets/logo.png", thread());
+
+    expect(thread().textContent).toContain(
+      "Binary files a/assets/logo.png and b/assets/logo.png differ",
+    );
   });
 });
 

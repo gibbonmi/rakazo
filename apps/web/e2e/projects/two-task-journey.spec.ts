@@ -216,7 +216,6 @@ async function runBuiltInCheck(page: Page, expectedReceipts: number) {
     review(page).getByRole("button", { name: "Run patch-whitespace", exact: true }),
     "devWorkspace/checks/run",
   );
-  // The thread keeps every run; the strip beside the diff shows the latest.
   await expect(conversation(page).getByRole("img", { name: "Passed" })).toHaveCount(
     expectedReceipts,
   );

@@ -21,8 +21,7 @@ import { planBeforeStartOver } from "../plan-state";
 import { approvalGrants } from "../task/plan-approval";
 import { reviewRefusal, setRefusal } from "./task-refusals";
 
-/** The retry key of a send that has not landed, kept across a switch to another task and back. */
-const unsentContinues = new Map<string, string>();
+const pendingContinueNonces = new Map<string, string>();
 const pendingAcceptanceKeys = new Map<string, string>();
 
 const UNCERTAIN_DELIVERY_STATUSES = new Set([408, 429, 502, 503, 504]);
@@ -33,14 +32,16 @@ function shouldKeepAcceptanceKey(error: unknown): boolean {
 }
 
 export function clearTaskActionKeys(): void {
-  unsentContinues.clear();
+  pendingContinueNonces.clear();
   pendingAcceptanceKeys.clear();
 }
 
-/** One key per thing being retried, so a call that may have landed is not made twice. */
 function useRetryKeys() {
   const keys = useRef(new Map<string, string>());
   return {
+    peek(slot: string): string | undefined {
+      return keys.current.get(slot);
+    },
     obtain(slot: string, prefix: string): string {
       const key = keys.current.get(slot) ?? `${prefix}:${newClientId()}`;
       keys.current.set(slot, key);
@@ -59,7 +60,6 @@ type PlanEdit = {
   namedChecks: string[];
 };
 
-/** The task as it reads once `plan` is its current draft. */
 function withPlan(task: DevTaskDetail, plan: DevPlanRevision): DevTaskDetail {
   return {
     ...task,
@@ -69,7 +69,6 @@ function withPlan(task: DevTaskDetail, plan: DevPlanRevision): DevTaskDetail {
   };
 }
 
-/** One act for approve and continue. All it sends is read at the click, never after an await. */
 export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unknown>) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
@@ -79,12 +78,12 @@ export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unk
       let sending = false;
       setRefusal(taskId, null);
       try {
-        const task = resave
+        const active = resave
           ? withPlan(clicked, await client.devWorkspace.plans.save(resave))
           : clicked;
-        const planVersion = task.activePlanVersion;
-        const { workspaceGeneration } = task;
-        for (const grant of approvalGrants(task)) {
+        const planVersion = active.activePlanVersion;
+        const { workspaceGeneration } = active;
+        for (const grant of approvalGrants(active)) {
           await client.devWorkspace.plans.approve({
             taskId,
             planVersion,
@@ -94,22 +93,21 @@ export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unk
         }
         sending = true;
         const slot = `${taskId}:${planVersion}:${workspaceGeneration}`;
-        const clientNonce = unsentContinues.get(slot) ?? `continue:${newClientId()}`;
-        unsentContinues.set(slot, clientNonce);
+        const clientNonce = pendingContinueNonces.get(slot) ?? `continue:${newClientId()}`;
+        pendingContinueNonces.set(slot, clientNonce);
         const input = { planVersion };
         await client.threads.send({
           devTaskId: taskId,
-          expectedThreadId: task.threadId,
+          expectedThreadId: active.threadId,
           text: t`Plan v${input.planVersion} is approved. Continue implementing the approved plan.`,
           clientNonce,
         });
-        unsentContinues.delete(slot);
+        pendingContinueNonces.delete(slot);
       } catch (error) {
         const failed = sending ? t`Could not start implementation` : t`Could not approve plan`;
         setRefusal(taskId, errorText(error, failed));
         throw error;
       } finally {
-        // A call that failed part way still changed the task: read what is true now.
         await spaceChanged("projects", queryClient);
       }
       await afterSend();
@@ -118,12 +116,13 @@ export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unk
 
   function submission() {
     const plan = planBeforeStartOver(task);
+    const configured = new Set(task.project.checkCommands.map((check) => check.name));
     const resave = plan && {
       taskId: task.id,
       summary: plan.summary,
       planSteps: plan.planSteps,
       writeScope: plan.writeScope,
-      namedChecks: plan.namedChecks,
+      namedChecks: plan.namedChecks.filter((name) => configured.has(name)),
     };
     return { clicked: task, resave };
   }
@@ -142,7 +141,6 @@ export function useSavePlan(taskId: string, onSaved: () => void) {
   });
 }
 
-/** Runs named checks on the change, granting the run first where the plan's grant is missing. */
 export function useRunChecks(task: DevTaskDetail) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
@@ -155,6 +153,18 @@ export function useRunChecks(task: DevTaskDetail) {
         if (grant) await client.devWorkspace.plans.approve({ ...grant, taskId });
         for (const checkName of input.names) {
           const slot = `${candidateId}:${checkName}`;
+          const cached = keys.peek(slot);
+          if (
+            cached &&
+            input.checks.some(
+              (made) =>
+                made.operationKey === cached &&
+                made.status !== "queued" &&
+                made.status !== "running",
+            )
+          ) {
+            keys.release(slot);
+          }
           const operationKey = keys.obtain(slot, `check:${candidateId}:${checkName}`);
           await client.devWorkspace.checks.run({ taskId, candidateId, checkName, operationKey });
           keys.release(slot);
@@ -174,6 +184,7 @@ export function useRunChecks(task: DevTaskDetail) {
       taskId: task.id,
       candidateId,
       names,
+      checks: task.checks,
       grant: missing
         ? {
             ...missing,
@@ -195,7 +206,6 @@ export function useRunChecks(task: DevTaskDetail) {
 
 type LineComment = {
   draftKey: string;
-  /** The words as they stand in the box; the draft they came from holds exactly these. */
   text: string;
   taskId: string;
   candidateId: string;
@@ -206,7 +216,6 @@ type LineComment = {
   selectedText: string;
 };
 
-/** A comment on a changed line, which asks the agent to redo with it. */
 export function useLineComment(
   onSent: (draftKey: string) => void,
   afterSend: () => Promise<unknown>,

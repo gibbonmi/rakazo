@@ -175,6 +175,20 @@ export function keepComposerRetryNonce(
 
 let sendingWork = false;
 let attachmentWork = false;
+const activeSends = new Set<symbol>();
+let clearCount = 0;
+
+export function trackComposerSend(): () => void {
+  const token = Symbol();
+  activeSends.add(token);
+  return () => {
+    activeSends.delete(token);
+  };
+}
+
+export function composerDraftClearCount(): number {
+  return clearCount;
+}
 
 /**
  * The shell reports work a reload would lose: a send (typed or spoken) until the server answers,
@@ -192,7 +206,9 @@ export function composerHoldsUnsavedWork(): boolean {
 
 /** A refused build can still save a draft locally while a send waits for its answer. */
 export function composerBlocksRequiredReload(): boolean {
-  return pendingSubmissions.size > 0 || sendingWork || unsavedDrafts.size > 0;
+  return (
+    pendingSubmissions.size > 0 || activeSends.size > 0 || sendingWork || unsavedDrafts.size > 0
+  );
 }
 
 /** Unsaved composer work, or saved text in any composer that has not been sent. */
@@ -273,9 +289,11 @@ function forgetChat(chat: string) {
 }
 
 export function clearComposerDrafts(): void {
+  clearCount += 1;
   recording = undefined;
   deletedChats.clear();
   pendingSubmissions.clear();
+  activeSends.clear();
   unsavedDrafts.clear();
   try {
     const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));

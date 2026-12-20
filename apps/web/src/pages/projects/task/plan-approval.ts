@@ -1,7 +1,6 @@
 import type { DevTaskDetail } from "@rakazo/contracts";
 import { hasActiveGrant, latestPlanRevision, planApprovalKey } from "../plan-state";
 
-/** The grants approving the current plan still needs, each with the key that makes a retry safe. */
 export function approvalGrants(task: DevTaskDetail) {
   const plan = latestPlanRevision(task);
   if (!plan) return [];
@@ -11,8 +10,7 @@ export function approvalGrants(task: DevTaskDetail) {
   return operations
     .filter((operation) => !hasActiveGrant(task, plan, operation))
     .map((operation) => {
-      // The server refuses a key whose grant it withdrew, so each withdrawal needs a new one.
-      const withdrawn = task.grants.filter(
+      const invalidatedGrantCount = task.grants.filter(
         (grant) =>
           grant.planVersion === plan.version &&
           grant.workspaceGeneration === task.workspaceGeneration &&
@@ -20,6 +18,9 @@ export function approvalGrants(task: DevTaskDetail) {
           grant.status === "invalidated",
       ).length;
       const key = planApprovalKey(plan.version, task.workspaceGeneration, operation);
-      return { operation, operationKey: withdrawn ? `${key}:${withdrawn}` : key };
+      return {
+        operation,
+        operationKey: invalidatedGrantCount ? `${key}:${invalidatedGrantCount}` : key,
+      };
     });
 }

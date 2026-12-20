@@ -4,7 +4,7 @@ import { cn } from "@rakazo/ui-web";
 import { MessageSquarePlus } from "lucide-react";
 import type { ReactNode } from "react";
 import { Fragment } from "react";
-import { diffHunks } from "./diff-hunks";
+import { diffHunks, diffNotes } from "./diff-hunks";
 
 const SIGN = { add: "+", del: "−", context: " " } as const;
 const TINT = { add: "bg-success/10", del: "bg-destructive/10", context: "" } as const;
@@ -15,14 +15,27 @@ export function DiffLines({
   below,
 }: {
   file: DevCandidateFile;
-  /** Present where a line can be commented on. */
-  onLine?: (line: DevDiffLine) => void;
+  onLine?: (line: DevDiffLine, trigger: HTMLButtonElement) => void;
   below?: (line: DevDiffLine) => ReactNode;
 }) {
   const { t } = useLingui();
+  const hunks = diffHunks(file.patch);
+  if (hunks.length === 0) {
+    const notes = diffNotes(file.patch);
+    if (notes.length === 0) return null;
+    return (
+      <div className="px-3 py-1.5 font-mono text-caption leading-5 text-muted-foreground">
+        {notes.map((line, index) => (
+          <div key={`${index}:${line}`} className="break-all whitespace-pre-wrap">
+            {line}
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="font-mono text-caption">
-      {diffHunks(file.patch).map((hunk, index) => (
+      {hunks.map((hunk, index) => (
         <div key={hunk.header}>
           {index > 0 ? (
             <div className="bg-muted px-3 py-0.5 text-muted-foreground">{hunk.header}</div>
@@ -61,8 +74,11 @@ export function DiffLines({
                   <button
                     type="button"
                     title={t`Comment`}
-                    onClick={() => onLine(line)}
-                    className={cn(row, "group/line hover:bg-accent focus-visible:bg-accent")}
+                    onClick={(event) => onLine(line, event.currentTarget)}
+                    className={cn(
+                      row,
+                      "group/line outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    )}
                   >
                     {cells}
                   </button>

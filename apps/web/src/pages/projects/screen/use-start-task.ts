@@ -1,5 +1,4 @@
 import { useLingui } from "@lingui/react/macro";
-import type { DevTaskDetail } from "@rakazo/contracts";
 import { devWorkspaceRpc } from "@rakazo/contracts";
 import { credentialForModel, modelDefaultThinkingLevel, modelThinkingLevels } from "@rakazo/core";
 import { localizeModelEntry } from "@rakazo/i18n/model-provider";
@@ -32,11 +31,9 @@ export const openProject = (client: RpcClient, repository: RailRepository) =>
 export function useStartTask({
   repository,
   lastUsedBotId,
-  onStarted,
 }: {
   repository: RailRepository;
   lastUsedBotId: string | null;
-  onStarted: (task: DevTaskDetail) => void;
 }) {
   const { t } = useLingui();
   const queries = useSpaceQueries();
@@ -50,11 +47,17 @@ export function useStartTask({
   const [modelKey, setModelKey] = useState("");
   const [thinking, setThinking] = useState("");
 
-  const clearIfSent = useCallback(
-    (sent: string) => setText((current) => (current === sent ? "" : current)),
-    [],
-  );
-  const submission = useSubmission(draftKey, clearIfSent);
+  const clearIfSent = useCallback((sent: string) => {
+    setText((current) => (current === sent ? "" : current));
+    setModelKey("");
+    setThinking("");
+  }, []);
+  const submission = useSubmission({
+    repositoryKey: repository.key,
+    draftKey,
+    text,
+    onAccepted: clearIfSent,
+  });
 
   const bots = (botsQuery.data ?? []).filter((bot) => !bot.archivedAt);
   const bot =
@@ -87,11 +90,11 @@ export function useStartTask({
     save: (sent: Sent, client) =>
       submission.submit(
         sent,
-        async (key) => {
+        async (clientNonce) => {
           const picked = sent.model ? parseModelOptionKey(sent.model) : null;
           const projectId = repository.projectId ?? (await openProject(client, repository)).id;
           return client.devWorkspace.tasks.create({
-            clientNonce: key,
+            clientNonce,
             projectId,
             botId: sent.botId,
             title: taskTitle(sent.text),
@@ -100,14 +103,9 @@ export function useStartTask({
             ...(sent.thinking ? { thinkingLevel: sent.thinking } : {}),
           });
         },
+        [queries.devWorkspace.projects.list.key(), queries.devWorkspace.tasks.list.key()],
         (error) => errorText(error, t`Could not create task`),
       ),
-    stale: [queries.devWorkspace.projects.list.key(), queries.devWorkspace.tasks.list.key()],
-    onSaved: (created) => {
-      setModelKey("");
-      setThinking("");
-      onStarted(created);
-    },
   });
   const over = Math.max(0, text.trim().length - PROMPT_LIMIT);
 
@@ -116,15 +114,13 @@ export function useStartTask({
     setText: (next: string) => {
       writeComposerDraft(draftKey, next);
       setText(next);
+      if (next !== text) submission.dismissRefusal(text);
     },
     pending: submission.sending,
     over,
-    refused:
-      submission.last?.outcome.state === "refused" && submission.last.sent.text === text
-        ? submission.last.outcome.reason
-        : null,
+    refused: submission.refused,
     send: () => {
-      if (!bot) return;
+      if (!bot || submission.sending) return;
       save.run({ text, botId: bot.id, model: model?.key ?? null, thinking: thinkingLevel });
     },
     bots,

@@ -48,6 +48,7 @@ export function useTaskThread(task: DevTaskDetail, onTaskUpdated: () => void) {
   const reload = useCallback(
     async (signal?: AbortSignal) => {
       const effectiveSignal = signal ?? activeControllerRef.current?.signal;
+      if (effectiveSignal?.aborted) return null;
       try {
         const next = await queries.threads.get.call(
           { devTaskId: task.id },
@@ -80,7 +81,6 @@ export function useTaskThread(task: DevTaskDetail, onTaskUpdated: () => void) {
       loadInitial: () => reload(controller.signal),
       loadHead: () =>
         queries.threads.head.call({ devTaskId: task.id }, { signal: controller.signal }),
-      // A reconnect may have missed the run's end, which the task's own reads do not hear.
       refresh: () => {
         onTaskUpdated();
         return reload(controller.signal);
@@ -106,9 +106,6 @@ export function useTaskThread(task: DevTaskDetail, onTaskUpdated: () => void) {
     });
     return () => {
       controller.abort();
-      if (activeControllerRef.current === controller) {
-        activeControllerRef.current = null;
-      }
     };
   }, [task.id, queries, reload, onTaskUpdated]);
 
@@ -181,7 +178,6 @@ export function useTaskThread(task: DevTaskDetail, onTaskUpdated: () => void) {
     snapshot,
     loading,
     loadError,
-    /** When the stream last delivered anything, or 0 before it has. */
     heardAt,
     draft,
     setDraft: (text: string) => {

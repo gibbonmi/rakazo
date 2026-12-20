@@ -19,7 +19,7 @@ import { Notice } from "../../../components/Notice";
 import { useSave, useSpaceQueries } from "../../../lib/query/query";
 import { errorText } from "../../../lib/query/user-error";
 import { FirstRun } from "../first-run/FirstRun";
-import { draftKeyOf, useSendsInFlight } from "../first-run/submission";
+import { useTaskStarted } from "../first-run/submission";
 import { ProjectPreferences } from "../rail/ProjectPreferences";
 import { ProjectsRail } from "../rail/ProjectsRail";
 import type { RailRepository } from "../rail/rail-model";
@@ -120,7 +120,6 @@ export function ProjectsScreen() {
     if (fallback) move(fallback, { by: "default" });
   }, [fallback, move]);
   const target = taskId ? undefined : here;
-  const inFlight = useSendsInFlight();
   const preferencesProject = projects.find((item) => item.id === preferencesProjectId);
 
   const lastMade = tasks.reduce<DevTaskSummary | null>(
@@ -129,19 +128,32 @@ export function ProjectsScreen() {
   );
 
   function started(created: DevTaskDetail, repositoryKey: string) {
+    if (created.project.id === created.projectId) {
+      const projectsKey = queries.devWorkspace.projects.list.queryKey({ input: {} });
+      queryClient.setQueryData<DevProject[]>(projectsKey, (current) =>
+        addFirst(current, created.project),
+      );
+    }
     const listKey = queries.devWorkspace.tasks.list.queryKey({ input: {} });
     queryClient.setQueryData<DevTaskSummary[]>(listKey, (current) =>
       addFirst(current, taskDetailToSummary(created)),
     );
     const detailKey = queries.devWorkspace.tasks.get.queryKey({ input: { taskId: created.id } });
     queryClient.setQueryData<DevTaskDetail>(detailKey, created);
-    setActivePane("chat");
     const startedIn = { repositoryKey, taskId: null };
-    move(
-      { ...startedIn, projectId: created.projectId, taskId: created.id },
-      { by: "request", startedIn },
-    );
+    if (
+      move(
+        { ...startedIn, projectId: created.projectId, taskId: created.id },
+        { by: "request", startedIn },
+      )
+    ) {
+      setActivePane("chat");
+    }
   }
+
+  useTaskStarted(({ created, repositoryKey }) => {
+    started(created, repositoryKey);
+  });
 
   function showComposer(repository: RailRepository) {
     setActivePane("chat");
@@ -209,20 +221,15 @@ export function ProjectsScreen() {
     }
     if (!taskId) {
       if (!target) return <NoRepository />;
-      const sending = repositories.filter(
-        (item) => item.key !== target.key && inFlight.has(draftKeyOf(item.key)),
-      );
-      return [target, ...sending].map((repository) => (
+      return (
         <FirstRun
-          key={repository.key}
-          repository={repository}
-          hiddenToKeepSend={repository.key !== target.key}
+          key={target.key}
+          repository={target}
           focusRequested={focusRequested}
           onFocused={() => setFocusRequested(false)}
           lastUsedBotId={lastMade?.botId ?? null}
-          onStarted={(created) => started(created, repository.key)}
         />
-      ));
+      );
     }
     if (detailQuery.error) {
       return (
@@ -232,10 +239,14 @@ export function ProjectsScreen() {
       );
     }
     if (!detail) return <Loading />;
+    const repositoryLabel =
+      repositories.find((item) => item.projectId === detail.projectId)?.label ??
+      detail.project.name;
     return (
       <TaskPanes
         key={`${detail.id}:${detail.threadId}`}
         task={detail}
+        repositoryLabel={repositoryLabel}
         activePane={pane}
         onTaskUpdated={data.refresh}
         onShowThread={() => setActivePane("chat")}

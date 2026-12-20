@@ -11,7 +11,6 @@ export function CheckStrip({
   pending,
 }: {
   lines: readonly CheckLine[];
-  /** Absent while nothing can be run. */
   onRun: ((name: string) => void) | undefined;
   pending: boolean;
 }) {
@@ -31,7 +30,7 @@ export function CheckStrip({
           />
         ) : null;
         return run ? (
-          <CheckRow key={`${name}:${run.status}`} run={run} action={action} />
+          <CheckRow key={name} run={run} action={action} />
         ) : (
           <div key={name} className="flex items-center gap-1">
             <span className="flex min-w-0 flex-1 items-center gap-1 px-2.5 py-1 text-body-sm">

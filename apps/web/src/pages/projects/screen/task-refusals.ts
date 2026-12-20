@@ -1,10 +1,8 @@
 import { useSyncExternalStore } from "react";
 
-/** Why the last thing asked of each task was refused. It outlives the screen that asked. */
 const refusals = new Map<string, string>();
 const listeners = new Set<() => void>();
 
-/** A refusal about the change is shown with the change, not in the thread. */
 export function reviewRefusal(taskId: string): string {
   return `review:${taskId}`;
 }

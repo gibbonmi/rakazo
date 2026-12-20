@@ -30,7 +30,6 @@ export function TaskComposer({
   footer: ReactNode;
   error: string | null;
   inputRef: Ref<HTMLTextAreaElement>;
-  /** Present while the agent has the turn: Stop takes Send's place until there are words to send. */
   stop?: { run: () => void; pending: boolean };
 }) {
   const { t } = useLingui();
@@ -88,7 +87,7 @@ export function TaskComposer({
         ) : null}
       </div>
       {error ? (
-        <FieldError id={errorId} className="px-1 text-body-sm">
+        <FieldError id={errorId} role="status" className="px-1 text-body-sm">
           {error}
         </FieldError>
       ) : null}

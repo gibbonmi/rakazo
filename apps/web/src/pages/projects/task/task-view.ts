@@ -13,8 +13,8 @@ import {
 import type { TaskPhase } from "../task-phase";
 import { phaseOf, TASK_PHASE_TURN } from "../task-phase";
 
-/** What the agent may do without asking. Both lists empty means it can only read. */
-export type Permission = { paths: string[]; commands: string[] };
+type PermissionCommand = { name: string; command: string };
+export type Permission = { paths: string[]; commands: PermissionCommand[] };
 
 const SAFE_BRANCH_TOKEN = /^[A-Za-z0-9._/][A-Za-z0-9._/-]*$/;
 
@@ -94,7 +94,6 @@ type NextStep =
   | "copy"
   | "undo";
 
-/** What the task's phase lets the screen offer. */
 export type TaskView = {
   phase: TaskPhase;
   turn: (typeof TASK_PHASE_TURN)[TaskPhase];
@@ -127,7 +126,6 @@ export function commandLine(check: ProjectCheckCommand): string {
   return argv.join(" ");
 }
 
-/** One check the plan names, with its latest run on the change as it stands. */
 export type CheckLine = { name: string; summary: string; run: DevTaskCheck | null };
 
 export function checkLines(task: DevTaskDetail): CheckLine[] {
@@ -140,7 +138,6 @@ export function checkLines(task: DevTaskDetail): CheckLine[] {
         (made) =>
           made.checkName === name &&
           made.candidateId === task.activeCandidate?.id &&
-          // A run from before this plan says nothing about it; the server reads it the same way.
           Date.parse(made.createdAt) >= Date.parse(plan.createdAt),
       )
       .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
@@ -150,7 +147,6 @@ export function checkLines(task: DevTaskDetail): CheckLine[] {
   });
 }
 
-/** Whether the person can run a check now: the server refuses one in any other state. */
 export function mayRunChecks(task: DevTaskDetail, view: TaskView): boolean {
   const { driftDetected, interrupted } = task.reconciliation;
   return (
@@ -162,7 +158,6 @@ export function mayRunChecks(task: DevTaskDetail, view: TaskView): boolean {
   );
 }
 
-/** Whether there is a plan or a change to show beside the thread, or files to recover. */
 export function hasReview(task: DevTaskDetail): boolean {
   const { driftDetected, interrupted } = task.reconciliation;
   return (
@@ -184,7 +179,7 @@ function permissionOf(task: DevTaskDetail): Permission {
     commands: hasActiveGrant(task, plan, "workspace.check")
       ? plan.namedChecks.map((name) => {
           const configured = task.project.checkCommands.find((check) => check.name === name);
-          return configured ? commandLine(configured) : name;
+          return { name, command: configured ? commandLine(configured) : name };
         })
       : [],
   };

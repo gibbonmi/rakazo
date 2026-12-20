@@ -4,7 +4,6 @@ import { sampleTaskDetail } from "../../../e2e/fixtures/projects-fixtures";
 import { phaseOf } from "./task-phase";
 
 const { phase: _phase, ...older } = sampleTaskDetail;
-// A server one release older sends a task without its phase.
 const task = (over: Partial<DevTaskDetail>) => ({ ...older, ...over }) as DevTaskDetail;
 
 describe("phaseOf without a phase from the server", () => {

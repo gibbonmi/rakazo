@@ -213,13 +213,11 @@ export function TaskTimeline({
     end.current?.scrollIntoView({ block: "end" });
   }, [items.length]);
 
-  // The button leaves with the draft, so the cursor goes to where the person can steer.
   const approve = () => {
     approval.run();
     composer.current?.focus();
   };
   const stoppedEmpty = view.phase === "stopped" && task.activeCandidate === null;
-  // A run that left nothing to look at leaves only words to add.
   useEffect(() => {
     if (stoppedEmpty && document.activeElement === document.body) composer.current?.focus();
   }, [stoppedEmpty, composer]);

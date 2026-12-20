@@ -23,7 +23,6 @@ const SETUP_TEXT: Record<SetupState, string> = {
 for (const theme of ["dark", "light"] as const) {
   test(`pictures every Projects state in ${theme}`, async ({ page }, testInfo) => {
     test.setTimeout(240_000);
-    // A live screen counts seconds, and two pictures of one state must be the same picture.
     await page.clock.setFixedTime(Date.parse(now) + 5 * 60_000);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));

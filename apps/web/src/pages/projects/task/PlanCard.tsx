@@ -23,8 +23,7 @@ function ChipRow({ label, children }: { label: ReactNode; children: ReactNode })
   );
 }
 
-/** For the tick only; the server decides what may be written. */
-function touches(rule: string, path: string): boolean {
+function matchesScopeHint(rule: string, path: string): boolean {
   const base = rule.replace(/^\.\//, "").replace(/\/?\**$/, "");
   return base === "" || base === "." || path === base || path.startsWith(`${base}/`);
 }
@@ -47,7 +46,7 @@ function PlanBody({
     return { name, command: check ? commandLine(check) : name, run };
   });
   const written = (rule: string) =>
-    candidate?.changedFiles.some((file) => touches(rule, file.path));
+    candidate?.changedFiles.some((file) => matchesScopeHint(rule, file.path));
   return (
     <div className="space-y-3">
       <p className="text-body-sm break-words">{plan.summary}</p>
@@ -88,10 +87,6 @@ function PlanBody({
   );
 }
 
-/**
- * The plan as the thing it permits: its steps, the paths it may edit and the commands it may run.
- * A draft asks for one yes; an approved plan folds to a row.
- */
 export function PlanCard({
   task,
   item,
@@ -100,7 +95,6 @@ export function PlanCard({
 }: {
   task: DevTaskDetail;
   item: PlanItem;
-  /** Offered while the draft waits on the person; `primary` when approving is the next move. */
   approve: { run: () => void; pending: boolean; primary: boolean } | null;
   editable: boolean;
 }) {
@@ -109,7 +103,6 @@ export function PlanCard({
   const [open, setOpen] = useState(false);
   const pencil = useRef<HTMLButtonElement>(null);
   const wasEditing = useRef(false);
-  // Closing the form hands the cursor back to the control that opened it.
   useEffect(() => {
     if (wasEditing.current && !editing) pencil.current?.focus();
     wasEditing.current = editing;
