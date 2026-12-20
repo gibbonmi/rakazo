@@ -34,7 +34,7 @@ export function CheckRow({ run }: { run: DevTaskCheck }) {
         </code>
         <span className="ms-auto flex shrink-0 items-center gap-2 font-mono text-caption">
           {exitCode ? (
-            <Badge variant="destructive">
+            <Badge variant="outline" className="border-destructive/40 text-destructive">
               <Trans>exit {exitCode}</Trans>
             </Badge>
           ) : null}
