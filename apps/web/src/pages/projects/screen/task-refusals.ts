@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
 
-/** Why the last thing asked of each task was refused. It outlives the screen that asked. */
 const refusals = new Map<string, string>();
 const listeners = new Set<() => void>();
 

@@ -3,7 +3,6 @@ import { Lock, Pencil, Play } from "lucide-react";
 import { Chip } from "./Chip";
 import type { Permission } from "./task-view";
 
-/** What the agent may do without asking: a lock while it can only read, else paths and commands. */
 export function PermissionStrip({ permission }: { permission: Permission }) {
   const { t } = useLingui();
   const { paths, commands } = permission;

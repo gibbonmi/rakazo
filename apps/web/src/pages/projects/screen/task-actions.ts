@@ -21,7 +21,6 @@ import { planBeforeStartOver } from "../plan-state";
 import { approvalGrants } from "../task/plan-approval";
 import { reviewRefusal, setRefusal } from "./task-refusals";
 
-/** The retry key of a send that has not landed, kept across a switch to another task and back. */
 const unsentContinues = new Map<string, string>();
 
 /** One key per thing being retried, so a call that may have landed is not made twice. */
@@ -56,7 +55,6 @@ function withPlan(task: DevTaskDetail, plan: DevPlanRevision): DevTaskDetail {
   };
 }
 
-/** One act for approve and continue. All it sends is read at the click, never after an await. */
 export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unknown>) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
@@ -96,7 +94,6 @@ export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unk
         setRefusal(taskId, errorText(error, failed));
         throw error;
       } finally {
-        // A call that failed part way still changed the task: read what is true now.
         await spaceChanged("projects", queryClient);
       }
       await afterSend();

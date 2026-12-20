@@ -876,7 +876,6 @@ describePostgres(
       expect(byName("edit:workspace_write_file:e-write")).toMatchObject({ ok: true });
       expect(JSON.stringify(byName("edit:workspace_write_file:e-oob"))).toContain("write scope");
 
-      // Phase 4: After Start over (reset_to_base), the prompt conveys the prior plan as draft, not approved.
       const resetTask = await ownerClient.devWorkspace.workspace.recover({
         taskId: task.id,
         action: "reset_to_base",

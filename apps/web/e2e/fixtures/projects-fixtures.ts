@@ -305,7 +305,6 @@ export function summaryOf(task: DevTaskDetail): DevTaskSummary {
   return summary;
 }
 
-/** Minutes after the task began, so a timeline shows its rows in the order they happened. */
 const after = (minutes: number) => new Date(Date.parse(now) + minutes * 60_000).toISOString();
 
 const draftPlan = { ...sampleTaskDetail.plans[0]!, createdAt: after(1.5) };

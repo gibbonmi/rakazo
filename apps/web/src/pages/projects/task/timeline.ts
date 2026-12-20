@@ -19,7 +19,6 @@ type Block<Kind extends MessageBlock["kind"]> = Extract<MessageBlock, { kind: Ki
 
 type SaidBlock = Block<"text" | "progress" | "thinking" | "subagent" | "ask" | "tool_question">;
 
-/** One row of the thread, in time order. Nothing in the thread renders from the raw snapshot. */
 export type TimelineItem = { key: string; at: string } & (
   | { kind: "message"; message: ThreadMessage; block: SaidBlock; live: boolean }
   | {
@@ -31,13 +30,11 @@ export type TimelineItem = { key: string; at: string } & (
   | {
       kind: "plan";
       plan: DevPlanRevision;
-      /** Numbered only once the plan has been revised. */
       revision: number | null;
       standing: "draft" | "approved";
     }
   | { kind: "edit"; file: DevCandidateFile }
   | { kind: "check"; run: DevTaskCheck }
-  /** The agent has the turn; `since` is when anything last arrived. */
   | { kind: "tail"; since: number }
 );
 
@@ -92,7 +89,6 @@ function planItems(task: DevTaskDetail): TimelineItem[] {
   return [planItem(plan, approved)];
 }
 
-/** A candidate holds the whole change so far, so an edit is what differs from the one before. */
 function editItems(task: DevTaskDetail): TimelineItem[] {
   const written = new Map<string, string>();
   return task.candidates
@@ -113,7 +109,6 @@ function checkItems(task: DevTaskDetail): TimelineItem[] {
   return task.checks
     .filter((run) => run.workspaceGeneration === task.workspaceGeneration)
     .map((run) => ({
-      // A row that fails must mount afresh to arrive open.
       key: `check:${run.id}:${run.status}`,
       at: run.startedAt ?? run.createdAt,
       kind: "check",
@@ -121,7 +116,6 @@ function checkItems(task: DevTaskDetail): TimelineItem[] {
     }));
 }
 
-/** When anything last arrived about the task: what a quiet spell is counted from. */
 export function lastEventAt(
   task: DevTaskDetail,
   snapshot: ThreadSnapshot | null,
@@ -142,7 +136,6 @@ export function timelineItems(
   snapshot: ThreadSnapshot | null,
   quietSince: number | null,
 ): TimelineItem[] {
-  // A stable sort keeps what was said ahead of what it led to when both carry one instant.
   const items = [
     ...saidItems(snapshot),
     ...planItems(task),

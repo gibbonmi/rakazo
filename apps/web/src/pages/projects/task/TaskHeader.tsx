@@ -7,7 +7,6 @@ import { PermissionStrip } from "./PermissionStrip";
 import { TurnMark } from "./TurnMark";
 import type { TaskView } from "./task-view";
 
-/** The rail row's mark, with a word only where the mark alone leaves the person guessing. */
 function PhaseMark({ view, quietSince }: { view: TaskView; quietSince: number | null }) {
   const { t } = useLingui();
   if (view.turn === "closed") {
@@ -35,7 +34,6 @@ export function TaskHeader({
 }: {
   task: DevTaskDetail;
   view: TaskView;
-  /** Set while the agent has the turn. */
   quietSince: number | null;
 }) {
   return (

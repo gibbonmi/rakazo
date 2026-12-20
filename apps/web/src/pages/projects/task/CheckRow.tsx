@@ -9,7 +9,6 @@ import { CheckMark } from "./CheckMark";
 function duration(run: DevTaskCheck): string | null {
   if (!run.startedAt || !run.finishedAt) return null;
   const elapsed = Date.parse(run.finishedAt) - Date.parse(run.startedAt);
-  // Under a second says nothing about whether a check is slow or stuck.
   return elapsed < 1000 ? null : formatCompactDuration(elapsed);
 }
 
@@ -35,7 +34,6 @@ export function CheckRow({
         <CollapsibleTrigger
           disabled={!output}
           render={
-            // A check with nothing to open yet is still live, so it keeps its full ink.
             <Button
               type="button"
               variant="ghost"
