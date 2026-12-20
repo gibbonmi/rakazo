@@ -16,6 +16,7 @@ import {
   returnHelperOutcome,
   runDevTaskCheck,
   SpaceMemoryProviderResolver,
+  saveDevPlanRevision,
 } from "@rakazo/adapters";
 import type { Actor, DevRecoveryAction, DevTaskPhase } from "@rakazo/contracts";
 import { RunStatus } from "@rakazo/contracts";
@@ -46,7 +47,7 @@ import { createRouter } from "../router.js";
 const databaseUrl = process.env.DATABASE_URL;
 const describePostgres = process.env.VERIFY_DATABASE && databaseUrl ? describe : describe.skip;
 const LOCAL_CHECK_IMAGE = "rakazo/computer:local";
-const NO_NODE_IMAGE = "alpine:3.24";
+const LINT_IMAGE = "rakazo/projects-checks:local";
 
 function hasLocalDockerImage(image: string): boolean {
   try {
@@ -853,16 +854,21 @@ describePostgres(
     });
 
     it("names a verified task whose check fails on a second run check_failed", async (test) => {
-      if (!hasLocalDockerImage(LOCAL_CHECK_IMAGE) || !hasLocalDockerImage(NO_NODE_IMAGE))
-        test.skip();
-      const { taskId, candidate, check, ownerActor, expectPhase } = await seedChangedTask({
-        workspaceCheckImage: LOCAL_CHECK_IMAGE,
+      if (!hasLocalDockerImage(LOCAL_CHECK_IMAGE) || !hasLocalDockerImage(LINT_IMAGE)) test.skip();
+      const { taskId, edit, check, ownerActor, expectPhase } = await seedChangedTask({
+        workspaceCheckImage: LINT_IMAGE,
       });
+      const candidate = await edit(
+        taskId,
+        1,
+        'import { execFileSync } from "node:child_process";\nimport { test } from "node:test";\ntest("requires biome", () => {\n  execFileSync("biome", ["--version"]);\n});\n',
+        "formatter.test.mjs",
+      );
       expect((await check(taskId, candidate.id)).status).toBe("passed");
       expect((await check(taskId, candidate.id, "test")).status).toBe("passed");
       await expectPhase(taskId, "verified");
-      const withoutNode = makeClient(ownerActor, { workspaceCheckImage: NO_NODE_IMAGE });
-      const rerun = await withoutNode.devWorkspace.checks.run({
+      const withoutBiome = makeClient(ownerActor, { workspaceCheckImage: LOCAL_CHECK_IMAGE });
+      const rerun = await withoutBiome.devWorkspace.checks.run({
         taskId,
         candidateId: candidate.id,
         checkName: "test",
@@ -1285,6 +1291,102 @@ describePostgres(
         latestCheckStatus: "interrupted",
       });
       await expectPhase(taskId, "check_interrupted");
+    });
+
+    it("settles a check an earlier writer left running when the next writer takes the task, and says so", async () => {
+      const { taskId, candidate, client, project, recordCheck, check } = await seedChangedTask();
+      await recordCheck(taskId, candidate.id, "patch-whitespace", "running");
+
+      const whenTold: { phase?: string; latestCheckStatus?: string | null }[] = [];
+      const changes = vi.spyOn(events, "publishSpaceChange").mockImplementation(async () => {
+        const [listed] = await client.devWorkspace.tasks.list({ projectId: project.id });
+        whenTold.push({ phase: listed?.phase, latestCheckStatus: listed?.latestCheckStatus });
+      });
+      try {
+        await check(taskId, candidate.id);
+      } finally {
+        changes.mockRestore();
+      }
+      expect(whenTold).toEqual([
+        { phase: "check_interrupted", latestCheckStatus: "interrupted" },
+        { phase: "checking", latestCheckStatus: "running" },
+        { phase: "changed", latestCheckStatus: "passed" },
+      ]);
+    });
+
+    it("settles a check an earlier writer left running on a refused ignored edit, and says so", async () => {
+      const { taskId, candidate, client, project, recordCheck, edit } = await seedChangedTask();
+      const staleCheck = await recordCheck(taskId, candidate.id, "test", "running");
+
+      const whenTold: { phase?: string; latestCheckStatus?: string | null }[] = [];
+      const changes = vi.spyOn(events, "publishSpaceChange").mockImplementation(async () => {
+        const [listed] = await client.devWorkspace.tasks.list({ projectId: project.id });
+        whenTold.push({ phase: listed?.phase, latestCheckStatus: listed?.latestCheckStatus });
+      });
+      try {
+        await expect(edit(taskId, 1, "x\n", "ignored.log")).rejects.toThrow(/ignored by Git/i);
+      } finally {
+        changes.mockRestore();
+      }
+      expect(whenTold).toEqual([{ phase: "check_interrupted", latestCheckStatus: "interrupted" }]);
+      const row = await runAsSystem("read check status after ignored edit", () =>
+        system.devTaskCheck.findUniqueOrThrow({ where: { id: staleCheck.id } }),
+      );
+      expect(row.status).toBe("interrupted");
+    });
+
+    it("does not interrupt a live check when a writer loses its lease before repairing", async () => {
+      const { taskId, candidate, ownerActor, recordCheck } = await seedChangedTask();
+      const liveCheck = await recordCheck(taskId, candidate.id, "test", "running");
+      const leaseKey = `dev-task-writer:${taskId}`;
+      let revoked = false;
+      const prismaWithStaleLease = new Proxy(db.prisma, {
+        get(target, prop, receiver) {
+          if (prop === "devTaskCheck") {
+            const model = Reflect.get(target, prop, receiver);
+            return new Proxy(model, {
+              get(modelTarget, modelProp, modelReceiver) {
+                if (modelProp === "findMany" && !revoked) {
+                  return async (...args: Parameters<typeof model.findMany>) => {
+                    revoked = true;
+                    await runAsSystem(
+                      "revoke writer lease before the repair transaction",
+                      () => system.$executeRaw`DELETE FROM "leases" WHERE "key" = ${leaseKey}`,
+                    );
+                    return model.findMany(...args);
+                  };
+                }
+                return Reflect.get(modelTarget, modelProp, modelReceiver);
+              },
+            });
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+      await expect(
+        runAsTenant(ownerActor, () =>
+          saveDevPlanRevision(
+            {
+              prisma: prismaWithStaleLease,
+              events,
+              config: { authorizedRoots: [rootsDir], stateDir },
+            },
+            ownerActor,
+            {
+              taskId,
+              summary: "Late plan change",
+              planSteps: [{ id: "s1", title: "Should fail lease fence" }],
+              writeScope: ["src/"],
+              namedChecks: ["patch-whitespace"],
+            },
+          ),
+        ),
+      ).rejects.toThrow(/lease expired/i);
+      expect(revoked).toBe(true);
+      const row = await runAsSystem("read check status after fenced repair", () =>
+        system.devTaskCheck.findUniqueOrThrow({ where: { id: liveCheck.id } }),
+      );
+      expect(row.status).toBe("running");
     });
 
     it("hands the turn to the same side as the task chat for every mix of runs", async () => {
