@@ -21,6 +21,44 @@ export const DevExecutorKindSchema = z.enum(DEV_EXECUTOR_KINDS);
 const DEV_PLAN_STATUSES = ["draft", "approved", "superseded", "invalidated"] as const;
 export const DevPlanStatusSchema = z.enum(DEV_PLAN_STATUSES);
 
+const DEV_TASK_PHASES = [
+  "new",
+  "planning",
+  "plan_ready",
+  "working",
+  "asking",
+  "stopped",
+  "changed",
+  "checking",
+  "check_failed",
+  "check_interrupted",
+  "verified",
+  "failed",
+  "interrupted",
+  "drifted",
+  "archived",
+] as const;
+export const DevTaskPhaseSchema = z.enum(DEV_TASK_PHASES);
+export type DevTaskPhase = z.infer<typeof DevTaskPhaseSchema>;
+
+export const DEV_TASK_PHASE_TURN = {
+  new: "you",
+  planning: "agent",
+  plan_ready: "you",
+  working: "agent",
+  asking: "you",
+  stopped: "you",
+  changed: "you",
+  checking: "agent",
+  check_failed: "you",
+  check_interrupted: "you",
+  verified: "you",
+  failed: "you",
+  interrupted: "you",
+  drifted: "you",
+  archived: "closed",
+} as const satisfies Record<DevTaskPhase, "agent" | "you" | "closed">;
+
 const DEV_GRANT_STATUSES = ["granted", "consumed", "invalidated"] as const;
 export const DevGrantStatusSchema = z.enum(DEV_GRANT_STATUSES);
 
@@ -246,6 +284,7 @@ export const DevTaskSummarySchema = z.object({
   interruptionReason: z.string().nullable(),
   hasPendingApproval: z.boolean(),
   latestCheckStatus: DevCheckStatusSchema.nullable(),
+  phase: DevTaskPhaseSchema,
   changedFileCount: z.number().int().nonnegative(),
   acceptedRef: z.string().nullable().default(null),
   archivedAt: z.string().nullable(),

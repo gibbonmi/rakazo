@@ -25,6 +25,7 @@ export {
   mapPlanRevision,
   workspaceStateDir,
 } from "./workspace-service-shared.js";
+export { readThreadTurns } from "./workspace-task-phase.js";
 export {
   archiveDevTask,
   createDevTask,

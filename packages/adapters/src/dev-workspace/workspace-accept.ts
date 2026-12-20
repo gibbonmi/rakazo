@@ -108,7 +108,7 @@ async function changeAcceptance<T>(
   change: (context: AcceptanceChange) => Promise<T | false>,
 ): Promise<{ detail: DevTaskDetail; result: T | false }> {
   const result = await withTaskWriterLease(deps, input.taskId, async (lease) => {
-    const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+    const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
       signal: lease.signal,
     });
@@ -257,7 +257,7 @@ export async function undoDevTaskAccept(
   actor: WorkspaceActor,
   input: AcceptanceInput,
 ): Promise<DevTaskDetail & { undone: "deleted" | "already_gone" | null }> {
-  await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+  await assertAuthorizedDevTask(deps, actor, input.taskId, {
     authorizedRoots: deps.config.authorizedRoots,
   });
   const { detail, result } = await changeAcceptance(deps, actor, input, "undo", async (context) => {

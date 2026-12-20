@@ -114,8 +114,8 @@ async function settleFailedEditAndRestoreDisk(
     rollback: FileRollbackState | null;
     failure: unknown;
   },
-): Promise<void> {
-  if (lease.signal.aborted) return;
+): Promise<{ interrupted: boolean }> {
+  if (lease.signal.aborted) return { interrupted: false };
   if (input.rollback) {
     try {
       restoreFileRollbackState(input.rollback);
@@ -132,11 +132,11 @@ async function settleFailedEditAndRestoreDisk(
     }),
   );
   const restoredCleanly = postErrorSnapshot?.treeDigest === input.expectedDigest;
-  await bestEffort(
+  const settled = await bestEffort(
     "settle failed workspace edit state",
     prisma.$transaction(async (tx) => {
       await assertLeaseHeld(tx, lease);
-      await tx.devTask.updateMany({
+      return tx.devTask.updateMany({
         where: { id: input.taskId, activeOperationKey: input.operationKey },
         data: restoredCleanly
           ? { activeOperationKey: null }
@@ -150,6 +150,7 @@ async function settleFailedEditAndRestoreDisk(
       });
     }),
   );
+  return { interrupted: !restoredCleanly && Boolean(settled?.count) };
 }
 
 export async function saveDevPlanRevision(
@@ -165,7 +166,7 @@ export async function saveDevPlanRevision(
   },
 ): Promise<DevPlanRevision> {
   const revision = await withTaskWriterLease(deps, input.taskId, async (lease) => {
-    const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+    const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
     const projectChecks = parseProjectCheckCommands(task.project.id, task.project.checkCommands);
@@ -242,7 +243,7 @@ export async function approveDevPlanRevision(
   },
 ): Promise<{ plan: DevPlanRevision; grant: DevPlanGrant }> {
   const result = await withTaskWriterLease(deps, input.taskId, async (lease) => {
-    const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+    const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
     return deps.prisma.$transaction(async (tx) => {
@@ -385,7 +386,7 @@ export async function applyApprovedTaskEdit(
     extraSecrets?: readonly string[];
   },
 ): Promise<DevTaskCandidate> {
-  await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+  await assertAuthorizedDevTask(deps, actor, input.taskId, {
     authorizedRoots: deps.config.authorizedRoots,
   });
   const existing = await deps.prisma.devTaskCandidate.findUnique({
@@ -397,7 +398,7 @@ export async function applyApprovedTaskEdit(
   }
 
   return withTaskWriterLease(deps, input.taskId, async (lease) => {
-    const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+    const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
       authorizedRoots: deps.config.authorizedRoots,
     });
     const replay = await deps.prisma.devTaskCandidate.findUnique({
@@ -475,6 +476,7 @@ export async function applyApprovedTaskEdit(
           },
         });
       });
+      await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
       throw new ClientError(
         "CONFLICT",
         "Workspace drift detected before edit. Reconcile or capture drift before modifying files.",
@@ -514,7 +516,7 @@ export async function applyApprovedTaskEdit(
         snapshot,
       });
     } catch (error) {
-      await settleFailedEditAndRestoreDisk(deps.prisma, lease, {
+      const { interrupted } = await settleFailedEditAndRestoreDisk(deps.prisma, lease, {
         taskId: task.id,
         operationKey: input.operationKey,
         worktreePath,
@@ -524,6 +526,7 @@ export async function applyApprovedTaskEdit(
         rollback,
         failure: error,
       });
+      if (interrupted) await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
       throw error;
     }
 
@@ -543,7 +546,7 @@ export async function exportCandidatePatch(
   treeDigest: string;
   patchText: string;
 }> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
   });
@@ -581,7 +584,7 @@ export async function submitCandidateFeedback(
     threadMessageId?: string;
   },
 ): Promise<DevTaskFeedback> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, input.taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, input.taskId, {
     authorizedRoots: deps.config.authorizedRoots,
   });
   const requestId = workspaceRequestId(actor, "feedback", task.id, input.clientNonce);
@@ -652,7 +655,7 @@ export async function listDevTaskCandidates(
   actor: WorkspaceActor,
   taskId: string,
 ): Promise<DevTaskCandidate[]> {
-  const task = await assertAuthorizedDevTask(deps.prisma, actor, taskId, {
+  const task = await assertAuthorizedDevTask(deps, actor, taskId, {
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
   });

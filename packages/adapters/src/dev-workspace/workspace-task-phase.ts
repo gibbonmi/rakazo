@@ -1,0 +1,198 @@
+import type { DevTaskPhase } from "@rakazo/contracts";
+import { RunStatus } from "@rakazo/contracts";
+import {
+  BACKGROUND_HELPER_TRIGGER,
+  BACKGROUND_RUN_TRIGGERS,
+  isTerminal,
+  WAITING_ON_USER_RUN_STATUSES,
+  WORKING_RUN_STATUSES,
+} from "@rakazo/core";
+import type { Prisma, PrismaClient } from "@rakazo/db";
+import { parsePlanStringList } from "./workspace-service-shared.js";
+
+type CheckReceipt = { checkName: string; status: string; createdAt: Date };
+
+export function latestNamedCheckReceipts(
+  checks: readonly CheckReceipt[],
+  plan: { namedChecks: readonly string[]; createdAt: Date },
+): CheckReceipt[] {
+  const latest = new Map<string, CheckReceipt>();
+  for (const check of checks) {
+    if (check.createdAt < plan.createdAt || !plan.namedChecks.includes(check.checkName)) continue;
+    const seen = latest.get(check.checkName);
+    if (!seen || check.createdAt > seen.createdAt) latest.set(check.checkName, check);
+  }
+  return [...latest.values()];
+}
+
+export function isUnfinishedCheck(check: { status: string }): boolean {
+  return check.status === "queued" || check.status === "running";
+}
+
+export function liveCheckStatus(check: { status: string }, writerActive: boolean): string {
+  return isUnfinishedCheck(check) && !writerActive ? "interrupted" : check.status;
+}
+
+export const taskPhasePlanRead = {
+  select: {
+    id: true,
+    version: true,
+    workspaceGeneration: true,
+    status: true,
+    namedChecks: true,
+    createdAt: true,
+  },
+} satisfies Prisma.DevPlanRevisionFindManyArgs;
+
+export const taskPhaseGrantRead = {
+  where: { status: { in: ["granted", "consumed"] } },
+  select: { planVersion: true, workspaceGeneration: true, operation: true, grantedAt: true },
+} satisfies Prisma.DevPlanGrantFindManyArgs;
+
+type ThreadTurn =
+  | { kind: "asking" }
+  | { kind: "working" }
+  | { kind: "failed"; endedAt: Date }
+  | { kind: "idle" };
+
+const FINISHED_RUN_STATUSES = RunStatus.options.filter(isTerminal);
+const HELPER_ASKING_STATUS = "waiting_input" satisfies RunStatus;
+
+export async function readThreadTurns(
+  prisma: PrismaClient,
+  threads: readonly { threadId: string; botId: string }[],
+): Promise<Map<string, ThreadTurn>> {
+  if (threads.length === 0) return new Map();
+  const background = [...BACKGROUND_RUN_TRIGGERS];
+  const rows = await prisma.$queryRaw<
+    Array<{
+      threadId: string;
+      active: "asking" | "working" | null;
+      status: string | null;
+      completedAt: Date | null;
+      updatedAt: Date | null;
+    }>
+  >`SELECT t.id AS "threadId",
+      CASE
+        WHEN EXISTS (
+          SELECT 1 FROM runs r
+          WHERE r."threadId" = t.id AND r."botId" = t."botId"
+            AND r.status = ANY(${[...WAITING_ON_USER_RUN_STATUSES]}::text[])
+        ) OR EXISTS (
+          SELECT 1 FROM runs h JOIN messages m ON m.id = h."sourceMessageId"
+          WHERE m."threadId" = t.id AND h."botId" = t."botId"
+            AND h.trigger = ${BACKGROUND_HELPER_TRIGGER} AND h.status = ${HELPER_ASKING_STATUS}
+        ) THEN 'asking'
+        WHEN EXISTS (
+          SELECT 1 FROM runs r
+          WHERE r."threadId" = t.id AND r."botId" = t."botId"
+            AND r.status = ANY(${[...WORKING_RUN_STATUSES]}::text[])
+            AND r.trigger <> ALL(${background}::text[])
+        ) THEN 'working'
+      END AS active,
+      finished.status, finished."completedAt", finished."updatedAt"
+    FROM unnest(
+      ${threads.map((thread) => thread.threadId)}::text[],
+      ${threads.map((thread) => thread.botId)}::text[]
+    ) AS t(id, "botId")
+    LEFT JOIN LATERAL (
+      SELECT r.status, r."completedAt", r."updatedAt" FROM runs r
+      WHERE r."threadId" = t.id AND r."botId" = t."botId"
+        AND r.status = ANY(${FINISHED_RUN_STATUSES}::text[])
+        AND r.trigger <> ALL(${background}::text[])
+      ORDER BY r."createdAt" DESC, r.id DESC
+      LIMIT 1
+    ) finished ON true`;
+  return new Map(
+    rows.map((row): [string, ThreadTurn] => [
+      row.threadId,
+      row.active
+        ? { kind: row.active }
+        : row.status === "failed" && row.updatedAt
+          ? { kind: "failed", endedAt: row.completedAt ?? row.updatedAt }
+          : { kind: "idle" },
+    ]),
+  );
+}
+
+export interface TaskPhaseFacts {
+  task: {
+    status: string;
+    archivedAt: Date | null;
+    workspaceGeneration: number;
+    activePlanVersion: number;
+    approvedPlanVersion: number | null;
+    approvedWorkspaceGeneration: number | null;
+  };
+  plans: readonly Prisma.DevPlanRevisionGetPayload<typeof taskPhasePlanRead>[];
+  grants: readonly Prisma.DevPlanGrantGetPayload<typeof taskPhaseGrantRead>[];
+  candidate: { planVersion: number; createdAt: Date } | null;
+  checks: readonly CheckReceipt[];
+  writerActive: boolean;
+  turn: ThreadTurn;
+}
+
+function currentPlan({ task, plans, grants }: TaskPhaseFacts) {
+  const plan = plans.find(
+    (revision) =>
+      revision.version === task.activePlanVersion &&
+      revision.workspaceGeneration === task.workspaceGeneration,
+  );
+  if (!plan) return null;
+  const approvals = grants.filter(
+    (grant) =>
+      grant.planVersion === plan.version && grant.workspaceGeneration === task.workspaceGeneration,
+  );
+  const approved =
+    plan.status === "approved" &&
+    task.approvedPlanVersion === plan.version &&
+    task.approvedWorkspaceGeneration === task.workspaceGeneration;
+  return {
+    version: plan.version,
+    createdAt: plan.createdAt,
+    namedChecks: parsePlanStringList(plan.id, "namedChecks", plan.namedChecks),
+    approved,
+    mayWrite: approved && approvals.some((grant) => grant.operation === "workspace.write"),
+    approvedAt: approvals.map((grant) => grant.grantedAt),
+  };
+}
+
+function movedOnSince(
+  facts: TaskPhaseFacts,
+  plan: ReturnType<typeof currentPlan>,
+  ended: Date,
+): boolean {
+  return [
+    plan?.createdAt,
+    ...(plan?.approvedAt ?? []),
+    facts.candidate?.createdAt,
+    ...facts.checks.map((check) => check.createdAt),
+  ].some((at) => at !== undefined && at > ended);
+}
+
+export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
+  const { task, candidate, turn } = facts;
+  if (task.archivedAt || task.status === "archived") return "archived";
+  if (turn.kind === "asking") return "asking";
+  const plan = currentPlan(facts);
+  if (turn.kind === "working") return plan?.mayWrite ? "working" : "planning";
+  const checks = facts.checks.map((check) => ({
+    ...check,
+    status: liveCheckStatus(check, facts.writerActive),
+  }));
+  if (checks.some(isUnfinishedCheck)) return "checking";
+  if (task.status === "interrupted") return "interrupted";
+  if (task.status === "drifted") return "drifted";
+  if (turn.kind === "failed" && !movedOnSince(facts, plan, turn.endedAt)) return "failed";
+  if (plan && !plan.approved) return "plan_ready";
+  if (plan && candidate) {
+    if (candidate.planVersion < plan.version && plan.mayWrite) return "stopped";
+    if (task.status === "verified") return "verified";
+    const receipts = latestNamedCheckReceipts(checks, plan);
+    if (receipts.some((check) => check.status === "failed")) return "check_failed";
+    if (receipts.some((check) => check.status === "interrupted")) return "check_interrupted";
+    return "changed";
+  }
+  if (plan) return plan.mayWrite ? "stopped" : "plan_ready";
+  return "new";
+}
