@@ -8,7 +8,6 @@ import { errorText } from "../../../lib/query/user-error";
 import { approvalGrants } from "../task/plan-approval";
 import { setRefusal } from "./task-refusals";
 
-/** The retry key of a send that has not landed, kept across a switch to another task and back. */
 const unsentContinues = new Map<string, string>();
 
 type PlanEdit = {
@@ -18,7 +17,6 @@ type PlanEdit = {
   namedChecks: string[];
 };
 
-/** One act for approve and continue. All it sends is read at the click, never after an await. */
 export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unknown>) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
@@ -52,7 +50,6 @@ export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unk
         setRefusal(taskId, errorText(error, failed));
         throw error;
       } finally {
-        // A call that failed part way still changed the task: read what is true now.
         await spaceChanged("projects", queryClient);
       }
       await afterSend();

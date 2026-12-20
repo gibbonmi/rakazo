@@ -211,7 +211,6 @@ export function TaskTimeline({
     end.current?.scrollIntoView({ block: "end" });
   }, [items.length]);
 
-  // The button leaves with the draft, so the cursor goes to where the person can steer.
   const approve = () => {
     approval.run();
     composer.current?.focus();

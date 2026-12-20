@@ -14,7 +14,6 @@ type Block<Kind extends MessageBlock["kind"]> = Extract<MessageBlock, { kind: Ki
 
 type SaidBlock = Block<"text" | "progress" | "thinking" | "subagent" | "ask" | "tool_question">;
 
-/** One row of the thread, in time order. Nothing in the thread renders from the raw snapshot. */
 export type TimelineItem = { key: string; at: string } & (
   | { kind: "message"; message: ThreadMessage; block: SaidBlock; live: boolean }
   | {
@@ -26,7 +25,6 @@ export type TimelineItem = { key: string; at: string } & (
   | {
       kind: "plan";
       plan: DevPlanRevision;
-      /** Numbered only once the plan has been revised. */
       revision: number | null;
       standing: "draft" | "approved";
     }
@@ -75,7 +73,6 @@ function planItems(task: DevTaskDetail): TimelineItem[] {
   return [
     {
       kind: "plan",
-      // One card for the task's plan: a revision replaces its content, not the row.
       key: "plan",
       at: plan.createdAt,
       plan,
@@ -135,7 +132,6 @@ export function timelineItems(
   snapshot: ThreadSnapshot | null,
   quietSince: number | null,
 ): TimelineItem[] {
-  // A stable sort keeps what was said ahead of what it led to when both carry one instant.
   const items = [
     ...saidItems(snapshot),
     ...planItems(task),

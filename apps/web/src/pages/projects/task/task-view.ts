@@ -3,7 +3,6 @@ import { approvedCurrentPlan, hasActiveGrant } from "../inspector-helpers";
 import type { TaskPhase } from "../task-phase";
 import { phaseOf, TASK_PHASE_TURN } from "../task-phase";
 
-/** What the agent may do without asking. Both lists empty means it can only read. */
 export type Permission = { paths: string[]; commands: string[] };
 
 type NextStep =
@@ -17,7 +16,6 @@ type NextStep =
   | "redo"
   | "review";
 
-/** What the task screen may offer. Every control reads this and nothing else. */
 export type TaskView = {
   phase: TaskPhase;
   turn: (typeof TASK_PHASE_TURN)[TaskPhase];

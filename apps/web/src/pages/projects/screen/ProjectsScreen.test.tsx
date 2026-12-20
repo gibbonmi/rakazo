@@ -1293,7 +1293,6 @@ const plannedTask: DevTaskDetail = {
   changedFileCount: 0,
 };
 
-/** A server holding one task whose plan it grants operation by operation. */
 function servePlanned(first: DevTaskDetail = plannedTask) {
   const server = { task: first, refuse: new Set<string>() };
   answer("devWorkspace/tasks/list", () => [summaryOf(server.task)]);

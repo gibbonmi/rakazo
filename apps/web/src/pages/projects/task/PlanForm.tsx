@@ -19,7 +19,6 @@ const lines = (text: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-/** The plan's words, open in place of the card. They stay as typed until saved or cancelled. */
 export function PlanForm({
   task,
   plan,
