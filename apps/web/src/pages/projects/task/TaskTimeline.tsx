@@ -161,7 +161,7 @@ export function TaskTimeline({
     approval.run();
     composer.current?.focus();
   };
-  const offersApproval = view.phase === "plan_ready" || view.phase === "failed";
+  const offersApproval = view.next === "approve" || view.phase === "failed";
 
   return (
     <section

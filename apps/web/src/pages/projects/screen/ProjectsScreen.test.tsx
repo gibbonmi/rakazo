@@ -1648,7 +1648,7 @@ describe("Approving a plan", () => {
     await open();
 
     const planRegion = document.body.querySelector('section[aria-label="Plan"]');
-    const questionNode = Array.from(document.body.querySelectorAll("p, div, span")).find((node) =>
+    const questionNode = Array.from(document.body.querySelectorAll("p")).find((node) =>
       node.textContent?.includes("Should I update README too?"),
     );
     expect(planRegion).toBeTruthy();

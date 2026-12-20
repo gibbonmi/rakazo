@@ -1,14 +1,15 @@
 import { useLingui } from "@lingui/react/macro";
-import type { DevTaskDetail } from "@rakazo/contracts";
+import type { DevPlanRevision, DevTaskDetail } from "@rakazo/contracts";
 import { newClientId } from "@rakazo/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSave, useSpaceQueries } from "../../../lib/query/query";
 import { spaceChanged } from "../../../lib/query/space-changes";
 import { errorText } from "../../../lib/query/user-error";
+import { planBeforeStartOver } from "../plan-state";
 import { approvalGrants } from "../task/plan-approval";
 import { setRefusal } from "./task-refusals";
 
-const unsentContinues = new Map<string, string>();
+const pendingContinueNonces = new Map<string, string>();
 
 type PlanEdit = {
   summary: string;
@@ -17,16 +18,30 @@ type PlanEdit = {
   namedChecks: string[];
 };
 
+function withPlan(task: DevTaskDetail, plan: DevPlanRevision): DevTaskDetail {
+  return {
+    ...task,
+    plans: [...task.plans, plan],
+    activePlanVersion: plan.version,
+    workspaceGeneration: plan.workspaceGeneration,
+  };
+}
+
 export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unknown>) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
   const approve = useSave({
-    save: async (input: ReturnType<typeof submission>, client) => {
-      const { taskId, planVersion, workspaceGeneration } = input;
+    save: async ({ clicked, resave }: ReturnType<typeof submission>, client) => {
+      const taskId = clicked.id;
       let sending = false;
       setRefusal(taskId, null);
       try {
-        for (const grant of input.grants) {
+        const active = resave
+          ? withPlan(clicked, await client.devWorkspace.plans.save(resave))
+          : clicked;
+        const planVersion = active.activePlanVersion;
+        const { workspaceGeneration } = active;
+        for (const grant of approvalGrants(active)) {
           await client.devWorkspace.plans.approve({
             taskId,
             planVersion,
@@ -36,15 +51,16 @@ export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unk
         }
         sending = true;
         const slot = `${taskId}:${planVersion}:${workspaceGeneration}`;
-        const clientNonce = unsentContinues.get(slot) ?? `continue:${newClientId()}`;
-        unsentContinues.set(slot, clientNonce);
+        const clientNonce = pendingContinueNonces.get(slot) ?? `continue:${newClientId()}`;
+        pendingContinueNonces.set(slot, clientNonce);
+        const input = { planVersion };
         await client.threads.send({
           devTaskId: taskId,
-          expectedThreadId: input.threadId,
-          text: input.text,
+          expectedThreadId: active.threadId,
+          text: t`Plan v${input.planVersion} is approved. Continue implementing the approved plan.`,
           clientNonce,
         });
-        unsentContinues.delete(slot);
+        pendingContinueNonces.delete(slot);
       } catch (error) {
         const failed = sending ? t`Could not start implementation` : t`Could not approve plan`;
         setRefusal(taskId, errorText(error, failed));
@@ -57,15 +73,16 @@ export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unk
   });
 
   function submission() {
-    const input = { planVersion: task.activePlanVersion };
-    return {
+    const plan = planBeforeStartOver(task);
+    const configured = new Set(task.project.checkCommands.map((check) => check.name));
+    const resave = plan && {
       taskId: task.id,
-      threadId: task.threadId,
-      planVersion: input.planVersion,
-      workspaceGeneration: task.workspaceGeneration,
-      grants: approvalGrants(task),
-      text: t`Plan v${input.planVersion} is approved. Continue implementing the approved plan.`,
+      summary: plan.summary,
+      planSteps: plan.planSteps,
+      writeScope: plan.writeScope,
+      namedChecks: plan.namedChecks.filter((name) => configured.has(name)),
     };
+    return { clicked: task, resave };
   }
 
   return { pending: approve.pending, run: () => approve.run(submission()) };

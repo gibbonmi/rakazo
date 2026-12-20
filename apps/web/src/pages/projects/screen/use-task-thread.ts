@@ -48,6 +48,7 @@ export function useTaskThread(task: DevTaskDetail, onTaskUpdated: () => void) {
   const reload = useCallback(
     async (signal?: AbortSignal) => {
       const effectiveSignal = signal ?? activeControllerRef.current?.signal;
+      if (effectiveSignal?.aborted) return null;
       try {
         const next = await queries.threads.get.call(
           { devTaskId: task.id },
@@ -105,9 +106,6 @@ export function useTaskThread(task: DevTaskDetail, onTaskUpdated: () => void) {
     });
     return () => {
       controller.abort();
-      if (activeControllerRef.current === controller) {
-        activeControllerRef.current = null;
-      }
     };
   }, [task.id, queries, reload, onTaskUpdated]);
 
