@@ -175,7 +175,6 @@ export function ReviewBar({
   const recovering = view.phase !== "archived" && (driftDetected || interrupted);
   const changed = task.activeCandidate?.changedFiles.length ? task.activeCandidate : null;
   const acceptance = view.acceptance;
-  // A waiting question is answered first: mutating the change would pull the files from under it.
   const canAct =
     changed !== null &&
     !recovering &&
@@ -187,7 +186,6 @@ export function ReviewBar({
   const runnable = onRun !== undefined && unrun.length > 0 && acceptance.kind === "none";
   if (!refusal && !recovering && !changed) return null;
 
-  // Stays beside the recovery and review choices as a secondary export.
   const patch = changed ? (
     <IconAction
       icon={Download}

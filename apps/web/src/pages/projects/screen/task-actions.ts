@@ -23,7 +23,6 @@ import { reviewRefusal, setRefusal } from "./task-refusals";
 
 /** The retry key of a send that has not landed, kept across a switch to another task and back. */
 const unsentContinues = new Map<string, string>();
-/** Retry keys for accept and undo calls whose delivery outcome is unknown after a transport error. */
 const pendingAcceptanceKeys = new Map<string, string>();
 
 const UNCERTAIN_DELIVERY_STATUSES = new Set([408, 429, 502, 503, 504]);
