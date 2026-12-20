@@ -1,14 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import {
-  Button,
-  cn,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  Spinner,
-} from "@rakazo/ui-web";
-import { Check, Ellipsis, FolderGit2, Plus, Sparkles, X } from "lucide-react";
+import { cn, Spinner } from "@rakazo/ui-web";
+import { Check, FolderGit2, Plus, Sparkles, X } from "lucide-react";
 import { CopyButton } from "../../../components/CopyButton";
 import { IconTooltip } from "../../../components/IconTooltip";
 import { IconAction } from "../IconAction";
@@ -50,18 +42,42 @@ function TaskRow({
   );
 }
 
-function SetupText({ line }: { line: SetupLine }) {
-  if (!line.substitution) return line.text;
-  const { value, displayAs } = line.substitution;
-  const at = line.text.indexOf(value);
+function SetupCard({ line }: { line: Exclude<SetupLine, { kind: "eligibility" }> }) {
+  const { t } = useLingui();
+  const name = line.kind === "env" ? t`Copy setting` : t`Copy command`;
   return (
-    <>
-      {line.text.slice(0, at)}
-      <var className="rounded-sm bg-accent px-1 font-sans text-foreground not-italic">
-        {displayAs}
-      </var>
-      {line.text.slice(at + value.length)}
-    </>
+    <div className="rounded-lg border border-sidebar-border">
+      <div className="flex items-center justify-between gap-2 ps-2.5">
+        <span className="font-mono text-caption text-faint-foreground">
+          {line.kind === "env" ? ".env" : "$"}
+        </span>
+        <IconTooltip label={name}>
+          <CopyButton
+            text={line.kind === "env" ? line.text : `${line.before}${line.space.id}${line.after}`}
+            label={name}
+            iconOnly
+          />
+        </IconTooltip>
+      </div>
+      <code className="block px-2.5 pb-2 font-mono text-caption wrap-anywhere">
+        {line.kind === "env" ? (
+          line.text
+        ) : (
+          <>
+            {line.before}
+            <var className="rounded-sm bg-accent px-1 font-sans text-foreground not-italic">
+              {line.space.name}
+            </var>
+            {line.after}
+          </>
+        )}
+      </code>
+      {line.kind === "env" ? (
+        <p className="px-2.5 pb-2 text-caption text-muted-foreground">
+          <Trans>Restart the API and worker.</Trans>
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -78,14 +94,14 @@ function RepositoryGroup({
   opening: boolean;
   selected: boolean;
   selectedTaskId: string | null;
-  onSelectTask: (projectId: string, taskId: string) => void;
+  onSelectTask: (repository: RailRepository, taskId: string) => void;
   onCompose: () => void;
   onShowPreferences: (projectId: string) => void;
 }) {
   const { t } = useLingui();
   const { projectId, tasks } = repository;
   return (
-    <section aria-label={repository.name}>
+    <section aria-label={repository.label}>
       <div className="flex items-center">
         <button
           type="button"
@@ -101,29 +117,19 @@ function RepositoryGroup({
           ) : (
             <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           )}
-          <span className="truncate font-medium" title={repository.name}>
-            {repository.name}
+          <span className="truncate font-medium" title={repository.label}>
+            {repository.label}
           </span>
           <span className="max-w-24 shrink-0 truncate font-mono text-caption text-faint-foreground">
             {repository.branch}
           </span>
         </button>
         {projectId ? (
-          <DropdownMenu>
-            <IconTooltip label={t`More actions`}>
-              <DropdownMenuTrigger
-                render={<Button variant="ghost" size="icon" aria-label={t`More actions`} />}
-              >
-                <Ellipsis aria-hidden />
-              </DropdownMenuTrigger>
-            </IconTooltip>
-            <DropdownMenuContent align="end" className="w-auto min-w-40">
-              <DropdownMenuItem onClick={() => onShowPreferences(projectId)}>
-                <Sparkles aria-hidden />
-                <Trans>Preferences</Trans>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <IconAction
+            icon={Sparkles}
+            name={t`Preferences`}
+            onClick={() => onShowPreferences(projectId)}
+          />
         ) : null}
         <IconAction icon={Plus} name={t`New task`} onClick={onCompose} />
       </div>
@@ -134,7 +140,7 @@ function RepositoryGroup({
               key={task.id}
               task={task}
               selected={task.id === selectedTaskId}
-              onSelect={() => onSelectTask(projectId, task.id)}
+              onSelect={() => onSelectTask(repository, task.id)}
             />
           ))}
         </ul>
@@ -162,7 +168,7 @@ export function ProjectsRail({
   openingKey: string | null;
   setup: readonly SetupLine[];
   className?: string;
-  onSelectTask: (projectId: string, taskId: string) => void;
+  onSelectTask: (repository: RailRepository, taskId: string) => void;
   onCompose: (repository: RailRepository) => void;
   onShowPreferences: (projectId: string) => void;
 }) {
@@ -193,29 +199,18 @@ export function ProjectsRail({
           />
         ))
       )}
-      {setup.map((line) => {
-        const name = line.kind === "env" ? t`Copy setting` : t`Copy command`;
-        return (
-          <div key={line.kind} className="rounded-lg border border-sidebar-border">
-            <div className="flex items-center justify-between gap-2 ps-2.5">
-              <span className="font-mono text-caption text-faint-foreground">
-                {line.kind === "env" ? ".env" : "$"}
-              </span>
-              <IconTooltip label={name}>
-                <CopyButton text={line.text} label={name} iconOnly />
-              </IconTooltip>
-            </div>
-            <code className="block px-2.5 pb-2 font-mono text-caption wrap-anywhere">
-              <SetupText line={line} />
-            </code>
-            {line.kind === "env" ? (
-              <p className="px-2.5 pb-2 text-caption text-muted-foreground">
-                <Trans>Restart the API and worker.</Trans>
-              </p>
-            ) : null}
-          </div>
-        );
-      })}
+      {setup.map((line) =>
+        line.kind === "eligibility" ? (
+          <p key={line.kind} className="px-2 text-caption text-muted-foreground">
+            <Trans>
+              A Git repository shows here once it has a commit and is in a folder this server may
+              open.
+            </Trans>
+          </p>
+        ) : (
+          <SetupCard key={line.kind} line={line} />
+        ),
+      )}
     </aside>
   );
 }

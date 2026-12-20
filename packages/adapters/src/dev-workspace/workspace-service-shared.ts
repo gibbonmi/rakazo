@@ -33,7 +33,6 @@ import { ClientError } from "@rakazo/core";
 import type { HeldLease, Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   canViewBot,
-  heldLeases,
   IsolationError,
   LeaseHeldError,
   LeaseLostError,
@@ -41,7 +40,9 @@ import {
   withLease,
 } from "@rakazo/db";
 import * as z from "zod";
+import { interruptChecksLeftByEarlierWriter } from "./workspace-check-recovery.js";
 import { resolveAuthorizedRepository } from "./workspace-security.js";
+import { taskWriterLeaseKey } from "./workspace-task-writer.js";
 
 export type WorkspaceActor = Pick<Actor, "spaceId" | "userId">;
 
@@ -70,15 +71,6 @@ const CandidateFilesSchema = z.array(DevCandidateFileSchema);
 
 const TASK_WRITER_LEASE_TTL_MS = 30_000;
 
-function taskWriterLeaseKey(taskId: string): string {
-  return `dev-task-writer:${taskId}`;
-}
-
-export async function isTaskWriterActive(prisma: PrismaClient, taskId: string) {
-  const key = taskWriterLeaseKey(taskId);
-  return (await heldLeases(prisma, [key])).has(key);
-}
-
 export function workspaceStateDir(dataDir: string, override?: string): string {
   return path.resolve(override?.trim() || path.join(dataDir, "dev-workspaces"));
 }
@@ -93,7 +85,10 @@ export async function withTaskWriterLease<T>(
       deps.prisma,
       taskWriterLeaseKey(taskId),
       { ttlMs: deps.config.leaseTtlMs ?? TASK_WRITER_LEASE_TTL_MS },
-      work,
+      async (lease) => {
+        await interruptChecksLeftByEarlierWriter(deps, taskId, lease);
+        return work(lease);
+      },
     );
   } catch (error) {
     if (error instanceof LeaseHeldError) {

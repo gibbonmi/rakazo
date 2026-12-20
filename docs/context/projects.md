@@ -23,6 +23,8 @@ Look for `devWorkspace` in the [RPC contract](../../packages/contracts/src/dev-w
 - **Interrupted checks.** [Task reconciliation](../../packages/adapters/src/dev-workspace/workspace-tasks-service.ts)
   and the [backup job](../../packages/adapters/src/runs/wakeups/background-job-handlers.ts)
   share [`recoverOrphanedChecks`](../../packages/adapters/src/dev-workspace/workspace-check-recovery.ts).
+  Taking the task writer lease also runs `interruptChecksLeftByEarlierWriter`, fenced by
+  `assertLeaseHeld`.
 - **Task phase.** The task list and the task page carry one `phase` from
   [`taskPhase`](../../packages/adapters/src/dev-workspace/workspace-task-phase.ts).
   [Settling a check](../../packages/adapters/src/dev-workspace/workspace-checks-service.ts)

@@ -1,3 +1,4 @@
+import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type { DevTaskDetail } from "@rakazo/contracts";
 import { thinkingLevelLabel } from "@rakazo/i18n/thinking-level";
@@ -35,11 +36,12 @@ export function FirstRun({
     input.current?.focus();
     onFocused();
   }, [hiddenToKeepSend, focusRequested, onFocused]);
-  const { name } = repository;
-  const question = t`What should change in ${name}?`;
+  const { label } = repository;
+  const question = t`What should change in ${label}?`;
   return (
     <div hidden={hiddenToKeepSend} className="m-auto w-full max-w-2xl space-y-3 p-4">
       {start.botsError ? <Notice tone="error">{start.botsError}</Notice> : null}
+      {start.refused ? <Notice tone="error">{start.refused}</Notice> : null}
       {start.noBot ? (
         <Notice tone="warning">{t`Create a bot in Chats first to assign it to a task.`}</Notice>
       ) : null}
@@ -51,12 +53,17 @@ export function FirstRun({
         label={question}
         placeholder={question}
         pending={start.pending}
-        disabled={!start.botId}
+        disabled={!start.botId || start.over > 0}
+        error={
+          start.over > 0
+            ? t`${plural(start.over, { one: "# character over the limit", other: "# characters over the limit" })}`
+            : null
+        }
         chips={
           <div className="flex items-center gap-3 px-1 font-mono text-body-sm">
             <span className="flex min-w-0 items-center gap-1.5">
               <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-              <span className="truncate">{repository.name}</span>
+              <span className="truncate">{label}</span>
             </span>
             <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
               <GitBranch aria-hidden className="size-3.5 shrink-0" />

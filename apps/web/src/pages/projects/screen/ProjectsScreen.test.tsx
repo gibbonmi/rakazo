@@ -92,13 +92,21 @@ async function fakeServer(request: Request): Promise<Response> {
   }
   const read = reads[path];
   if (!read) throw new Error(`No fake for ${path}`);
-  return Response.json({ json: await read(input) });
+  const answered = await read(input);
+  return answered instanceof Response ? answered : Response.json({ json: answered });
 }
+
+const refusal = (message: string) =>
+  Response.json(
+    { json: { defined: false, code: "BAD_REQUEST", status: 400, message } },
+    { status: 400 },
+  );
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let queryClient: QueryClient;
 let address = "";
+let otherTabs: ReturnType<typeof createRoot>[];
 
 async function settle() {
   for (let i = 0; i < 8; i += 1) {
@@ -170,7 +178,8 @@ beforeEach(() => {
     return { plan, grant };
   });
 
-  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient = newPage();
+  otherTabs = [];
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -179,6 +188,7 @@ beforeEach(() => {
 afterEach(async () => {
   vi.useRealTimers();
   await act(async () => root.unmount());
+  for (const tab of otherTabs) await act(async () => tab.unmount());
   queryClient.clear();
   document.body.innerHTML = "";
 });
@@ -188,25 +198,50 @@ function Address() {
   return null;
 }
 
+const newPage = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+function Page({ client, at, tracked }: { client: QueryClient; at: string; tracked: boolean }) {
+  return (
+    <I18nProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[at]}>
+          {tracked ? <Address /> : null}
+          <Routes>
+            <Route path="/app" element={<p>Chats home</p>} />
+            <Route path="/app/projects" element={<ProjectsScreen />} />
+            <Route path="/app/projects/:projectId" element={<ProjectsScreen />} />
+            <Route path="/app/projects/:projectId/tasks/:taskId" element={<ProjectsScreen />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </I18nProvider>
+  );
+}
+
 async function open(at = "/app/projects/proj-1/tasks/task-1") {
-  await act(async () => {
-    root.render(
-      <I18nProvider i18n={i18n}>
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={[at]}>
-            <Address />
-            <Routes>
-              <Route path="/app" element={<p>Chats home</p>} />
-              <Route path="/app/projects" element={<ProjectsScreen />} />
-              <Route path="/app/projects/:projectId" element={<ProjectsScreen />} />
-              <Route path="/app/projects/:projectId/tasks/:taskId" element={<ProjectsScreen />} />
-            </Routes>
-          </MemoryRouter>
-        </QueryClientProvider>
-      </I18nProvider>,
-    );
-  });
+  await act(async () => root.render(<Page client={queryClient} at={at} tracked />));
   await settle();
+}
+
+async function openTab(at: string) {
+  const tabHost = document.createElement("div");
+  document.body.append(tabHost);
+  let tab = createRoot(tabHost);
+  const show = async () => {
+    otherTabs.push(tab);
+    await act(async () => tab.render(<Page client={newPage()} at={at} tracked={false} />));
+    await settle();
+  };
+  await show();
+  return {
+    host: tabHost,
+    reload: async () => {
+      await act(async () => tab.unmount());
+      otherTabs = otherTabs.filter((item) => item !== tab);
+      tab = createRoot(tabHost);
+      await show();
+    },
+  };
 }
 
 async function rereadEverything() {
@@ -276,12 +311,19 @@ const composer = () => field("textarea[aria-label^='Message for']");
 
 const shown = (element: Element) => !element.closest("[hidden]");
 
-const describeBox = () =>
-  all<HTMLTextAreaElement>("textarea[aria-label^='What should change in']").find(shown) ?? null;
+const describeBox = (within: ParentNode = host) =>
+  all<HTMLTextAreaElement>("textarea[aria-label^='What should change in']", within).find(shown) ??
+  null;
 
-const describeChange = (text: string) => typeInto(describeBox(), text, "description box");
+const describeChange = (text: string, within?: ParentNode) =>
+  typeInto(describeBox(within), text, "description box");
 
-const send = () => click("Send message", describeBox()?.closest("form") ?? undefined);
+const sendButton = (within?: ParentNode) =>
+  control("Send message", describeBox(within)?.closest("form") ?? undefined) as
+    | HTMLButtonElement
+    | undefined;
+
+const send = (within?: ParentNode) => press(sendButton(within), "Send message");
 
 const choice = (label: string) => {
   const found = all<HTMLLabelElement>("label").find(
@@ -294,6 +336,11 @@ async function reopen(at: string) {
   await act(async () => root.unmount());
   root = createRoot(host);
   await open(at);
+}
+
+async function reload(at: string) {
+  queryClient = newPage();
+  await reopen(at);
 }
 
 async function choose(label: string, option: string) {
@@ -368,6 +415,23 @@ describe("The Projects frame", () => {
     expect(composer()?.getAttribute("aria-label")).toContain(sampleTaskDetail.title);
   });
 
+  it("keeps you, the box, its words and the focus when a list read reorders the repositories or adds a task", async () => {
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects");
+    const box = await describeChange("Half a thought");
+    expect(box.getAttribute("aria-label")).toContain("sample-repo");
+    expect(document.activeElement).toBe(box);
+
+    answer("devWorkspace/projects/list", [secondProject, sampleProject]);
+    serveTasks({ ...formatTask, projectId: secondProject.id, project: secondProject });
+    await rereadEverything();
+    expect(address).toBe("/app/projects");
+    expect(describeBox()).toBe(box);
+    expect(box.value).toBe("Half a thought");
+    expect(document.activeElement).toBe(box);
+  });
+
   it("does not show a different task when opening a stale link", async () => {
     await open("/app/projects/proj-1/tasks/archived-task");
     expect(sentTo("threads/get")).toHaveLength(0);
@@ -411,8 +475,7 @@ describe("The Projects frame", () => {
     answer("devWorkspace/projects/promotePreference", secondProject);
     await open();
     const openPreferences = async (name: string) => {
-      await click("More actions", repository(name));
-      await click("Preferences");
+      await click("Preferences", repository(name));
     };
 
     await openPreferences("sample-repo");
@@ -479,6 +542,24 @@ describe("The Projects frame", () => {
     ]);
     expect(address).toBe("/app/projects/proj-1");
     expect(describeBox()?.getAttribute("aria-label")).toContain("sample-repo");
+  });
+
+  it("stays in the repository you moved to when an earlier open finishes, and lists the opened one", async () => {
+    answer("devWorkspace/projects/list", [secondProject]);
+    answer("devWorkspace/tasks/list", []);
+    const opened = deferred<DevProject>();
+    answer("devWorkspace/projects/create", () => opened.promise);
+    await open("/app/projects");
+
+    await press(repository("sample-repo").querySelector("button"), "sample repository");
+    await press(repository("second-repo").querySelector("button"), "second repository");
+    answer("devWorkspace/projects/list", [sampleProject, secondProject]);
+    await act(async () => opened.resolve(sampleProject));
+    await settle();
+
+    expect(address).toBe("/app/projects/proj-2");
+    expect(describeBox()?.getAttribute("aria-label")).toContain("second-repo");
+    expect(control("Preferences", repository("sample-repo"))).toBeTruthy();
   });
 
   it("opens a repository whose folder name is longer than a project name may be", async () => {
@@ -556,6 +637,17 @@ describe("The Projects frame", () => {
     Reflect.deleteProperty(navigator, "clipboard");
   });
 
+  it("says what a repository needs, and offers no setting, when the folder is set but lists none", async () => {
+    answer("devWorkspace/capabilities", { ...sampleCapabilities, authorizedRepositories: [] });
+    answer("devWorkspace/projects/list", []);
+    answer("devWorkspace/tasks/list", []);
+    await open("/app/projects");
+
+    expect(rail().textContent).toContain("once it has a commit");
+    expect(control("Copy setting", rail())).toBeUndefined();
+    expect(rail().textContent).not.toContain("Restart");
+  });
+
   const startedTask = (over: Partial<DevTaskDetail>): DevTaskDetail => ({
     ...sampleTaskDetail,
     id: "task-new",
@@ -569,6 +661,17 @@ describe("The Projects frame", () => {
       serveTasks(created, sampleTaskDetail);
       return created;
     });
+  }
+
+  function serveCreatePerKey(hold: (input: Input) => Promise<void> | void = () => {}) {
+    const made = new Map<string, string>();
+    answer("devWorkspace/tasks/create", async (input: Input) => {
+      const key = String(input.clientNonce);
+      if (!made.has(key)) made.set(key, String(input.initialPrompt));
+      await hold(input);
+      return startedTask({ id: `task-${[...made.keys()].indexOf(key) + 10}` });
+    });
+    return made;
   }
 
   it("sends a described change as a task, titled by its first line, in the repository it names", async () => {
@@ -721,6 +824,81 @@ describe("The Projects frame", () => {
 
     const [first, second] = sentTo("devWorkspace/tasks/create");
     expect(second?.clientNonce).not.toBe(first?.clientNonce);
+  });
+
+  it("sends different words from two tabs as two tasks, and keeps the other tab's words over a send and a reload", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const releaseA = deferred<void>();
+    const made = serveCreatePerKey(async (input) => {
+      if (input.initialPrompt === "Format counts") await releaseA.promise;
+    });
+    dropNext("devWorkspace/tasks/create");
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    const tabB = await openTab("/app/projects/proj-1");
+    expect(describeBox(tabB.host)?.value).toBe("Format counts");
+    await describeChange("Fix rounding in receipts", tabB.host);
+    await send();
+    await tabB.reload();
+    expect(describeBox(tabB.host)?.value).toBe("Fix rounding in receipts");
+
+    await send(tabB.host);
+    await act(async () => releaseA.resolve());
+    await settle();
+    expect([...made.values()]).toEqual(["Format counts", "Fix rounding in receipts"]);
+  });
+
+  it("shows a refusal that came while you were away once you are back, with your words", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const answered = deferred<Response>();
+    answer("devWorkspace/tasks/create", () => answered.promise);
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await press(
+      all("a").find((link) => link.textContent?.includes("Back to chats")),
+      "link back to the chats",
+    );
+    await act(async () => answered.resolve(refusal("This repository is busy. Try again soon.")));
+    await settle();
+    expect(address).toBe("/app");
+
+    await reopen("/app/projects/proj-1");
+    expect(describeBox()?.value).toBe("Format counts");
+    expect(host.textContent).toContain("This repository is busy. Try again soon.");
+  });
+
+  it("makes one task when the same words are sent again after a reload cut the first send off", async () => {
+    answer("devWorkspace/tasks/list", []);
+    const made = serveCreatePerKey(() =>
+      sentTo("devWorkspace/tasks/create").length === 1 ? new Promise<void>(() => {}) : undefined,
+    );
+    await open("/app/projects/proj-1");
+    await describeChange("Format counts");
+    await send();
+
+    await reload("/app/projects/proj-1");
+    expect(describeBox()?.value).toBe("Format counts");
+    await send();
+    expect(sentTo("devWorkspace/tasks/create")).toHaveLength(2);
+    expect([...made.values()]).toEqual(["Format counts"]);
+  });
+
+  it("shows how far a description is over the limit and holds Send until it fits", async () => {
+    await open("/app/projects/proj-1");
+    const box = await describeChange("x".repeat(20_003));
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toContain(
+      "3",
+    );
+    expect(sendButton()?.disabled).toBe(true);
+
+    await describeChange("x".repeat(20_000));
+    expect(box.getAttribute("aria-invalid")).toBeNull();
+    expect(sendButton()?.disabled).toBe(false);
   });
 
   it("puts the cursor in the message box of the repository you pick", async () => {

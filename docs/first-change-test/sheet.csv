@@ -1,0 +1,2 @@
+participant,condition,order_position,build,model,task,start_state,checks,start,first_message_sent,plan_seen,plan_approved,change_seen,checks_seen,accepted,seconds_to_first_accepted_change,made_by,outcome,assists,stalls_over_30s,ease_rating,notes
+P0,new,1,build-2 0000000,example-model,A/plural,account+model+projects-on,whitespace+repo-tests,14:05:00,14:06:10,14:07:02,14:07:40,14:09:15,14:09:50,14:11:30,,agent,unaided,0,1,5,"Example row, skipped by summarise.mjs."

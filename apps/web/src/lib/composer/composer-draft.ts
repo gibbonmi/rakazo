@@ -9,6 +9,7 @@ import {
 export const COMPOSER_DRAFT_STORAGE_PREFIX = "rakazo.composerDraft.";
 const COMPOSER_BINDINGS_STORAGE_PREFIX = "rakazo.composerBindings.";
 const COMPOSER_NONCE_STORAGE_PREFIX = "rakazo.composerNonce.";
+export const COMPOSER_SUBMISSION_STORAGE_PREFIX = "rakazo.composerSubmission.";
 const LEGACY_COMPOSER_SEND_STORAGE_PREFIX = "rakazo.composerSend.";
 
 // Older releases saved full send payloads. Remove them on upgrade, including chats
@@ -271,7 +272,6 @@ function forgetChat(chat: string) {
   }
 }
 
-/** Signing out leaves no saved draft, its mentions or its retry nonce for whoever uses this browser next. */
 export function clearComposerDrafts(): void {
   recording = undefined;
   deletedChats.clear();
@@ -284,6 +284,7 @@ export function clearComposerDrafts(): void {
         key?.startsWith(COMPOSER_DRAFT_STORAGE_PREFIX) ||
         key?.startsWith(COMPOSER_BINDINGS_STORAGE_PREFIX) ||
         key?.startsWith(COMPOSER_NONCE_STORAGE_PREFIX) ||
+        key?.startsWith(COMPOSER_SUBMISSION_STORAGE_PREFIX) ||
         key?.startsWith(LEGACY_COMPOSER_SEND_STORAGE_PREFIX)
       )
         localStorage.removeItem(key);

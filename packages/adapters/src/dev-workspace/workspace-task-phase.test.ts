@@ -39,6 +39,7 @@ const changed: Facts = {
   ],
   candidate: { planVersion: 1, createdAt: at(3) },
   checks: [],
+  writerActive: false,
   turn: { kind: "idle" },
 };
 
@@ -111,13 +112,27 @@ it.each<[string, Facts, DevTaskPhase]>([
   ],
   [
     "the agent asks while a check runs",
-    amend({ checks: [check("test", "running", 6)], turn: { kind: "asking" } }),
+    amend({
+      checks: [check("test", "running", 6)],
+      writerActive: true,
+      turn: { kind: "asking" },
+    }),
     "asking",
   ],
   [
     "a check running on a task still marked drifted",
-    amend({ checks: [check("test", "running", 6)] }, { status: "drifted" }),
+    amend({ checks: [check("test", "running", 6)], writerActive: true }, { status: "drifted" }),
     "checking",
+  ],
+  [
+    "a check left running with no writer on its task",
+    amend({ checks: [check("test", "running", 6)] }),
+    "check_interrupted",
+  ],
+  [
+    "a check left running with no writer on a task still marked drifted",
+    amend({ checks: [check("test", "running", 6)] }, { status: "drifted" }),
+    "drifted",
   ],
   ["an edit ended mid-write", amend({}, { status: "interrupted" }), "interrupted"],
   ["files changed outside the task", amend({}, { status: "drifted" }), "drifted"],
@@ -176,33 +191,37 @@ describe("every combination of a task's facts", () => {
       Object.entries(planCases).flatMap(([planName, { plans, grants, ...task }]) =>
         Object.entries(candidates).flatMap(([candidateName, candidate]) =>
           checkStatuses.flatMap((checkStatus) =>
-            Object.entries(turns).map(([turnName, turn]) => {
-              const facts: Facts = {
-                task: {
-                  status,
-                  archivedAt: archived ? at(20) : null,
-                  workspaceGeneration: 1,
-                  activePlanVersion: 2,
-                  approvedPlanVersion: 2,
-                  approvedWorkspaceGeneration: 1,
-                  ...task,
-                },
-                plans,
-                grants,
-                candidate,
-                checks: checkStatus === "none" ? [] : [check("test", checkStatus, 5)],
-                turn,
-              };
-              const name = [
-                `status ${status}`,
-                archived ? "archived" : "open",
-                `plan ${planName}`,
-                `candidate ${candidateName}`,
-                `check ${checkStatus}`,
-                `turn ${turnName}`,
-              ].join(", ");
-              return { name, facts, phase: taskPhase(facts) };
-            }),
+            Object.entries(turns).flatMap(([turnName, turn]) =>
+              [false, true].map((writerActive) => {
+                const facts: Facts = {
+                  task: {
+                    status,
+                    archivedAt: archived ? at(20) : null,
+                    workspaceGeneration: 1,
+                    activePlanVersion: 2,
+                    approvedPlanVersion: 2,
+                    approvedWorkspaceGeneration: 1,
+                    ...task,
+                  },
+                  plans,
+                  grants,
+                  candidate,
+                  checks: checkStatus === "none" ? [] : [check("test", checkStatus, 5)],
+                  writerActive,
+                  turn,
+                };
+                const name = [
+                  `status ${status}`,
+                  archived ? "archived" : "open",
+                  `plan ${planName}`,
+                  `candidate ${candidateName}`,
+                  `check ${checkStatus}`,
+                  `turn ${turnName}`,
+                  writerActive ? "a writer on the task" : "no writer on the task",
+                ].join(", ");
+                return { name, facts, phase: taskPhase(facts) };
+              }),
+            ),
           ),
         ),
       ),
@@ -212,6 +231,7 @@ describe("every combination of a task's facts", () => {
     facts.task.archivedAt !== null || facts.task.status === "archived";
   const open = combinations.filter((combination) => !isArchived(combination));
   const hasLiveCheck = ({ facts }: (typeof combinations)[number]) =>
+    facts.writerActive &&
     facts.checks.some((check) => check.status === "queued" || check.status === "running");
   const violations = (
     holds: (combination: (typeof combinations)[number]) => boolean,
@@ -222,7 +242,7 @@ describe("every combination of a task's facts", () => {
       .map(({ name, phase }) => `${name}: ${phase}`);
 
   it("tries every combination", () => {
-    expect(combinations).toHaveLength(statuses.length * 2 * 5 * 3 * 6 * 5);
+    expect(combinations).toHaveLength(statuses.length * 2 * 5 * 3 * 6 * 5 * 2);
   });
 
   it("I1: an archived task is archived", () => {
@@ -249,7 +269,7 @@ describe("every combination of a task's facts", () => {
     ).toEqual([]);
   });
 
-  it("I4: a phase gives the turn to the agent only while it works or a check runs", () => {
+  it("I4: a phase gives the turn to the agent only while it works or a writer runs a check", () => {
     expect(
       violations(
         (combination) =>
@@ -260,7 +280,7 @@ describe("every combination of a task's facts", () => {
     ).toEqual([]);
   });
 
-  it("I5: on an open task with no question, a queued or running check keeps the turn with the agent", () => {
+  it("I5: on an open task with no question, a check a writer is running keeps the turn with the agent", () => {
     expect(
       violations(
         ({ phase }) => DEV_TASK_PHASE_TURN[phase] === "agent",
