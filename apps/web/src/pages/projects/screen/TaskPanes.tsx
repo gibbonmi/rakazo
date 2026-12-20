@@ -11,10 +11,12 @@ export type NarrowPane = "tasks" | "chat" | "review";
 
 export function TaskPanes({
   task,
+  repositoryLabel,
   activePane,
   onTaskUpdated,
 }: {
   task: DevTaskDetail;
+  repositoryLabel: string;
   activePane: NarrowPane;
   onTaskUpdated: () => void;
 }) {
@@ -27,7 +29,12 @@ export function TaskPanes({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <TaskHeader task={task} view={view} quietSince={quietSince} />
+      <TaskHeader
+        task={task}
+        view={view}
+        quietSince={quietSince}
+        repositoryLabel={repositoryLabel}
+      />
       <div className="flex min-h-0 min-w-0 flex-1">
         <TaskTimeline
           task={task}

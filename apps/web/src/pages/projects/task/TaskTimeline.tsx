@@ -135,7 +135,7 @@ function TimelineRow({
           task={task}
           item={item}
           approve={
-            view.phase === "plan_ready" || view.phase === "failed"
+            view.next === "approve" || view.phase === "failed"
               ? { ...approval, primary: view.next === "approve" }
               : null
           }

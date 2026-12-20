@@ -8,7 +8,13 @@ import type {
   ThreadSnapshot,
 } from "@rakazo/contracts";
 import { isRunWorking } from "@rakazo/core";
-import { approvedCurrentPlan, hasActiveGrant, latestPlanRevision } from "../inspector-helpers";
+import {
+  approvedCurrentPlan,
+  hasActiveGrant,
+  latestPlanRevision,
+  planBeforeStartOver,
+} from "../plan-state";
+import { phaseOf } from "../task-phase";
 
 type Block<Kind extends MessageBlock["kind"]> = Extract<MessageBlock, { kind: Kind }>;
 
@@ -64,21 +70,23 @@ function saidItems(snapshot: ThreadSnapshot | null): TimelineItem[] {
   });
 }
 
+function planItem(plan: DevPlanRevision, approved: boolean): TimelineItem {
+  return {
+    kind: "plan",
+    key: "plan",
+    at: plan.createdAt,
+    plan,
+    revision: plan.version > 1 ? plan.version : null,
+    standing: approved ? "approved" : "draft",
+  };
+}
+
 function planItems(task: DevTaskDetail): TimelineItem[] {
   const plan = latestPlanRevision(task);
   if (!plan) return [];
   const approved =
     approvedCurrentPlan(task)?.id === plan.id && hasActiveGrant(task, plan, "workspace.write");
-  return [
-    {
-      kind: "plan",
-      key: "plan",
-      at: plan.createdAt,
-      plan,
-      revision: plan.version > 1 ? plan.version : null,
-      standing: approved ? "approved" : "draft",
-    },
-  ];
+  return [planItem(plan, approved)];
 }
 
 function editItems(task: DevTaskDetail): TimelineItem[] {
@@ -128,12 +136,16 @@ export function timelineItems(
   snapshot: ThreadSnapshot | null,
   quietSince: number | null,
 ): TimelineItem[] {
+  const again = planBeforeStartOver(task);
+  const phase = phaseOf(task, snapshot?.run?.status ?? null);
   const items = [
     ...saidItems(snapshot),
     ...planItems(task),
+    ...(again && phase !== "new" ? [planItem(again, false)] : []),
     ...editItems(task),
     ...checkItems(task),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  if (again && phase === "new") items.push(planItem(again, false));
   if (quietSince === null) return items;
   const at = new Date(quietSince).toISOString();
   return [...items, { key: "tail", at, kind: "tail", since: quietSince }];
