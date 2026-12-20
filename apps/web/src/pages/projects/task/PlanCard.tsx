@@ -23,7 +23,6 @@ function ChipRow({ label, children }: { label: ReactNode; children: ReactNode })
   );
 }
 
-/** For the tick only; the server decides what may be written. */
 function touches(rule: string, path: string): boolean {
   const base = rule.replace(/^\.\//, "").replace(/\/?\**$/, "");
   return base === "" || base === "." || path === base || path.startsWith(`${base}/`);

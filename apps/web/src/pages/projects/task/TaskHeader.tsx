@@ -34,7 +34,6 @@ export function TaskHeader({
 }: {
   task: DevTaskDetail;
   view: TaskView;
-  /** Set while the agent has the turn. */
   quietSince: number | null;
 }) {
   return (

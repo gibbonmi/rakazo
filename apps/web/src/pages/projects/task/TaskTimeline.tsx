@@ -216,7 +216,6 @@ export function TaskTimeline({
     composer.current?.focus();
   };
   const stoppedEmpty = view.phase === "stopped" && task.activeCandidate === null;
-  // A run that left nothing to look at leaves only words to add.
   useEffect(() => {
     if (stoppedEmpty && document.activeElement === document.body) composer.current?.focus();
   }, [stoppedEmpty]);

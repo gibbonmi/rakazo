@@ -30,7 +30,6 @@ export type TimelineItem = { key: string; at: string } & (
     }
   | { kind: "edit"; file: DevCandidateFile }
   | { kind: "check"; run: DevTaskCheck }
-  /** The agent has the turn; `since` is when anything last arrived. */
   | { kind: "tail"; since: number }
 );
 
@@ -82,7 +81,6 @@ function planItems(task: DevTaskDetail): TimelineItem[] {
   ];
 }
 
-/** A candidate holds the whole change so far, so an edit is what differs from the one before. */
 function editItems(task: DevTaskDetail): TimelineItem[] {
   const written = new Map<string, string>();
   return task.candidates
@@ -103,7 +101,6 @@ function checkItems(task: DevTaskDetail): TimelineItem[] {
   return task.checks
     .filter((run) => run.workspaceGeneration === task.workspaceGeneration)
     .map((run) => ({
-      // A row that fails must mount afresh to arrive open.
       key: `check:${run.id}:${run.status}`,
       at: run.startedAt ?? run.createdAt,
       kind: "check",
@@ -111,7 +108,6 @@ function checkItems(task: DevTaskDetail): TimelineItem[] {
     }));
 }
 
-/** When anything last arrived about the task: what a quiet spell is counted from. */
 export function lastEventAt(
   task: DevTaskDetail,
   snapshot: ThreadSnapshot | null,
