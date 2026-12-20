@@ -1949,4 +1949,72 @@ describe("What the agent did", () => {
     expect(control("Continue", thread())).toBeTruthy();
     expect(document.activeElement).toBe(composer());
   });
+
+  it("does not attribute a prior plan's passed check to a revised approved plan", async () => {
+    const revisedPlan = {
+      ...approvedPlan,
+      id: "plan-2",
+      version: 2,
+      createdAt: "2026-04-06T00:05:00.000Z",
+    };
+    const revisedTask: DevTaskDetail = {
+      ...ran,
+      phase: "stopped",
+      activePlanVersion: 2,
+      approvedPlanVersion: 2,
+      plans: [approvedPlan, revisedPlan],
+      grants: [
+        {
+          planVersion: 2,
+          workspaceGeneration: 1,
+          operation: "workspace.write",
+          status: "granted",
+        } as DevTaskDetail["grants"][number],
+      ],
+      checks: [
+        {
+          ...sampleTaskDetail.checks[0]!,
+          status: "passed",
+          createdAt: "2026-04-06T00:04:30.000Z",
+        },
+      ],
+    };
+    serveTasks(revisedTask);
+    await open();
+
+    await press(
+      thread().querySelector('[aria-label="Plan"] button') as HTMLElement,
+      "revised plan",
+    );
+
+    expect(mark("Plan")!.querySelector('[aria-label="Passed"]')).toBeNull();
+  });
+
+  it("shows patch metadata when expanding a binary or rename edit with no hunks", async () => {
+    const binaryCandidate = {
+      ...sampleCandidate,
+      changedFiles: [
+        {
+          path: "assets/logo.png",
+          status: "modified" as const,
+          additions: 0,
+          deletions: 0,
+          patch:
+            "diff --git a/assets/logo.png b/assets/logo.png\nindex 1111111..2222222 100644\nBinary files a/assets/logo.png and b/assets/logo.png differ\n",
+        },
+      ],
+    };
+    serveTasks({
+      ...ran,
+      activeCandidate: binaryCandidate,
+      candidates: [binaryCandidate],
+    });
+    await open();
+
+    await click("assets/logo.png", thread());
+
+    expect(thread().textContent).toContain(
+      "Binary files a/assets/logo.png and b/assets/logo.png differ",
+    );
+  });
 });
