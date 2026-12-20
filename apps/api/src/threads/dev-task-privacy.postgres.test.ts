@@ -614,7 +614,7 @@ describePostgres(
       const trackedEvents = { ...events, publishChatAlert };
       const capturedRequests: AgentRunRequest[] = [];
       const toolResults: Array<{ name: string; result: unknown }> = [];
-      let phase: "plan" | "helper" | "edit" = "plan";
+      let phase: "plan" | "helper" | "edit" | "post-reset" = "plan";
 
       const runtime: AgentRuntime = {
         describe: () => ({
@@ -672,6 +672,17 @@ describePostgres(
               toolResults.push({ name: `helper:${call.name}`, result });
             }
             yield { type: "text", text: "Helper reviewed math.mjs safely." };
+            yield { type: "done" };
+            return;
+          }
+          if (phase === "post-reset") {
+            const result = await request.executeTool!(
+              "workspace_write_file",
+              { path: "src/math.mjs", content: "// stale approval\n" },
+              "pr-write",
+            );
+            toolResults.push({ name: "post-reset:workspace_write_file", result });
+            yield { type: "text", text: "Waiting for plan approval on the new worktree." };
             yield { type: "done" };
             return;
           }
@@ -864,6 +875,37 @@ describePostgres(
 
       expect(byName("edit:workspace_write_file:e-write")).toMatchObject({ ok: true });
       expect(JSON.stringify(byName("edit:workspace_write_file:e-oob"))).toContain("write scope");
+
+      // Phase 4: After Start over (reset_to_base), the prompt conveys the prior plan as draft, not approved.
+      const resetTask = await ownerClient.devWorkspace.workspace.recover({
+        taskId: task.id,
+        action: "reset_to_base",
+        operationKey: `reset-${fixture.suffix}`,
+      });
+      expect(resetTask.workspaceGeneration).toBe(2);
+      expect(resetTask.approvedPlanVersion).toBeNull();
+
+      phase = "post-reset";
+      const sent3 = await ownerClient.threads.send({
+        devTaskId: task.id,
+        text: "Continue on the reset worktree",
+        clientNonce: `post-reset-${fixture.suffix}`,
+      });
+      await runAsTenant(ownerActor, () => executor.continueRun(sent3.runId, "worker-1"));
+
+      const run3After = await system.run.findUniqueOrThrow({ where: { id: sent3.runId } });
+      expect(run3After.status).toBe("completed");
+      expect(run3After.error).toBeNull();
+
+      const postResetReq = capturedRequests.at(-1)!;
+      expect(postResetReq.prompt).toContain("(workspace generation 2)");
+      expect(postResetReq.prompt).toContain(
+        "Current plan v2 (draft, revised by user): Add triple helper per user review",
+      );
+      expect(postResetReq.prompt).not.toContain("Current plan v2 (approved,");
+      expect(JSON.stringify(byName("post-reset:workspace_write_file"))).toContain(
+        "workspace generation",
+      );
 
       // Still zero chat alerts or push notifications sent to ordinary bot chat UI!
       expect(publishChatAlert).not.toHaveBeenCalled();

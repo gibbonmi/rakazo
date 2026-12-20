@@ -82,6 +82,60 @@ describe("dev task prompt context and tool selection", () => {
     expect(DEV_TASK_PLAN_SAVED_NOTE).toContain("Wait for the user to approve");
   });
 
+  it("reports a prior-worktree approved plan as draft when approval does not match the current worktree", () => {
+    const baseInput = {
+      projectName: "Sample Repo",
+      repositoryKey: "sample-repo",
+      taskTitle: "Add size formatter",
+      taskStatus: "planning",
+      baseRef: "main",
+      baseCommit: "abcdef1234567890",
+      workspaceGeneration: 2,
+      isHelper: false,
+      activePlan: {
+        id: "plan-1",
+        taskId: "task-1",
+        version: 1,
+        workspaceGeneration: 1,
+        baseCommit: "abcdef1234567890",
+        summary: "Update formatter",
+        planSteps: [{ id: "s1", title: "Handle KB units" }],
+        writeScope: ["src/formatter.mjs"],
+        namedChecks: ["test"],
+        status: "approved" as const,
+        createdByActor: "bot" as const,
+        approvedByUserId: "user-1",
+        approvedAt: "2026-12-18T12:00:00.000Z",
+        createdAt: "2026-12-18T11:55:00.000Z",
+      },
+      approvedPlanVersion: null,
+      approvedWorkspaceGeneration: null,
+      checkCommands: [],
+      projectPreferences: [],
+      taskPreferences: [],
+    };
+
+    const afterStartOver = devTaskSystemContext(baseInput);
+    expect(afterStartOver).toContain("Current plan v1 (draft, revised by bot): Update formatter");
+    expect(afterStartOver).not.toContain("Current plan v1 (approved,");
+
+    const staleRevisionGeneration = devTaskSystemContext({
+      ...baseInput,
+      approvedPlanVersion: 1,
+      approvedWorkspaceGeneration: 2,
+    });
+    expect(staleRevisionGeneration).toContain(
+      "Current plan v1 (draft, revised by bot): Update formatter",
+    );
+    expect(staleRevisionGeneration).not.toContain("Current plan v1 (approved,");
+
+    const superseded = devTaskSystemContext({
+      ...baseInput,
+      activePlan: { ...baseInput.activePlan, status: "superseded" },
+    });
+    expect(superseded).toContain("Current plan v1 (superseded, revised by bot): Update formatter");
+  });
+
   it("offers read/write tools to main turns, read-only tools to helpers, and blocks recursive subagents on helper_result", () => {
     const mainNames = new Set(
       selectDevTaskBuiltinTools({ trigger: "user", historyRetrievalEnabled: true }).map(

@@ -105,7 +105,15 @@ describe("inferScript development tasks", () => {
     approvedAt: "2026-12-18T00:00:00.000Z",
     createdAt: "2026-12-18T00:00:00.000Z",
   };
-  const taskTurn = (message: string, activePlan: DevPlanRevision | null) =>
+  const taskTurn = (
+    message: string,
+    activePlan: DevPlanRevision | null,
+    overrides?: {
+      workspaceGeneration?: number;
+      approvedPlanVersion?: number | null;
+      approvedWorkspaceGeneration?: number | null;
+    },
+  ) =>
     `<dev_workspace>\n${devTaskSystemContext({
       projectName: "Fixture",
       repositoryKey: "workspace-roots/fixture",
@@ -118,6 +126,7 @@ describe("inferScript development tasks", () => {
       activePlan,
       approvedPlanVersion: activePlan?.status === "approved" ? activePlan.version : null,
       approvedWorkspaceGeneration: activePlan?.status === "approved" ? 1 : null,
+      ...overrides,
       checkCommands: [{ name: "patch-whitespace", command: "builtin", args: ["patch-whitespace"] }],
       projectPreferences: [],
       taskPreferences: [],
@@ -140,6 +149,15 @@ describe("inferScript development tasks", () => {
     ]);
     const draftPlan = { ...approvedPlan, status: "draft" as const };
     expect(inferScript(taskTurn("Go ahead.", draftPlan))[0]?.toolCalls).toBeUndefined();
+    expect(
+      inferScript(
+        taskTurn("Go ahead.", approvedPlan, {
+          workspaceGeneration: 2,
+          approvedPlanVersion: null,
+          approvedWorkspaceGeneration: null,
+        }),
+      ),
+    ).toEqual([{ assistant: "Waiting for you to approve the plan.", complete: true }]);
     expect(
       inferScript(taskTurn("Plan v1 is approved. Continue implementing.", approvedPlan))[0]
         ?.toolCalls,
