@@ -1273,6 +1273,314 @@ describe("The open task", () => {
     expect(commentBox()?.value).toBe("About petabytes");
   });
 
+  it("retries an interrupted check with a fresh key on one click without duplicating unknown failures", async () => {
+    const approved = {
+      ...sampleTaskDetail,
+      phase: "changed" as const,
+      approvedPlanVersion: 1,
+      approvedWorkspaceGeneration: 1,
+      plans: [{ ...sampleTaskDetail.plans[0]!, status: "approved" as const }],
+      grants: [
+        {
+          id: "grant-write",
+          taskId: "task-1",
+          planRevisionId: "plan-1",
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.write",
+          operationKey: "approve:v1:g1:write",
+          status: "consumed" as const,
+          grantedAt: now,
+          consumedAt: now,
+          invalidatedAt: null,
+          invalidationReason: null,
+        },
+        {
+          id: "grant-check",
+          taskId: "task-1",
+          planRevisionId: "plan-1",
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.check",
+          operationKey: "approve:v1:g1:check",
+          status: "granted" as const,
+          grantedAt: now,
+          consumedAt: null,
+          invalidatedAt: null,
+          invalidationReason: null,
+        },
+      ],
+      checks: [],
+    };
+    let current: DevTaskDetail = approved;
+    const receipts = new Map<string, DevTaskDetail["checks"][number]>();
+    let executions = 0;
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/checks/run", (input: Input) => {
+      const key = input.operationKey as string;
+      const replay = receipts.get(key);
+      if (replay) return replay;
+      executions += 1;
+      if (executions === 1) {
+        const interrupted: DevTaskDetail["checks"][number] = {
+          ...sampleTaskDetail.checks[0]!,
+          id: "check-int-1",
+          status: "interrupted",
+          exitCode: null,
+          operationKey: key,
+          output: "Isolated check timed out.",
+        };
+        receipts.set(key, interrupted);
+        current = {
+          ...current,
+          phase: "check_interrupted",
+          latestCheckStatus: "interrupted",
+          checks: [interrupted],
+        };
+        throw new TypeError("runner crashed");
+      }
+      const passed: DevTaskDetail["checks"][number] = {
+        ...sampleTaskDetail.checks[0]!,
+        id: "check-pass-2",
+        status: "passed",
+        exitCode: 0,
+        operationKey: key,
+        output: "ok 1 - formatBytes PB",
+      };
+      receipts.set(key, passed);
+      current = {
+        ...current,
+        phase: "verified",
+        status: "verified",
+        latestCheckStatus: "passed",
+        checks: [passed, ...current.checks],
+      };
+      return passed;
+    });
+    await open();
+
+    await click("Run checks");
+    expect(executions).toBe(1);
+    expect(host.textContent).toContain("runner crashed");
+
+    await click("Run checks");
+    const [firstCall, retryCall] = sentTo("devWorkspace/checks/run");
+    expect(retryCall?.operationKey).not.toBe(firstCall?.operationKey);
+    expect(executions).toBe(2);
+    expect(current.phase).toBe("verified");
+  });
+
+  it("uses candidate-specific retry keys for diff line comments across candidate updates", async () => {
+    let current = sampleTaskDetail;
+    const savedByNonce = new Map<string, { candidateId: string; comment: string }>();
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/feedback/submit", (input: Input) => {
+      const nonce = input.clientNonce as string;
+      const candidateId = input.candidateId as string;
+      const comment = input.comment as string;
+      const existing = savedByNonce.get(nonce);
+      if (existing && (existing.candidateId !== candidateId || existing.comment !== comment)) {
+        return Response.json(
+          {
+            json: {
+              defined: false,
+              code: "CONFLICT",
+              status: 409,
+              message: "Feedback has changed. Submit it as a new comment.",
+            },
+          },
+          { status: 409 },
+        );
+      }
+      if (!existing && candidateId === "cand-1") {
+        savedByNonce.set(nonce, { candidateId, comment });
+        throw new TypeError("offline");
+      }
+      savedByNonce.set(nonce, { candidateId, comment });
+      return { id: `fb-${candidateId}` };
+    });
+    await open();
+
+    await press(addedLine(), "added line on cand-1");
+    await writeComment("Use exact binary divisor");
+    await sendComment();
+    expect(host.textContent).toContain("offline");
+
+    const cand2 = { ...sampleTaskDetail.activeCandidate!, id: "cand-2", sequence: 2 };
+    current = {
+      ...sampleTaskDetail,
+      activeCandidateId: "cand-2",
+      activeCandidate: cand2,
+      candidates: [...sampleTaskDetail.candidates, cand2],
+    };
+    await rereadEverything();
+
+    await press(addedLine(), "added line on cand-2");
+    await writeComment("Use exact binary divisor");
+    await sendComment();
+
+    const [first, second] = sentTo("devWorkspace/feedback/submit");
+    expect(first?.candidateId).toBe("cand-1");
+    expect(second?.candidateId).toBe("cand-2");
+    expect(second?.clientNonce).not.toBe(first?.clientNonce);
+    expect(host.textContent).not.toContain("Feedback has changed");
+    expect(commentBox()).toBeNull();
+  });
+
+  it("disables redo, checks and patch download while starting over is in flight", async () => {
+    const heldReset = deferred<DevTaskDetail>();
+    const unrunTask: DevTaskDetail = {
+      ...sampleTaskDetail,
+      phase: "changed",
+      approvedPlanVersion: 1,
+      approvedWorkspaceGeneration: 1,
+      plans: [{ ...sampleTaskDetail.plans[0]!, status: "approved" }],
+      grants: [
+        {
+          id: "grant-write",
+          taskId: "task-1",
+          planRevisionId: "plan-1",
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.write",
+          operationKey: "approve:v1:g1:write",
+          status: "consumed",
+          grantedAt: now,
+          consumedAt: now,
+          invalidatedAt: null,
+          invalidationReason: null,
+        },
+        {
+          id: "grant-check",
+          taskId: "task-1",
+          planRevisionId: "plan-1",
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.check",
+          operationKey: "approve:v1:g1:check",
+          status: "granted",
+          grantedAt: now,
+          consumedAt: null,
+          invalidatedAt: null,
+          invalidationReason: null,
+        },
+      ],
+      checks: [],
+    };
+    serveTasks(unrunTask);
+    answer("devWorkspace/workspace/recover", () => heldReset.promise);
+    await open();
+
+    await click("Redo", document.body);
+    await click("Start over");
+    await click("Start over", document.body.querySelector('[role="alertdialog"]')!);
+
+    expect((control("Redo") as HTMLButtonElement).disabled).toBe(true);
+    expect((control("Run checks") as HTMLButtonElement).disabled).toBe(true);
+    expect((control("Download patch") as HTMLButtonElement).disabled).toBe(true);
+    expect((control("Run test", review()) as HTMLButtonElement).disabled).toBe(true);
+
+    heldReset.resolve(unrunTask);
+    await settle();
+  });
+
+  it("renders Resume as the single primary action when both drift and interruption are true", async () => {
+    serveTasks({
+      ...drifted,
+      status: "interrupted",
+      phase: "interrupted",
+      reconciliation: {
+        ...drifted.reconciliation,
+        driftDetected: true,
+        interrupted: true,
+      },
+    });
+    await open();
+
+    const changeBar = document.body.querySelector('section[aria-label="Change actions"]')!;
+    const primaryButtons = all("button", changeBar).filter((button) =>
+      button.className.split(/\s+/).includes("bg-primary"),
+    );
+    expect(primaryButtons.map((button) => button.textContent?.trim())).toEqual(["Resume"]);
+    expect(control("Keep these edits", changeBar)).toBeTruthy();
+  });
+
+  it("keeps an opened check output row open in the review strip across status updates", async () => {
+    const initial: DevTaskDetail = {
+      ...sampleTaskDetail,
+      phase: "check_interrupted",
+      approvedPlanVersion: 1,
+      approvedWorkspaceGeneration: 1,
+      plans: [{ ...sampleTaskDetail.plans[0]!, status: "approved" }],
+      checks: [
+        {
+          ...sampleTaskDetail.checks[0]!,
+          status: "interrupted",
+          exitCode: null,
+          output: "Timed out waiting for runner",
+        },
+      ],
+    };
+    let current = initial;
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    await open();
+
+    await click("$ node --test test/format.test.js", review());
+    expect(review().textContent).toContain("Timed out waiting for runner");
+
+    current = {
+      ...initial,
+      phase: "check_failed",
+      checks: [
+        {
+          ...sampleTaskDetail.checks[0]!,
+          status: "failed",
+          exitCode: 1,
+          output: "Assertion failed on PB line",
+        },
+      ],
+    };
+    await rereadEverything();
+
+    expect(review().textContent).toContain("Assertion failed on PB line");
+  });
+
+  it("dismisses a line comment on Escape, returns focus to the diff line, enforces the limit and styles diff focus", async () => {
+    await open();
+
+    const trigger = addedLine()!;
+    expect(trigger.className).toContain("outline-none");
+    expect(trigger.className).toContain("focus-visible:ring-ring");
+
+    await press(trigger, "added line");
+    expect(commentBox()).toBeTruthy();
+
+    await act(async () => {
+      commentBox()!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    await settle();
+    expect(commentBox()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    await press(trigger, "added line again");
+    await click("Cancel", commentBox()!.closest("form")!);
+    expect(commentBox()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    await press(trigger, "added line limit");
+    await writeComment("x".repeat(8_001));
+    const form = commentBox()!.closest("form")!;
+    const status = form.querySelector('[role="status"]');
+    expect(status?.textContent).toContain("1 character over the limit");
+    expect(form.querySelector('[role="alert"]')).toBeNull();
+    expect((control("Comment", form) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("offers a retry after a failed run, and answers a pending tool question and stops a helper", async () => {
     answer("threads/get", {
       ...sampleSnapshot,
