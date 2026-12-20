@@ -5,9 +5,9 @@ import type {
   DevRecoveryAction,
   DevTaskDetail,
 } from "@rakazo/contracts";
-import { newClientId } from "@rakazo/core";
+import { errorStatus, newClientId } from "@rakazo/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import {
   beginComposerDraftSubmission,
   keepComposerRetryNonce,
@@ -19,9 +19,109 @@ import { spaceChanged } from "../../../lib/query/space-changes";
 import { errorText } from "../../../lib/query/user-error";
 import { planBeforeStartOver } from "../plan-state";
 import { approvalGrants } from "../task/plan-approval";
-import { reviewRefusal, setRefusal } from "./task-refusals";
+import {
+  clearRefusalIfCurrent,
+  refusalRevision,
+  reviewRefusal,
+  setRefusal,
+  setRefusalIfCurrent,
+} from "./task-refusals";
+
+type AcceptanceAction = "accept" | "undo";
+
+type AcceptanceState = {
+  acceptedAt: string | null;
+  acceptedRefState: "present" | "moved" | "gone" | null;
+};
+
+type PendingAcceptanceKey = {
+  taskId: string;
+  candidateId: string;
+  action: AcceptanceAction;
+  operationKey: string;
+  started: AcceptanceState;
+  errorRevision: number | null;
+};
 
 const pendingContinueNonces = new Map<string, string>();
+const pendingAcceptanceKeys = new Map<string, PendingAcceptanceKey>();
+
+const UNCERTAIN_DELIVERY_STATUSES = new Set([408, 429, 502, 503, 504]);
+
+function shouldKeepAcceptanceKey(error: unknown): boolean {
+  const status = errorStatus(error);
+  return status === undefined || UNCERTAIN_DELIVERY_STATUSES.has(status);
+}
+
+function acceptanceSlot(taskId: string, candidateId: string, action: AcceptanceAction): string {
+  return `${taskId}:${candidateId}:${action}`;
+}
+
+function acceptanceStateOf(candidate: DevTaskDetail["activeCandidate"]): AcceptanceState {
+  return {
+    acceptedAt: candidate?.acceptedAt ?? null,
+    acceptedRefState: candidate?.acceptedRefState ?? null,
+  };
+}
+
+function sameAcceptanceState(left: AcceptanceState, right: AcceptanceState): boolean {
+  return left.acceptedAt === right.acceptedAt && left.acceptedRefState === right.acceptedRefState;
+}
+
+function acceptanceActionLanded(
+  action: AcceptanceAction,
+  started: AcceptanceState,
+  current: AcceptanceState,
+): boolean {
+  if (action === "accept") {
+    if (started.acceptedAt === null) return current.acceptedAt !== null;
+    return (
+      current.acceptedAt !== null &&
+      (current.acceptedRefState !== "gone" || current.acceptedAt !== started.acceptedAt)
+    );
+  }
+  if (started.acceptedAt !== null) return current.acceptedAt === null;
+  return current.acceptedRefState !== "present";
+}
+
+function acceptanceOutcomeObserved(
+  task: DevTaskDetail,
+  candidateId: string,
+  action: AcceptanceAction,
+  started: AcceptanceState,
+): boolean {
+  const activeCandidate = task.activeCandidate;
+  if (!activeCandidate || activeCandidate.id !== candidateId) return true;
+  return acceptanceActionLanded(action, started, acceptanceStateOf(activeCandidate));
+}
+
+function reconcileTaskAcceptanceKeys(task: DevTaskDetail): void {
+  const activeCandidate = task.activeCandidate;
+  for (const [slot, pending] of pendingAcceptanceKeys) {
+    if (pending.taskId !== task.id) continue;
+    const observed = acceptanceOutcomeObserved(
+      task,
+      pending.candidateId,
+      pending.action,
+      pending.started,
+    );
+    if (
+      !activeCandidate ||
+      activeCandidate.id !== pending.candidateId ||
+      !sameAcceptanceState(pending.started, acceptanceStateOf(activeCandidate))
+    ) {
+      pendingAcceptanceKeys.delete(slot);
+    }
+    if (observed && pending.errorRevision !== null) {
+      clearRefusalIfCurrent(reviewRefusal(task.id), pending.errorRevision);
+    }
+  }
+}
+
+export function clearTaskActionKeys(): void {
+  pendingContinueNonces.clear();
+  pendingAcceptanceKeys.clear();
+}
 
 function useRetryKeys() {
   const keys = useRef(new Map<string, string>());
@@ -265,6 +365,157 @@ export function useRecover(task: DevTaskDetail) {
     pending: recover.pending,
     run: (action: DevRecoveryAction) => recover.run(submission(action)),
   };
+}
+
+type AcceptanceRunInput = {
+  taskId: string;
+  candidateId: string;
+  slot: string;
+  oppositeSlot: string;
+  operationKey: string;
+  started: AcceptanceState;
+  onSettled?: (detail: DevTaskDetail) => void;
+};
+
+function useCandidateAcceptanceAction(
+  task: DevTaskDetail,
+  action: AcceptanceAction,
+  fallback: string,
+) {
+  const queries = useSpaceQueries();
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    reconcileTaskAcceptanceKeys(task);
+  }, [task]);
+
+  const mutation = useSave({
+    save: async (input: AcceptanceRunInput, client) => {
+      const { taskId, candidateId, slot, oppositeSlot, operationKey, started } = input;
+      setRefusal(reviewRefusal(taskId), null);
+      let outcome:
+        | { saved: true }
+        | { saved: false; uncertain: boolean; message: string; failureRevision: number }
+        | null = null;
+      let savedDetail: DevTaskDetail | null = null;
+      try {
+        if (action === "accept") {
+          savedDetail = await client.devWorkspace.candidates.accept({
+            taskId,
+            candidateId,
+            operationKey,
+          });
+        } else {
+          savedDetail = await client.devWorkspace.candidates.undoAccept({
+            taskId,
+            candidateId,
+            operationKey,
+          });
+        }
+        pendingAcceptanceKeys.delete(slot);
+        pendingAcceptanceKeys.delete(oppositeSlot);
+        outcome = { saved: true };
+      } catch (error) {
+        const uncertain = shouldKeepAcceptanceKey(error);
+        const message = errorText(error, fallback);
+        const failureRevision = refusalRevision(reviewRefusal(taskId));
+        if (uncertain) {
+          pendingAcceptanceKeys.set(slot, {
+            taskId,
+            candidateId,
+            action,
+            operationKey,
+            started,
+            errorRevision: null,
+          });
+        } else {
+          pendingAcceptanceKeys.delete(slot);
+        }
+        outcome = { saved: false, uncertain, message, failureRevision };
+        throw error;
+      } finally {
+        try {
+          await spaceChanged("projects", queryClient);
+        } finally {
+          const refreshed = queryClient.getQueryData<DevTaskDetail>(
+            queries.devWorkspace.tasks.get.queryKey({ input: { taskId } }),
+          );
+          if (outcome && !outcome.saved) {
+            const observed =
+              outcome.uncertain &&
+              refreshed !== undefined &&
+              acceptanceOutcomeObserved(refreshed, candidateId, action, started);
+            if (!observed) {
+              const writtenRevision = setRefusalIfCurrent(
+                reviewRefusal(taskId),
+                outcome.failureRevision,
+                outcome.message,
+              );
+              if (outcome.uncertain && writtenRevision !== null) {
+                const pending = pendingAcceptanceKeys.get(slot);
+                if (pending && pending.operationKey === operationKey) {
+                  pending.errorRevision = writtenRevision;
+                }
+              }
+            }
+            if (outcome.uncertain && refreshed) reconcileTaskAcceptanceKeys(refreshed);
+          }
+        }
+      }
+      const refreshed = queryClient.getQueryData<DevTaskDetail>(
+        queries.devWorkspace.tasks.get.queryKey({ input: { taskId } }),
+      );
+      return refreshed ?? savedDetail;
+    },
+    onSaved: (detail, input) => {
+      if (detail) input.onSettled?.(detail);
+    },
+  });
+
+  return {
+    pending: mutation.pending,
+    run: (onSettled?: (detail: DevTaskDetail) => void) => {
+      const candidate = task.activeCandidate;
+      if (!candidate) return;
+      reconcileTaskAcceptanceKeys(task);
+      const slot = acceptanceSlot(task.id, candidate.id, action);
+      const oppositeAction: AcceptanceAction = action === "accept" ? "undo" : "accept";
+      const oppositeSlot = acceptanceSlot(task.id, candidate.id, oppositeAction);
+      const started = acceptanceStateOf(candidate);
+      const cached = pendingAcceptanceKeys.get(slot);
+      const operationKey =
+        cached && sameAcceptanceState(cached.started, started)
+          ? cached.operationKey
+          : `${action}:${newClientId()}`;
+      pendingAcceptanceKeys.set(slot, {
+        taskId: task.id,
+        candidateId: candidate.id,
+        action,
+        operationKey,
+        started,
+        errorRevision: null,
+      });
+      mutation.run({
+        taskId: task.id,
+        candidateId: candidate.id,
+        slot,
+        oppositeSlot,
+        operationKey,
+        started,
+        onSettled,
+      });
+    },
+  };
+}
+
+export function useAcceptCandidate(task: DevTaskDetail) {
+  const { t } = useLingui();
+  return useCandidateAcceptanceAction(task, "accept", t`Could not accept change`);
+}
+
+export function useUndoAccept(task: DevTaskDetail) {
+  const { t } = useLingui();
+  return useCandidateAcceptanceAction(task, "undo", t`Could not undo accept`);
 }
 
 export function useDownloadPatch(taskId: string) {

@@ -37,6 +37,48 @@ describe("rail rows", () => {
     expect(row("changed", true).stats).toEqual({ additions: 1, deletions: 0 });
     expect(row("changed").stats).toBeNull();
   });
+
+  it("marks an accepted task as closed with the accepted branch fact", () => {
+    expect(row("accepted")).toMatchObject({
+      turn: "closed",
+      checks: null,
+      accepted: "present",
+    });
+    expect(row("verified")).toMatchObject({
+      turn: "you",
+      checks: "passed",
+      accepted: null,
+    });
+  });
+
+  it("reflects moved or removed branch state on the open accepted task without changing unopened list rows", () => {
+    const accepted = TASK_PHASE_FIXTURES.accepted.task;
+    const moved = {
+      ...accepted,
+      activeCandidate: { ...accepted.activeCandidate!, acceptedRefState: "moved" as const },
+    };
+    const gone = {
+      ...accepted,
+      activeCandidate: { ...accepted.activeCandidate!, acceptedRefState: "gone" as const },
+    };
+    const otherAccepted = {
+      ...accepted,
+      id: "task-2",
+      title: "Other accepted task",
+    };
+
+    const movedRows = railRepositories(
+      [sampleProject],
+      [summaryOf(moved), summaryOf(otherAccepted)],
+      moved,
+      [],
+    )[0]!.tasks;
+    expect(movedRows[0]!.accepted).toBe("moved");
+    expect(movedRows[1]!.accepted).toBe("present");
+
+    const goneRows = railRepositories([sampleProject], [summaryOf(gone)], gone, [])[0]!.tasks;
+    expect(goneRows[0]!.accepted).toBe("gone");
+  });
 });
 
 describe("repositories not opened yet", () => {

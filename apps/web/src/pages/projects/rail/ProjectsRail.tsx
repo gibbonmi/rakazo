@@ -1,6 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { cn, Spinner } from "@rakazo/ui-web";
-import { Check, FolderGit2, Plus, Sparkles, X } from "lucide-react";
+import { Check, FolderGit2, GitBranch, Plus, Sparkles, X } from "lucide-react";
 import { CopyButton } from "../../../components/CopyButton";
 import { IconTooltip } from "../../../components/IconTooltip";
 import { IconAction } from "../IconAction";
@@ -32,7 +32,22 @@ function TaskRow({
         <TurnMark turn={task.turn} />
         <span className="min-w-0 flex-1 truncate">{task.title}</span>
         {task.stats ? <LineCounts {...task.stats} /> : null}
-        {task.checks === "passed" ? (
+        {task.accepted ? (
+          <GitBranch
+            role="img"
+            aria-label={
+              task.accepted === "moved"
+                ? t`Accepted, branch moved`
+                : task.accepted === "gone"
+                  ? t`Accepted, branch removed`
+                  : t`Accepted`
+            }
+            className={cn(
+              "size-3.5 shrink-0",
+              task.accepted === "present" ? "text-success" : "text-warning",
+            )}
+          />
+        ) : task.checks === "passed" ? (
           <Check role="img" aria-label={t`Checks passed`} className="size-3.5 text-success" />
         ) : task.checks === "failed" ? (
           <X role="img" aria-label={t`Check failed`} className="size-3.5 text-destructive" />

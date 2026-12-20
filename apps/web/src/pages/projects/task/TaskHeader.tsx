@@ -1,6 +1,6 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { DevTaskDetail } from "@rakazo/contracts";
-import { Badge, SectionHeading } from "@rakazo/ui-web";
+import { Badge, cn, SectionHeading } from "@rakazo/ui-web";
 import { Archive, GitBranch } from "lucide-react";
 import { LiveMark } from "./LiveMark";
 import { PermissionStrip } from "./PermissionStrip";
@@ -9,8 +9,28 @@ import type { TaskView } from "./task-view";
 
 function PhaseMark({ view, quietSince }: { view: TaskView; quietSince: number | null }) {
   const { t } = useLingui();
-  if (view.turn === "closed") {
+  if (view.phase === "archived") {
     return <Archive role="img" aria-label={t`Archived`} className="size-3.5 shrink-0" />;
+  }
+  if (view.phase === "accepted") {
+    const refState = view.acceptance.kind === "accepted" ? view.acceptance.refState : "present";
+    return (
+      <span
+        className={cn(
+          "flex shrink-0 items-center gap-1",
+          refState === "present" ? "text-success" : "text-warning",
+        )}
+      >
+        <GitBranch aria-hidden className="size-3.5 shrink-0" />
+        {refState === "moved" ? (
+          <Trans>Accepted, branch moved</Trans>
+        ) : refState === "gone" ? (
+          <Trans>Accepted, branch removed</Trans>
+        ) : (
+          <Trans>Accepted</Trans>
+        )}
+      </span>
+    );
   }
   if (quietSince !== null) return <LiveMark since={quietSince} />;
   return (
@@ -44,7 +64,7 @@ export function TaskHeader({
         <SectionHeading as="h2" variant="title" className="truncate">
           {task.title}
         </SectionHeading>
-        <div className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted-foreground">
           <span className="truncate font-mono">{repositoryLabel ?? task.project.name}</span>
           <span className="flex min-w-0 items-center gap-0.5">
             <GitBranch aria-hidden className="size-3 shrink-0" />

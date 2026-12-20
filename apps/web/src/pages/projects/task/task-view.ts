@@ -16,6 +16,71 @@ import { phaseOf, TASK_PHASE_TURN } from "../task-phase";
 type PermissionCommand = { name: string; command: string };
 export type Permission = { paths: string[]; commands: PermissionCommand[] };
 
+const SAFE_BRANCH_TOKEN = /^[A-Za-z0-9._/][A-Za-z0-9._/-]*$/;
+
+function hasControlChar(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function acceptedBranchShortName(ref: string): string {
+  return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
+}
+
+export function gitSwitchCommand(ref: string): string | null {
+  const branch = acceptedBranchShortName(ref);
+  if (!branch || hasControlChar(branch)) return null;
+  if (SAFE_BRANCH_TOKEN.test(branch)) return `git switch ${branch}`;
+  return `git switch -- '${branch.replaceAll("'", "'\\''")}'`;
+}
+
+export type AcceptanceView =
+  | { kind: "none" }
+  | {
+      kind: "accepted";
+      ref: string;
+      branch: string;
+      commit: string;
+      shortCommit: string;
+      refState: "present" | "moved" | "gone";
+    }
+  | {
+      kind: "leftover_branch";
+      ref: string;
+      branch: string;
+      commit: string;
+      shortCommit: string;
+    };
+
+export function acceptanceOf(task: DevTaskDetail): AcceptanceView {
+  const candidate = task.activeCandidate;
+  if (!candidate?.acceptedRef || !candidate.acceptedCommit) return { kind: "none" };
+  const branch = acceptedBranchShortName(candidate.acceptedRef);
+  const shortCommit = candidate.acceptedCommit.slice(0, 7);
+  if (candidate.acceptedAt) {
+    return {
+      kind: "accepted",
+      ref: candidate.acceptedRef,
+      branch,
+      commit: candidate.acceptedCommit,
+      shortCommit,
+      refState: candidate.acceptedRefState ?? "present",
+    };
+  }
+  return {
+    kind: "leftover_branch",
+    ref: candidate.acceptedRef,
+    branch,
+    commit: candidate.acceptedCommit,
+    shortCommit,
+  };
+}
+
 type NextStep =
   | "message"
   | "approve"
@@ -25,12 +90,15 @@ type NextStep =
   | "recover"
   | "run-checks"
   | "redo"
-  | "review";
+  | "accept"
+  | "copy"
+  | "undo";
 
 export type TaskView = {
   phase: TaskPhase;
   turn: (typeof TASK_PHASE_TURN)[TaskPhase];
   permission: Permission;
+  acceptance: AcceptanceView;
   next: NextStep | null;
 };
 
@@ -45,7 +113,8 @@ const NEXT: Record<TaskPhase, NextStep | null> = {
   checking: null,
   check_failed: "redo",
   check_interrupted: "run-checks",
-  verified: "review",
+  verified: "accept",
+  accepted: "copy",
   failed: "retry",
   interrupted: "recover",
   drifted: "recover",
@@ -81,7 +150,7 @@ export function checkLines(task: DevTaskDetail): CheckLine[] {
 export function mayRunChecks(task: DevTaskDetail, view: TaskView): boolean {
   const { driftDetected, interrupted } = task.reconciliation;
   return (
-    view.turn === "you" &&
+    (view.turn === "you" || view.phase === "accepted") &&
     !driftDetected &&
     !interrupted &&
     task.activeCandidate !== null &&
@@ -116,12 +185,37 @@ function permissionOf(task: DevTaskDetail): Permission {
   };
 }
 
+function nextStepOf(
+  task: DevTaskDetail,
+  phase: TaskPhase,
+  acceptance: AcceptanceView,
+): NextStep | null {
+  if (phase === "new" && planBeforeStartOver(task)) return "approve";
+  if (phase === "accepted") {
+    if (acceptance.kind === "accepted" && acceptance.refState === "gone") return "accept";
+    return "copy";
+  }
+  if (
+    acceptance.kind === "leftover_branch" &&
+    (phase === "verified" ||
+      phase === "changed" ||
+      phase === "check_failed" ||
+      phase === "check_interrupted")
+  ) {
+    return "undo";
+  }
+  if (phase === "changed" && checkLines(task).length === 0) return "accept";
+  return NEXT[phase];
+}
+
 export function taskView(task: DevTaskDetail, runStatus: RunStatus | null): TaskView {
   const phase = phaseOf(task, runStatus);
+  const acceptance = acceptanceOf(task);
   return {
     phase,
     turn: TASK_PHASE_TURN[phase],
     permission: permissionOf(task),
-    next: phase === "new" && planBeforeStartOver(task) ? "approve" : NEXT[phase],
+    acceptance,
+    next: nextStepOf(task, phase, acceptance),
   };
 }

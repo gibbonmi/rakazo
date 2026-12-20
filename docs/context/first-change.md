@@ -34,8 +34,12 @@ stated gap, not a parity failure.
    [review pane](../../apps/web/src/pages/projects/task/ReviewPane.tsx) beside the thread lists the
    plan's checks, then the diff; a comment on a line asks for another attempt. Results come from the
    [checks service](../../packages/adapters/src/dev-workspace/workspace-checks-service.ts).
-7. **Accept, redo or undo.** What each one does to the repository and the thread is a working
-   assumption, listed under [Working assumptions](#working-assumptions). None of the three is built.
+7. **Accept, redo or undo.** The [review bar](../../apps/web/src/pages/projects/task/ReviewBar.tsx)
+   calls the [accept service](../../packages/adapters/src/dev-workspace/workspace-accept.ts) to
+   create one `rakazo/` branch with one commit without touching the person's checkout, copies the
+   `git switch` command, undoes that branch while unmoved, or asks for another attempt in the
+   thread. The server marks the task `accepted` in
+   [`taskPhase`](../../packages/adapters/src/dev-workspace/workspace-task-phase.ts).
 
 ## Questions every screen answers
 

@@ -57,6 +57,146 @@ for (const theme of ["dark", "light"] as const) {
       expect(errors, scenario).toEqual([]);
     }
 
+    await open(page, "projects-task-accepted-moved", theme);
+    await expect(
+      page.locator("main header").getByText("Accepted, branch moved", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Branch moved since accept. Undo leaves it in place.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy git switch", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-accepted-moved", theme);
+    expect(errors, "projects-task-accepted-moved").toEqual([]);
+
+    await open(page, "projects-task-accepted-gone", theme);
+    await expect(
+      page.locator("main header").getByText("Accepted, branch removed", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Branch removed from repository", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy git switch", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Clear accepted", exact: true })).toBeVisible();
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-accepted-gone", theme);
+    expect(errors, "projects-task-accepted-gone").toEqual([]);
+
+    await open(page, "projects-task-accepted-leftover", theme);
+    await expect(
+      page.getByText("Branch still exists in repository", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy git switch", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Remove branch", exact: true })).toBeVisible();
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-accepted-leftover", theme);
+    expect(errors, "projects-task-accepted-leftover").toEqual([]);
+
+    await open(page, "projects-task-changed-no-checks", theme);
+    await expect(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Run checks", exact: true })).toHaveCount(0);
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-changed-no-checks", theme);
+    expect(errors, "projects-task-changed-no-checks").toEqual([]);
+
+    const actions = changeActions(page);
+    const acceptedHeader = page.locator("main header").getByText("Accepted", { exact: true });
+    const refusalAlert = actions.getByRole("alert");
+    const acceptButton = actions.getByRole("button", { name: "Accept", exact: true });
+    const undoButton = actions.getByRole("button", { name: "Undo", exact: true });
+    const redoButton = actions.getByRole("button", { name: "Redo", exact: true });
+    const copySwitchButton = actions.getByRole("button", { name: "Copy git switch", exact: true });
+    const runTestButton = review(page).getByRole("button", { name: "Run test", exact: true });
+
+    await open(page, "projects-task-accept-pending", theme);
+    await expect(acceptButton).toBeEnabled();
+    await expect(redoButton).toBeEnabled();
+    await expect(runTestButton).toBeEnabled();
+    await expect(spinners(page)).toHaveCount(0);
+    await acceptButton.click();
+    await expect(acceptButton).toBeDisabled();
+    await expect(acceptButton).toHaveAttribute("aria-busy", "true");
+    await expect(acceptButton.locator('[data-slot="spinner"]')).toHaveCount(1);
+    await expect(redoButton).toBeDisabled();
+    await expect(runTestButton).toBeDisabled();
+    await expect(acceptedHeader).toHaveCount(0);
+    await expect(copySwitchButton).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-accept-pending", theme);
+    expect(errors, "projects-task-accept-pending").toEqual([]);
+
+    await open(page, "projects-task-undo-pending", theme);
+    await expect(undoButton).toBeEnabled();
+    await expect(copySwitchButton).toBeEnabled();
+    await expect(redoButton).toBeEnabled();
+    await expect(runTestButton).toBeEnabled();
+    await expect(spinners(page)).toHaveCount(0);
+    await undoButton.click();
+    await expect(undoButton).toBeDisabled();
+    await expect(undoButton).toHaveAttribute("aria-busy", "true");
+    await expect(undoButton.locator('[data-slot="spinner"]')).toHaveCount(1);
+    await expect(copySwitchButton).toBeDisabled();
+    await expect(redoButton).toBeDisabled();
+    await expect(runTestButton).toBeDisabled();
+    await expect(acceptedHeader).toBeVisible();
+    await expect(acceptButton).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-undo-pending", theme);
+    expect(errors, "projects-task-undo-pending").toEqual([]);
+
+    await open(page, "projects-task-accept-refusal", theme);
+    await expect(acceptButton).toBeEnabled();
+    await expect(spinners(page)).toHaveCount(0);
+    await acceptButton.click();
+    await expect(refusalAlert).toHaveText(
+      'Branch "rakazo/add-petabyte-support-a1b2c3d4" is in the way, so nothing was accepted. Rename it, then accept again.',
+    );
+    await expect(acceptButton).toBeEnabled();
+    await expect(acceptButton).not.toHaveAttribute("aria-busy", "true");
+    await expect(acceptedHeader).toHaveCount(0);
+    await expect(copySwitchButton).toHaveCount(0);
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-accept-refusal", theme);
+    expect(errors, "projects-task-accept-refusal").toEqual([]);
+
+    await open(page, "projects-task-accept-retry", theme);
+    await expect(acceptButton).toBeEnabled();
+    await expect(spinners(page)).toHaveCount(0);
+    await acceptButton.click();
+    await expect(refusalAlert).toHaveText("Could not reach the server");
+    await expect(acceptButton).toBeEnabled();
+    await expect(acceptButton).not.toHaveAttribute("aria-busy", "true");
+    await expect(acceptedHeader).toHaveCount(0);
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-accept-retry", theme);
+
+    await acceptButton.click();
+    await expect(refusalAlert).toHaveCount(0);
+    await expect(acceptedHeader).toBeVisible();
+    await expect(
+      selectedRow(page).getByRole("img", { name: "Accepted", exact: true }),
+    ).toBeVisible();
+    await expect(copySwitchButton).toBeFocused();
+    await expect(undoButton).toBeEnabled();
+    await expect(spinners(page)).toHaveCount(0);
+
+    await undoButton.click();
+    await expect(refusalAlert).toHaveText("Could not reach the server");
+    await expect(undoButton).toBeEnabled();
+    await expect(undoButton).not.toHaveAttribute("aria-busy", "true");
+    await expect(acceptedHeader).toBeVisible();
+    await expect(spinners(page)).toHaveCount(0);
+
+    await undoButton.click();
+    await expect(refusalAlert).toHaveCount(0);
+    await expect(acceptedHeader).toHaveCount(0);
+    await expect(
+      selectedRow(page).getByRole("img", { name: "Checks passed", exact: true }),
+    ).toBeVisible();
+    await expect(copySwitchButton).toHaveCount(0);
+    await expect(acceptButton).toBeFocused();
+    await expect(spinners(page)).toHaveCount(0);
+    expect(errors, "projects-task-accept-retry").toEqual([]);
+
     await open(page, "projects-task-verified", theme);
     await page.getByRole("button", { name: "Preferences", exact: true }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
@@ -78,6 +218,13 @@ for (const theme of ["dark", "light"] as const) {
     await page.getByRole("button", { name: "Tasks", exact: true }).click();
     await picture(page, testInfo, "projects-narrow-rail", theme);
     expect(errors, "projects-narrow-rail").toEqual([]);
+
+    await open(page, "projects-task-accepted", theme);
+    await expect(page.getByRole("button", { name: "Copy git switch", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-narrow-accepted", theme);
+    expect(errors, "projects-narrow-accepted").toEqual([]);
   });
 }
 
@@ -128,7 +275,7 @@ async function visibleForm(page: Page) {
     conversationButtons: await enabledButtons(conversation(page)),
     reviewBadges: await review(page).locator('[data-slot="badge"]').allInnerTexts(),
     reviewButtons: await enabledButtons(review(page)),
-    changeButtons: await enabledButtons(page.getByRole("region", { name: "Change actions" })),
+    changeButtons: await enabledButtons(changeActions(page)),
   };
 }
 
@@ -165,4 +312,8 @@ function conversation(page: Page) {
 
 function review(page: Page) {
   return page.getByRole("complementary", { name: "Review" });
+}
+
+function changeActions(page: Page) {
+  return page.getByRole("region", { name: "Change actions" });
 }

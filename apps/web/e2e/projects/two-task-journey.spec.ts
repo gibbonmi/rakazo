@@ -133,6 +133,39 @@ test("one bot works two Projects tasks in isolation, and both survive an API res
   await runBuiltInCheck(page, 2);
   await expectTaskIsolated(page, beta, alpha, feedback);
 
+  await openTask(page, alpha);
+  const actions = page.getByRole("region", { name: "Change actions" });
+  await clickAndWaitForRpc(
+    page,
+    actions.getByRole("button", { name: "Accept", exact: true }),
+    "devWorkspace/candidates/accept",
+  );
+  const acceptedBranch = await git(
+    repository.path,
+    "for-each-ref",
+    "--format=%(refname:short)",
+    "refs/heads/rakazo",
+  );
+  expect(acceptedBranch).toMatch(/^rakazo\/alpha-notes-[0-9a-f]{8}$/);
+  expect(await git(repository.path, "show", `${acceptedBranch}:${alpha.file}`)).toBe(alpha.line);
+  expect(await git(repository.path, "ls-tree", "--name-only", acceptedBranch)).not.toContain(
+    beta.file,
+  );
+  await expect(actions.getByText(acceptedBranch, { exact: true })).toBeVisible();
+
+  await page.reload();
+  await openTask(page, alpha);
+  await expect(page.locator("main header").getByText("Accepted", { exact: true })).toBeVisible();
+  await expect(actions.getByText(acceptedBranch, { exact: true })).toBeVisible();
+
+  await clickAndWaitForRpc(
+    page,
+    actions.getByRole("button", { name: "Undo", exact: true }),
+    "devWorkspace/candidates/undoAccept",
+  );
+  expect(await git(repository.path, "for-each-ref", "refs/heads/rakazo")).toBe("");
+  await expect(actions.getByRole("button", { name: "Accept", exact: true })).toBeEnabled();
+
   expect(await git(repository.path, "status", "--porcelain")).toBe("");
   expect(await git(repository.path, "rev-parse", "HEAD")).toBe(repository.head);
 });

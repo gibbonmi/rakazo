@@ -21,6 +21,7 @@ import {
   sampleTaskDetail,
   sampleTaskSummary,
   summaryOf,
+  TASK_PHASE_FIXTURES,
 } from "../../../../e2e/fixtures/projects-fixtures";
 import {
   clearComposerDrafts,
@@ -28,6 +29,7 @@ import {
   composerHoldsUnsavedWork,
 } from "../../../lib/composer/composer-draft";
 import { ProjectsScreen } from "./ProjectsScreen";
+import { clearTaskActionKeys } from "./task-actions";
 import { clearRefusals } from "./task-refusals";
 
 type Input = Record<string, unknown>;
@@ -104,6 +106,18 @@ const refusal = (message: string) =>
     { status: 400 },
   );
 
+const conflict = (message: string) =>
+  Response.json(
+    { json: { defined: false, code: "CONFLICT", status: 409, message } },
+    { status: 409 },
+  );
+
+const badGateway = () =>
+  Response.json(
+    { json: { defined: false, code: "BAD_GATEWAY", status: 502, message: "Bad Gateway" } },
+    { status: 502 },
+  );
+
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let queryClient: QueryClient;
@@ -125,6 +139,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => {};
   clearComposerDrafts();
   clearRefusals();
+  clearTaskActionKeys();
   reads = {};
   sent = {};
   failures = {};
@@ -149,6 +164,11 @@ beforeEach(() => {
   answer("devWorkspace/feedback/submit", { id: "fb-1" });
   answer("devWorkspace/checks/run", sampleTaskDetail.checks[0]);
   answer("devWorkspace/workspace/recover", sampleTaskDetail);
+  answer("devWorkspace/candidates/accept", TASK_PHASE_FIXTURES.accepted.task);
+  answer("devWorkspace/candidates/undoAccept", {
+    ...TASK_PHASE_FIXTURES.verified.task,
+    undone: "deleted",
+  });
   answer("threads/get", sampleSnapshot);
   answer("threads/head", { threadId: "thread-1", cursor: 1 });
   answer("threads/send", { runId: "run-2", messageId: "msg-2" });
@@ -2685,4 +2705,849 @@ describe("What the agent did", () => {
       "Binary files a/assets/logo.png and b/assets/logo.png differ",
     );
   });
+});
+
+describe("Accepting, redoing, and undoing a change", () => {
+  const verifiedTask = TASK_PHASE_FIXTURES.verified.task;
+  const acceptedTask = TASK_PHASE_FIXTURES.accepted.task;
+  const branch = "rakazo/add-petabyte-support-a1b2c3d4";
+
+  const actionsBar = () => document.body.querySelector('[aria-label="Change actions"]')!;
+  const header = () => document.body.querySelector("main header")!;
+
+  it("holds pending without optimistic false success, then shows the real branch, commit, and safe copy command", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const held = deferred<DevTaskDetail>();
+    let current = verifiedTask;
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", async () => {
+      const next = await held.promise;
+      current = next;
+      return next;
+    });
+
+    await open();
+    const acceptButton = control("Accept", actionsBar()) as HTMLButtonElement;
+    expect(acceptButton).toBeTruthy();
+    acceptButton.focus();
+
+    await press(acceptButton, "Accept");
+    expect((control("Accept", actionsBar()) as HTMLButtonElement).disabled).toBe(true);
+    expect((control("Accept", actionsBar()) as HTMLButtonElement).getAttribute("aria-busy")).toBe(
+      "true",
+    );
+    expect((control("Redo", actionsBar()) as HTMLButtonElement).disabled).toBe(true);
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().textContent).not.toContain(branch);
+
+    held.resolve(acceptedTask);
+    await settle();
+
+    expect(sentTo("devWorkspace/candidates/accept")).toEqual([
+      {
+        taskId: verifiedTask.id,
+        candidateId: verifiedTask.activeCandidate!.id,
+        operationKey: expect.any(String),
+      },
+    ]);
+    expect(header().textContent).toContain("Accepted");
+    expect(rail().querySelector('[aria-label="Accepted"]')).toBeTruthy();
+    expect(rail().querySelector('[aria-label="Your turn"]')).toBeNull();
+    expect(actionsBar().textContent).toContain(branch);
+    expect(actionsBar().textContent).toContain("abcdef1");
+    expect(control("Undo", actionsBar())).toBeTruthy();
+    const copyButton = control("Copy git switch", actionsBar()) as HTMLButtonElement;
+    expect(copyButton).toBeTruthy();
+    expect(copyButton.textContent).toContain("Copy git switch");
+    expect(document.activeElement).toBe(copyButton);
+
+    await click("Copy git switch", actionsBar());
+    expect(writeText).toHaveBeenCalledWith(`git switch ${branch}`);
+    expect(copyButton.textContent).toContain("Copied git switch");
+  });
+
+  it("undoes an accepted change, restores Accept focus, and sends a fresh key on re-accept", async () => {
+    let current = verifiedTask;
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", () => {
+      current = acceptedTask;
+      return current;
+    });
+    answer("devWorkspace/candidates/undoAccept", () => {
+      current = verifiedTask;
+      return { ...current, undone: "deleted" };
+    });
+
+    await open();
+    await click("Accept", actionsBar());
+    expect(header().textContent).toContain("Accepted");
+
+    const undoButton = control("Undo", actionsBar()) as HTMLButtonElement;
+    undoButton.focus();
+    await press(undoButton, "Undo");
+
+    expect(sentTo("devWorkspace/candidates/undoAccept")).toEqual([
+      {
+        taskId: acceptedTask.id,
+        candidateId: acceptedTask.activeCandidate!.id,
+        operationKey: expect.any(String),
+      },
+    ]);
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().textContent).not.toContain(branch);
+    expect(document.activeElement).toBe(control("Accept", actionsBar()));
+
+    await click("Accept", actionsBar());
+    const [firstAccept, secondAccept] = sentTo("devWorkspace/candidates/accept");
+    expect(secondAccept?.operationKey).not.toBe(firstAccept?.operationKey);
+  });
+
+  it("reuses the operation key after a network drop or uncommitted 502 and mints a fresh key after a server conflict", async () => {
+    let current = verifiedTask;
+    let accept502Pending = true;
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", () => {
+      if (accept502Pending) {
+        accept502Pending = false;
+        return badGateway();
+      }
+      current = acceptedTask;
+      return current;
+    });
+
+    await open();
+    dropNext("devWorkspace/candidates/accept");
+    await click("Accept", actionsBar());
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain("offline");
+    expect(header().textContent).not.toContain("Accepted");
+
+    await click("Accept", actionsBar());
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not reach the server",
+    );
+    expect(header().textContent).not.toContain("Accepted");
+
+    await click("Accept", actionsBar());
+    const [dropped, gatewayFailed, retried] = sentTo("devWorkspace/candidates/accept");
+    expect(gatewayFailed?.operationKey).toBe(dropped?.operationKey);
+    expect(retried?.operationKey).toBe(dropped?.operationKey);
+    expect(header().textContent).toContain("Accepted");
+
+    answer("devWorkspace/candidates/undoAccept", () =>
+      conflict(
+        `Branch "${branch}" is checked out, so branch "${branch}" was left in place. Switch that working tree to another branch, then undo again.`,
+      ),
+    );
+    await click("Undo", actionsBar());
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain("is checked out");
+
+    answer("devWorkspace/candidates/undoAccept", () => {
+      current = verifiedTask;
+      return { ...current, undone: "deleted" };
+    });
+    await click("Undo", actionsBar());
+    const [refusedUndo, retriedUndo] = sentTo("devWorkspace/candidates/undoAccept");
+    expect(retriedUndo?.operationKey).not.toBe(refusedUndo?.operationKey);
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+    expect(header().textContent).not.toContain("Accepted");
+  });
+
+  it("clears consumed accept keys and stale errors after a 502 commits, so Undo then Accept mints a fresh key", async () => {
+    const seen = new Map<string, string>();
+    let current = verifiedTask;
+    let acceptCommits = 0;
+    let undoCommits = 0;
+    let return502Once = true;
+
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return current;
+      seen.set(key, "accept");
+      acceptCommits += 1;
+      current = acceptedTask;
+      if (return502Once) {
+        return502Once = false;
+        return badGateway();
+      }
+      return current;
+    });
+    answer("devWorkspace/candidates/undoAccept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return { ...current, undone: null };
+      seen.set(key, "undo");
+      undoCommits += 1;
+      current = verifiedTask;
+      return { ...current, undone: "deleted" };
+    });
+
+    await open();
+    await click("Accept", actionsBar());
+
+    expect(acceptCommits).toBe(1);
+    expect(header().textContent).toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await click("Undo", actionsBar());
+    expect(undoCommits).toBe(1);
+    expect(header().textContent).not.toContain("Accepted");
+
+    await click("Accept", actionsBar());
+    const [firstAccept, secondAccept] = sentTo("devWorkspace/candidates/accept");
+    expect(secondAccept?.operationKey).not.toBe(firstAccept?.operationKey);
+    expect(acceptCommits).toBe(2);
+    expect(header().textContent).toContain("Accepted");
+  });
+
+  it("mints a fresh key when re-accepting a removed branch after an earlier 502 accept committed", async () => {
+    const seen = new Map<string, string>();
+    const goneTask: DevTaskDetail = {
+      ...acceptedTask,
+      activeCandidate: { ...acceptedTask.activeCandidate!, acceptedRefState: "gone" },
+      candidates: [{ ...acceptedTask.activeCandidate!, acceptedRefState: "gone" }],
+    };
+    let current = verifiedTask;
+    let acceptCommits = 0;
+    let return502Once = true;
+
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return current;
+      seen.set(key, "accept");
+      acceptCommits += 1;
+      if (return502Once) {
+        return502Once = false;
+        current = goneTask;
+        return badGateway();
+      }
+      current = acceptedTask;
+      return current;
+    });
+
+    await open();
+    await click("Accept", actionsBar());
+
+    expect(acceptCommits).toBe(1);
+    expect(actionsBar().textContent).toContain("Branch removed from repository");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await click("Accept", actionsBar());
+    const [firstAccept, secondAccept] = sentTo("devWorkspace/candidates/accept");
+    expect(secondAccept?.operationKey).not.toBe(firstAccept?.operationKey);
+    expect(acceptCommits).toBe(2);
+    expect(actionsBar().textContent).not.toContain("Branch removed from repository");
+    expect(control("Copy git switch", actionsBar())).toBeTruthy();
+  });
+
+  it("clears consumed undo keys and stale errors after a 502 undo commits, including via delayed signal", async () => {
+    const seen = new Map<string, string>();
+    let current = acceptedTask;
+    let undoCommits = 0;
+    let failGetOnce = true;
+    let return502Once = true;
+
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => {
+      if (undoCommits === 1 && failGetOnce) {
+        failGetOnce = false;
+        return acceptedTask;
+      }
+      return current;
+    });
+    answer("devWorkspace/candidates/undoAccept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return { ...current, undone: null };
+      seen.set(key, "undo");
+      undoCommits += 1;
+      current = verifiedTask;
+      if (return502Once) {
+        return502Once = false;
+        return badGateway();
+      }
+      return { ...current, undone: "deleted" };
+    });
+    answer("devWorkspace/candidates/accept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return current;
+      seen.set(key, "accept");
+      current = acceptedTask;
+      return current;
+    });
+
+    await open();
+    await click("Undo", actionsBar());
+
+    expect(undoCommits).toBe(1);
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not reach the server",
+    );
+
+    await signal("projects");
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await click("Accept", actionsBar());
+    expect(header().textContent).toContain("Accepted");
+
+    await click("Undo", actionsBar());
+    const [firstUndo, secondUndo] = sentTo("devWorkspace/candidates/undoAccept");
+    expect(secondUndo?.operationKey).not.toBe(firstUndo?.operationKey);
+    expect(undoCommits).toBe(2);
+    expect(header().textContent).not.toContain("Accepted");
+  });
+
+  it("does not leave a stale error when a committed 502 accept refreshes tasks.get before deferred tasks.list completes", async () => {
+    const seen = new Map<string, string>();
+    let current = verifiedTask;
+    let acceptCommits = 0;
+    let undoCommits = 0;
+    let return502Once = true;
+    let heldList: ReturnType<typeof deferred<ReturnType<typeof summaryOf>[]>> | null = null;
+
+    answer("devWorkspace/tasks/list", () => (heldList ? heldList.promise : [summaryOf(current)]));
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return current;
+      seen.set(key, "accept");
+      acceptCommits += 1;
+      current = acceptedTask;
+      if (return502Once) {
+        return502Once = false;
+        heldList = deferred<ReturnType<typeof summaryOf>[]>();
+        return badGateway();
+      }
+      return current;
+    });
+    answer("devWorkspace/candidates/undoAccept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return { ...current, undone: null };
+      seen.set(key, "undo");
+      undoCommits += 1;
+      current = verifiedTask;
+      return { ...current, undone: "deleted" };
+    });
+
+    await open();
+    await click("Accept", actionsBar());
+
+    expect(acceptCommits).toBe(1);
+    expect(heldList).not.toBeNull();
+    expect(header().textContent).toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    const releaseList = heldList!;
+    heldList = null;
+    releaseList.resolve([summaryOf(current)]);
+    await settle();
+
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await signal("projects");
+    expect(header().textContent).toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await click("Undo", actionsBar());
+    expect(undoCommits).toBe(1);
+    expect(header().textContent).not.toContain("Accepted");
+
+    await click("Accept", actionsBar());
+    const [firstAccept, secondAccept] = sentTo("devWorkspace/candidates/accept");
+    expect(secondAccept?.operationKey).not.toBe(firstAccept?.operationKey);
+    expect(acceptCommits).toBe(2);
+    expect(header().textContent).toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("does not leave a stale error when a committed 502 undo refreshes tasks.get before deferred tasks.list completes", async () => {
+    const seen = new Map<string, string>();
+    let current = acceptedTask;
+    let acceptCommits = 0;
+    let undoCommits = 0;
+    let return502Once = true;
+    let heldList: ReturnType<typeof deferred<ReturnType<typeof summaryOf>[]>> | null = null;
+
+    answer("devWorkspace/tasks/list", () => (heldList ? heldList.promise : [summaryOf(current)]));
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/undoAccept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return { ...current, undone: null };
+      seen.set(key, "undo");
+      undoCommits += 1;
+      current = verifiedTask;
+      if (return502Once) {
+        return502Once = false;
+        heldList = deferred<ReturnType<typeof summaryOf>[]>();
+        return badGateway();
+      }
+      return { ...current, undone: "deleted" };
+    });
+    answer("devWorkspace/candidates/accept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return current;
+      seen.set(key, "accept");
+      acceptCommits += 1;
+      current = acceptedTask;
+      return current;
+    });
+
+    await open();
+    await click("Undo", actionsBar());
+
+    expect(undoCommits).toBe(1);
+    expect(heldList).not.toBeNull();
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    const releaseList = heldList!;
+    heldList = null;
+    releaseList.resolve([summaryOf(current)]);
+    await settle();
+
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await signal("projects");
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await click("Accept", actionsBar());
+    expect(acceptCommits).toBe(1);
+    expect(header().textContent).toContain("Accepted");
+
+    await click("Undo", actionsBar());
+    const [firstUndo, secondUndo] = sentTo("devWorkspace/candidates/undoAccept");
+    expect(secondUndo?.operationKey).not.toBe(firstUndo?.operationKey);
+    expect(undoCommits).toBe(2);
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("keeps genuine refusals and unchanged-state 502 alerts and retry keys when tasks.get finishes before deferred tasks.list", async () => {
+    let current = verifiedTask;
+    let acceptCommits = 0;
+    let failUncommitted502 = true;
+    let heldList: ReturnType<typeof deferred<ReturnType<typeof summaryOf>[]>> | null = null;
+
+    answer("devWorkspace/tasks/list", () => (heldList ? heldList.promise : [summaryOf(current)]));
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", () => {
+      if (failUncommitted502) {
+        failUncommitted502 = false;
+        heldList = deferred<ReturnType<typeof summaryOf>[]>();
+        return badGateway();
+      }
+      acceptCommits += 1;
+      current = acceptedTask;
+      return current;
+    });
+    answer("devWorkspace/candidates/undoAccept", () => {
+      current = verifiedTask;
+      heldList = deferred<ReturnType<typeof summaryOf>[]>();
+      return conflict("Already undone on another tab.");
+    });
+
+    await open();
+    await click("Accept", actionsBar());
+
+    expect(heldList).not.toBeNull();
+    expect(header().textContent).not.toContain("Accepted");
+
+    const releaseFirstList = heldList!;
+    heldList = null;
+    releaseFirstList.resolve([summaryOf(current)]);
+    await settle();
+
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not reach the server",
+    );
+
+    await click("Accept", actionsBar());
+    const [uncommittedAccept, retriedAccept] = sentTo("devWorkspace/candidates/accept");
+    expect(retriedAccept?.operationKey).toBe(uncommittedAccept?.operationKey);
+    expect(acceptCommits).toBe(1);
+    expect(header().textContent).toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await click("Undo", actionsBar());
+    expect(heldList).not.toBeNull();
+    expect(header().textContent).not.toContain("Accepted");
+
+    const releaseSecondList = heldList!;
+    heldList = null;
+    releaseSecondList.resolve([summaryOf(current)]);
+    await settle();
+
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Already undone on another tab.",
+    );
+  });
+
+  it("preserves unrelated newer errors during deferred refresh and late signal reconciliation", async () => {
+    const seen = new Map<string, string>();
+    let current = verifiedTask;
+    let acceptCommits = 0;
+    let undoCommits = 0;
+    let failAcceptUncommittedOnce = true;
+    let failUndo502Once = true;
+    let staleGetAfterUndo = true;
+    let heldList: ReturnType<typeof deferred<ReturnType<typeof summaryOf>[]>> | null = null;
+
+    const submitLineComment = async (text: string) => {
+      const reviewPane = document.body.querySelector('[aria-label="Review"]')!;
+      const lineButton = all("button", reviewPane).find((button) =>
+        button.textContent?.includes("if (n >= 1e15) return '1 PB';"),
+      );
+      await press(lineButton, "added line");
+      const box = field('textarea[aria-label="Comment"]');
+      await typeInto(box, text, "comment box");
+      await click("Comment", box!.closest("form")!);
+    };
+
+    answer("devWorkspace/tasks/list", () => (heldList ? heldList.promise : [summaryOf(current)]));
+    answer("devWorkspace/tasks/get", () => {
+      if (undoCommits === 1 && staleGetAfterUndo) {
+        staleGetAfterUndo = false;
+        return acceptedTask;
+      }
+      return current;
+    });
+    answer("devWorkspace/candidates/accept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (failAcceptUncommittedOnce) {
+        failAcceptUncommittedOnce = false;
+        heldList = deferred<ReturnType<typeof summaryOf>[]>();
+        return badGateway();
+      }
+      if (seen.has(key)) return current;
+      seen.set(key, "accept");
+      acceptCommits += 1;
+      current = acceptedTask;
+      return current;
+    });
+    answer("devWorkspace/candidates/undoAccept", (input: Input) => {
+      const key = String(input.operationKey);
+      if (seen.has(key)) return { ...current, undone: null };
+      seen.set(key, "undo");
+      undoCommits += 1;
+      current = verifiedTask;
+      if (failUndo502Once) {
+        failUndo502Once = false;
+        return badGateway();
+      }
+      return { ...current, undone: "deleted" };
+    });
+    answer("devWorkspace/feedback/submit", () => refusal("Line comment rejected"));
+
+    await open();
+    await click("Accept", actionsBar());
+    expect(heldList).not.toBeNull();
+
+    await submitLineComment("Wait on this change");
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Line comment rejected",
+    );
+
+    const releaseList = heldList!;
+    heldList = null;
+    releaseList.resolve([summaryOf(current)]);
+    await settle();
+
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Line comment rejected",
+    );
+
+    await click("Accept", actionsBar());
+    const [uncommittedAccept, retriedAccept] = sentTo("devWorkspace/candidates/accept");
+    expect(retriedAccept?.operationKey).toBe(uncommittedAccept?.operationKey);
+    expect(acceptCommits).toBe(1);
+    expect(header().textContent).toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+
+    await click("Undo", actionsBar());
+    expect(undoCommits).toBe(1);
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not reach the server",
+    );
+
+    answer("devWorkspace/feedback/submit", () => badGateway());
+    await submitLineComment("Second check note");
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not reach the server",
+    );
+
+    await signal("projects");
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not reach the server",
+    );
+
+    await click("Accept", actionsBar());
+    expect(header().textContent).toContain("Accepted");
+
+    await click("Undo", actionsBar());
+    const [firstUndo, secondUndo] = sentTo("devWorkspace/candidates/undoAccept");
+    expect(secondUndo?.operationKey).not.toBe(firstUndo?.operationKey);
+    expect(undoCommits).toBe(2);
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("does not steal composer focus when a later signal updates acceptance after an unchanged or removed accept", async () => {
+    let current = verifiedTask;
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", () => current);
+
+    await open();
+    const acceptButton = control("Accept", actionsBar()) as HTMLButtonElement;
+    acceptButton.focus();
+    await press(acceptButton, "Accept");
+
+    const box = composer()!;
+    box.focus();
+    await enterText("textarea[aria-label^='Message for']", "Wait before switching");
+    expect(document.activeElement).toBe(box);
+
+    current = acceptedTask;
+    await signal("projects");
+
+    expect(header().textContent).toContain("Accepted");
+    expect(control("Copy git switch", actionsBar())).toBeTruthy();
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("disables CheckStrip play buttons while Accept or Undo is in flight", async () => {
+    const heldAccept = deferred<DevTaskDetail>();
+    const heldUndo = deferred<DevTaskDetail & { undone: "deleted" }>();
+    let current = verifiedTask;
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", async () => {
+      const next = await heldAccept.promise;
+      current = next;
+      return next;
+    });
+    answer("devWorkspace/candidates/undoAccept", async () => {
+      const next = await heldUndo.promise;
+      current = next;
+      return next;
+    });
+    answer("devWorkspace/checks/run", {
+      ...verifiedTask.checks[0]!,
+      id: "check-concurrent",
+    });
+
+    await open();
+    const reviewPane = () => document.body.querySelector('aside[aria-label="Review"]')!;
+    const stripRun = () => control("Run test", reviewPane()) as HTMLButtonElement;
+    expect(stripRun().disabled).toBe(false);
+
+    await click("Accept", actionsBar());
+    expect(stripRun().disabled).toBe(true);
+    await press(stripRun(), "Run test during Accept");
+    expect(sentTo("devWorkspace/checks/run")).toHaveLength(0);
+
+    heldAccept.resolve(acceptedTask);
+    await settle();
+    expect(stripRun().disabled).toBe(false);
+
+    await click("Undo", actionsBar());
+    expect(stripRun().disabled).toBe(true);
+    await press(stripRun(), "Run test during Undo");
+    expect(sentTo("devWorkspace/checks/run")).toHaveLength(0);
+
+    heldUndo.resolve({ ...verifiedTask, undone: "deleted" });
+    await settle();
+    expect(stripRun().disabled).toBe(false);
+  });
+
+  it("keeps accept refusals attached to the task that asked across a task switch", async () => {
+    const held = deferred<Response>();
+    serveTasks(verifiedTask, formatTask);
+    answer("devWorkspace/candidates/accept", () => held.promise);
+    await open();
+
+    await click("Accept", actionsBar());
+    await openTask(formatTask.title);
+    held.resolve(conflict(`Branch "${branch}" is in the way, so nothing was accepted.`));
+    await settle();
+
+    expect(host.textContent).not.toContain("is in the way");
+    await openTask(verifiedTask.title);
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain("is in the way");
+  });
+
+  it("keeps Accept reachable when checks failed and switches to recovery if Accept discovers drift", async () => {
+    const failedCheckTask = TASK_PHASE_FIXTURES.check_failed.task;
+    let current = failedCheckTask;
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/candidates/accept", () => {
+      current = TASK_PHASE_FIXTURES.drifted.task;
+      return conflict("The task's files no longer match the change you reviewed.");
+    });
+
+    await open();
+    expect(control("Redo", actionsBar())).toBeTruthy();
+    expect(control("Accept", actionsBar())).toBeTruthy();
+
+    await click("Accept", actionsBar());
+
+    expect(actionsBar().querySelector('[role="alert"]')?.textContent).toContain("no longer match");
+    expect(control("Keep these edits", actionsBar())).toBeTruthy();
+    expect(control("Accept", actionsBar())).toBeUndefined();
+  });
+
+  it("handles moved, gone, and leftover branches truthfully across header, rail, and actions", async () => {
+    const otherAccepted: DevTaskDetail = {
+      ...acceptedTask,
+      id: "task-other",
+      threadId: "thread-other",
+      title: "Earlier accepted task",
+    };
+    const movedTask: DevTaskDetail = {
+      ...acceptedTask,
+      activeCandidate: { ...acceptedTask.activeCandidate!, acceptedRefState: "moved" },
+    };
+    serveTasks(movedTask, otherAccepted);
+    await open();
+    expect(header().textContent).toContain("Accepted, branch moved");
+    expect(rail().querySelector('[aria-label="Accepted, branch moved"]')).toBeTruthy();
+    expect(rail().querySelector('[aria-label="Accepted"]')).toBeTruthy();
+    expect(actionsBar().textContent).toContain(
+      "Branch moved since accept. Undo leaves it in place.",
+    );
+    expect(control("Copy git switch", actionsBar())?.textContent).toContain("Copy git switch");
+    expect(control("Undo", actionsBar())).toBeTruthy();
+
+    const goneTask: DevTaskDetail = {
+      ...acceptedTask,
+      activeCandidate: { ...acceptedTask.activeCandidate!, acceptedRefState: "gone" },
+    };
+    serveTasks(goneTask);
+    await rereadEverything();
+    expect(header().textContent).toContain("Accepted, branch removed");
+    expect(rail().querySelector('[aria-label="Accepted, branch removed"]')).toBeTruthy();
+    expect(actionsBar().textContent).toContain("Branch removed from repository");
+    expect(control("Copy git switch", actionsBar())).toBeUndefined();
+    expect(control("Accept", actionsBar())).toBeTruthy();
+    const clearButton = control("Clear accepted", actionsBar()) as HTMLButtonElement;
+    expect(clearButton).toBeTruthy();
+
+    answer("devWorkspace/candidates/undoAccept", () => {
+      serveTasks(verifiedTask);
+      return { ...verifiedTask, undone: "already_gone" };
+    });
+    clearButton.focus();
+    await press(clearButton, "Clear accepted");
+    expect(sentTo("devWorkspace/candidates/undoAccept")).toHaveLength(1);
+    expect(header().textContent).not.toContain("Accepted");
+    expect(document.activeElement).toBe(control("Accept", actionsBar()));
+
+    const leftoverTask: DevTaskDetail = {
+      ...verifiedTask,
+      acceptedRef: acceptedTask.acceptedRef,
+      activeCandidate: {
+        ...acceptedTask.activeCandidate!,
+        acceptedAt: null,
+        acceptedRefState: "present",
+      },
+    };
+    serveTasks(leftoverTask);
+    await rereadEverything();
+    expect(header().textContent).not.toContain("Accepted");
+    expect(actionsBar().textContent).toContain("Branch still exists in repository");
+    expect(control("Copy git switch", actionsBar())?.textContent).toContain("Copy git switch");
+    expect(control("Accept", actionsBar())).toBeTruthy();
+    const removeBranchButton = control("Remove branch", actionsBar()) as HTMLButtonElement;
+    expect(removeBranchButton).toBeTruthy();
+
+    answer("devWorkspace/candidates/undoAccept", () => {
+      serveTasks(verifiedTask);
+      return { ...verifiedTask, undone: "deleted" };
+    });
+    removeBranchButton.focus();
+    await press(removeBranchButton, "Remove branch");
+    expect(sentTo("devWorkspace/candidates/undoAccept")).toHaveLength(2);
+    expect(actionsBar().textContent).not.toContain("Branch still exists in repository");
+    expect(document.activeElement).toBe(control("Accept", actionsBar()));
+  });
+
+  it("keeps Redo to a single start icon with a menu trigger and offers Accept directly when the plan has no checks", async () => {
+    const noChecks: DevTaskDetail = {
+      ...TASK_PHASE_FIXTURES.changed.task,
+      plans: [{ ...TASK_PHASE_FIXTURES.changed.task.plans[0]!, namedChecks: [] }],
+    };
+    serveTasks(noChecks);
+    await open();
+
+    const redoButton = control("Redo", actionsBar()) as HTMLButtonElement;
+    expect(redoButton).toBeTruthy();
+    expect(redoButton.getAttribute("aria-haspopup")).toBe("menu");
+    expect(redoButton.querySelectorAll("svg")).toHaveLength(1);
+    await press(redoButton, "Redo");
+    expect(document.body.textContent).toContain("Ask for changes");
+    expect(document.body.textContent).toContain("Start over");
+    expect(control("Run checks", actionsBar())).toBeUndefined();
+    expect(control("Accept", actionsBar())).toBeTruthy();
+  });
+
+  it("preserves unsent composer text across accept and signal updates, and supports Redo on an accepted task", async () => {
+    let current = verifiedTask;
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    await open();
+
+    await enterText("textarea[aria-label^='Message for']", "Also document exabytes");
+    current = acceptedTask;
+    await signal("projects");
+
+    expect(header().textContent).toContain("Accepted");
+    expect(composer()?.disabled).toBe(false);
+    expect(composer()?.value).toBe("Also document exabytes");
+
+    await click("Redo", actionsBar());
+    await click("Ask for changes");
+    expect(document.activeElement).toBe(composer());
+
+    await click("Redo", actionsBar());
+    await click("Start over");
+    const confirmButton = document.body.querySelector(
+      '[role="alertdialog"] button:last-of-type',
+    ) as HTMLButtonElement | null;
+    await press(confirmButton, "Confirm Start over");
+    expect(sentTo("devWorkspace/workspace/recover")[0]).toMatchObject({
+      taskId: acceptedTask.id,
+      action: "reset_to_base",
+    });
+  });
+
+  it.each(["asking", "working", "archived"] as const)(
+    "does not offer Accept or Undo while the task is %s",
+    async (phase) => {
+      const fixture = TASK_PHASE_FIXTURES[phase];
+      serveTasks({
+        ...fixture.task,
+        activeCandidateId: verifiedTask.activeCandidateId,
+        activeCandidate: verifiedTask.activeCandidate,
+        candidates: verifiedTask.candidates,
+        archivedAt: phase === "archived" ? now : null,
+      });
+      answer("threads/get", fixture.snapshot);
+      await open();
+
+      expect(control("Accept", host)).toBeUndefined();
+      expect(control("Undo", host)).toBeUndefined();
+    },
+  );
 });

@@ -6,7 +6,13 @@ import { TaskHeader } from "../task/TaskHeader";
 import { TaskTimeline } from "../task/TaskTimeline";
 import { checkLines, hasReview, mayRunChecks, taskView } from "../task/task-view";
 import { lastEventAt, timelineItems } from "../task/timeline";
-import { useApprovePlan, useRecover, useRunChecks } from "./task-actions";
+import {
+  useAcceptCandidate,
+  useApprovePlan,
+  useRecover,
+  useRunChecks,
+  useUndoAccept,
+} from "./task-actions";
 import { useTaskThread } from "./use-task-thread";
 
 export type NarrowPane = "tasks" | "chat" | "review";
@@ -28,6 +34,8 @@ export function TaskPanes({
   const approval = useApprovePlan(task, thread.moved);
   const checks = useRunChecks(task);
   const recover = useRecover(task);
+  const accept = useAcceptCandidate(task);
+  const undo = useUndoAccept(task);
   const composer = useRef<HTMLTextAreaElement>(null);
   const view = taskView(task, thread.snapshot?.run?.status ?? null);
   const quietSince =
@@ -67,7 +75,7 @@ export function TaskPanes({
               task={task}
               lines={lines}
               onRun={runnable ? (name) => checks.run([name]) : undefined}
-              running={checks.pending || recover.pending}
+              running={checks.pending || recover.pending || accept.pending || undo.pending}
               recovering={recover.pending}
               onCommented={thread.moved}
               activeOnNarrow={activePane === "review"}
@@ -79,6 +87,8 @@ export function TaskPanes({
               onRun={runnable ? checks.run : undefined}
               running={checks.pending}
               recover={recover}
+              accept={accept}
+              undo={undo}
               composer={composer}
               onShowThread={onShowThread}
             />

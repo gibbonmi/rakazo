@@ -37,7 +37,7 @@ const changed: Facts = {
     { planVersion: 1, workspaceGeneration: 1, operation: "workspace.write", grantedAt: at(2) },
     { planVersion: 1, workspaceGeneration: 1, operation: "workspace.check", grantedAt: at(5) },
   ],
-  candidate: { planVersion: 1, createdAt: at(3) },
+  candidate: { planVersion: 1, createdAt: at(3), acceptedAt: null },
   checks: [],
   writerActive: false,
   turn: { kind: "idle" },
@@ -136,6 +136,134 @@ it.each<[string, Facts, DevTaskPhase]>([
   ],
   ["an edit ended mid-write", amend({}, { status: "interrupted" }), "interrupted"],
   ["files changed outside the task", amend({}, { status: "drifted" }), "drifted"],
+  [
+    "an accepted verified change",
+    amend(
+      { candidate: { planVersion: 1, createdAt: at(3), acceptedAt: at(9) } },
+      { status: "verified" },
+    ),
+    "accepted",
+  ],
+  [
+    "a change accepted while a check is failing",
+    amend({
+      candidate: { planVersion: 1, createdAt: at(3), acceptedAt: at(9) },
+      checks: [check("test", "failed", 8)],
+    }),
+    "accepted",
+  ],
+  [
+    "a change accepted after a failed run",
+    amend({
+      candidate: { planVersion: 1, createdAt: at(3), acceptedAt: at(9) },
+      turn: failedAt(7),
+    }),
+    "accepted",
+  ],
+  [
+    "a follow-up run that failed after the change was accepted",
+    amend({
+      candidate: { planVersion: 1, createdAt: at(3), acceptedAt: at(6) },
+      turn: failedAt(8),
+    }),
+    "failed",
+  ],
+  [
+    "an accepted earlier candidate after a newer plan is approved to write",
+    amend(
+      {
+        plans: [
+          ...changed.plans,
+          {
+            id: "plan-2",
+            version: 2,
+            workspaceGeneration: 1,
+            status: "approved",
+            namedChecks: ["test"],
+            createdAt: at(7),
+          },
+        ],
+        grants: [
+          ...changed.grants,
+          {
+            planVersion: 2,
+            workspaceGeneration: 1,
+            operation: "workspace.write",
+            grantedAt: at(8),
+          },
+        ],
+        candidate: { planVersion: 1, createdAt: at(3), acceptedAt: at(6) },
+      },
+      { activePlanVersion: 2, approvedPlanVersion: 2 },
+    ),
+    "stopped",
+  ],
+  [
+    "an earlier candidate accepted after a newer plan was approved to write",
+    amend(
+      {
+        plans: [
+          ...changed.plans,
+          {
+            id: "plan-2",
+            version: 2,
+            workspaceGeneration: 1,
+            status: "approved",
+            namedChecks: ["test"],
+            createdAt: at(7),
+          },
+        ],
+        grants: [
+          ...changed.grants,
+          {
+            planVersion: 2,
+            workspaceGeneration: 1,
+            operation: "workspace.write",
+            grantedAt: at(8),
+          },
+        ],
+        candidate: { planVersion: 1, createdAt: at(3), acceptedAt: at(9) },
+      },
+      { activePlanVersion: 2, approvedPlanVersion: 2 },
+    ),
+    "accepted",
+  ],
+  [
+    "an accepted change with no current plan",
+    amend(
+      {
+        plans: [],
+        grants: [],
+        candidate: { planVersion: 0, createdAt: at(3), acceptedAt: at(6) },
+      },
+      { activePlanVersion: 0, approvedPlanVersion: null, approvedWorkspaceGeneration: null },
+    ),
+    "accepted",
+  ],
+  [
+    "an accepted change whose worktree later drifted",
+    amend(
+      { candidate: { planVersion: 1, createdAt: at(3), acceptedAt: at(6) } },
+      { status: "drifted" },
+    ),
+    "drifted",
+  ],
+  [
+    "an accepted change while a follow-up run works",
+    amend({
+      candidate: { planVersion: 1, createdAt: at(3), acceptedAt: at(6) },
+      turn: { kind: "working" },
+    }),
+    "working",
+  ],
+  [
+    "an accepted change that was archived",
+    amend(
+      { candidate: { planVersion: 1, createdAt: at(3), acceptedAt: at(6) } },
+      { archivedAt: at(10), status: "archived" },
+    ),
+    "archived",
+  ],
 ])("%s", (_, facts, phase) => {
   expect(taskPhase(facts)).toBe(phase);
 });
@@ -173,8 +301,19 @@ describe("every combination of a task's facts", () => {
   };
   const candidates: Record<string, Facts["candidate"]> = {
     none: null,
-    "for the current plan": { planVersion: 2, createdAt: at(4) },
-    "for an earlier plan": { planVersion: 1, createdAt: at(4) },
+    "for the current plan": { planVersion: 2, createdAt: at(4), acceptedAt: null },
+    "for the current plan, accepted": { planVersion: 2, createdAt: at(4), acceptedAt: at(6) },
+    "for an earlier plan": { planVersion: 1, createdAt: at(4), acceptedAt: null },
+    "for an earlier plan, accepted before v2": {
+      planVersion: 1,
+      createdAt: at(4),
+      acceptedAt: at(2),
+    },
+    "for an earlier plan, accepted after v2": {
+      planVersion: 1,
+      createdAt: at(4),
+      acceptedAt: at(6),
+    },
   };
   const checkStatuses = ["none", "queued", "running", "failed", "interrupted", "passed"];
   const turns: Record<string, Facts["turn"]> = {
@@ -242,7 +381,7 @@ describe("every combination of a task's facts", () => {
       .map(({ name, phase }) => `${name}: ${phase}`);
 
   it("tries every combination", () => {
-    expect(combinations).toHaveLength(statuses.length * 2 * 5 * 3 * 6 * 5 * 2);
+    expect(combinations).toHaveLength(statuses.length * 2 * 5 * 6 * 6 * 5 * 2);
   });
 
   it("I1: an archived task is archived", () => {
@@ -287,6 +426,16 @@ describe("every combination of a task's facts", () => {
         open.filter(
           (combination) => combination.facts.turn.kind !== "asking" && hasLiveCheck(combination),
         ),
+      ),
+    ).toEqual([]);
+  });
+
+  it("I6: accepted phase occurs only on an open task whose candidate has acceptedAt", () => {
+    expect(
+      violations(
+        (combination) =>
+          combination.phase !== "accepted" ||
+          (!isArchived(combination) && combination.facts.candidate?.acceptedAt !== null),
       ),
     ).toEqual([]);
   });

@@ -562,6 +562,30 @@ export const TASK_PHASE_FIXTURES: Record<TaskPhase, TaskFixture> = {
     { ...withCheck("passed", 0, "ok 1 - formatBytes PB"), status: "verified" },
     implemented,
   ),
+  accepted: fixture(
+    "accepted",
+    (() => {
+      const base = withCheck("passed", 0, "ok 1 - formatBytes PB");
+      const acceptedRef = "refs/heads/rakazo/add-petabyte-support-a1b2c3d4";
+      const acceptedCommit = "abcdef1234567890abcdef1234567890abcdef12";
+      const acceptedAt = after(5);
+      const acceptedCandidate = {
+        ...base.activeCandidate!,
+        acceptedRef,
+        acceptedCommit,
+        acceptedAt,
+        acceptedRefState: "present" as const,
+      };
+      return {
+        ...base,
+        status: "verified" as const,
+        acceptedRef,
+        activeCandidate: acceptedCandidate,
+        candidates: [acceptedCandidate],
+      };
+    })(),
+    implemented,
+  ),
   failed: fixture(
     "failed",
     approved,
