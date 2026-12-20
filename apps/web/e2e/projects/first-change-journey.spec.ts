@@ -133,7 +133,7 @@ test("a first change goes from an empty app to the engineer's repository", async
   await expect(changeActions(page).getByText(branch, { exact: true })).toBeVisible();
   await expect(changeActions(page).getByText(commit.slice(0, 7), { exact: true })).toBeVisible();
   await expect(
-    changeActions(page).getByRole("button", { name: "Copy git switch command", exact: true }),
+    changeActions(page).getByRole("button", { name: "Copy git switch", exact: true }),
   ).toBeVisible();
   await expect(
     changeActions(page).getByRole("button", { name: "Undo", exact: true }),

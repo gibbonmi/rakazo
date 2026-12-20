@@ -59,25 +59,47 @@ for (const theme of ["dark", "light"] as const) {
     }
 
     await open(page, "projects-task-accepted-moved", theme);
-    await expect(page.getByText("Branch moved since accept", { exact: true })).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Copy git switch command", exact: true }),
+      page.locator("main header").getByText("Accepted, branch moved", { exact: true }),
     ).toBeVisible();
+    await expect(
+      page.getByText("Branch moved since accept. Undo leaves it in place.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy git switch", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
     await expect(spinners(page)).toHaveCount(0);
     await picture(page, testInfo, "projects-task-accepted-moved", theme);
     expect(errors, "projects-task-accepted-moved").toEqual([]);
 
     await open(page, "projects-task-accepted-gone", theme);
-    await expect(page.getByText("Branch removed from repository", { exact: true })).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Copy git switch command", exact: true }),
-    ).toHaveCount(0);
+      page.locator("main header").getByText("Accepted, branch removed", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Branch removed from repository", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy git switch", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Clear accepted", exact: true })).toBeVisible();
     await expect(spinners(page)).toHaveCount(0);
     await picture(page, testInfo, "projects-task-accepted-gone", theme);
     expect(errors, "projects-task-accepted-gone").toEqual([]);
+
+    await open(page, "projects-task-accepted-leftover", theme);
+    await expect(
+      page.getByText("Branch still exists in repository", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy git switch", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Remove branch", exact: true })).toBeVisible();
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-accepted-leftover", theme);
+    expect(errors, "projects-task-accepted-leftover").toEqual([]);
+
+    await open(page, "projects-task-changed-no-checks", theme);
+    await expect(page.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Run checks", exact: true })).toHaveCount(0);
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-changed-no-checks", theme);
+    expect(errors, "projects-task-changed-no-checks").toEqual([]);
 
     await open(page, "projects-task-verified", theme);
     await page.getByRole("button", { name: "Preferences", exact: true }).click();
@@ -102,9 +124,7 @@ for (const theme of ["dark", "light"] as const) {
     expect(errors, "projects-narrow-rail").toEqual([]);
 
     await open(page, "projects-task-accepted", theme);
-    await expect(
-      page.getByRole("button", { name: "Copy git switch command", exact: true }),
-    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy git switch", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
     await expect(spinners(page)).toHaveCount(0);
     await picture(page, testInfo, "projects-narrow-accepted", theme);
