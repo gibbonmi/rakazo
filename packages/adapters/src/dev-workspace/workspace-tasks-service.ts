@@ -28,12 +28,10 @@ import {
 import { resolveAuthorizedRepository } from "./workspace-security.js";
 import type { DevWorkspaceDeps, WorkspaceActor } from "./workspace-service-shared.js";
 import {
-  activeTaskWriters,
   assertAuthorizedDevTask,
   assertSpaceWorkspaceAccess,
   captureBotPinnedSkills,
   invalidatePendingTaskGrants,
-  isTaskWriterActive,
   mapCandidate,
   mapCheck,
   mapFeedback,
@@ -55,6 +53,7 @@ import {
   taskPhaseGrantRead,
   taskPhasePlanRead,
 } from "./workspace-task-phase.js";
+import { activeTaskWriters, isTaskWriterActive } from "./workspace-task-writer.js";
 
 const RecoveryReceiptSchema = z.object({
   operationKey: z.string(),
@@ -399,7 +398,6 @@ export async function getDevTaskDetail(
       resolveEffectiveModelForTask(deps, task),
     ]);
   const turn = turns.get(task.threadId) ?? { kind: "idle" };
-  const writerActive = await isTaskWriterActive(deps.prisma, task.id);
   const phaseCandidate =
     candidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null;
   const phaseChecks = phaseCandidate
@@ -409,6 +407,9 @@ export async function getDevTaskDetail(
         select: { checkName: true, status: true, createdAt: true },
       })
     : [];
+  const writerActive =
+    [...checks, ...phaseChecks].some(isUnfinishedCheck) &&
+    (await isTaskWriterActive(deps.prisma, task.id));
   const phase = taskPhase({
     task: freshTask,
     plans,
@@ -422,7 +423,9 @@ export async function getDevTaskDetail(
   const activeCandidate = freshTask.activeCandidateId
     ? (mappedCandidates.find((candidate) => candidate.id === freshTask.activeCandidateId) ?? null)
     : null;
-  const mappedChecks = checks.map(mapCheck);
+  const mappedChecks = checks.map((check) =>
+    mapCheck({ ...check, status: liveCheckStatus(check, writerActive) }),
+  );
   const latestActiveCheck = activeCandidate
     ? (mappedChecks.find((check) => check.candidateId === activeCandidate.id) ?? null)
     : null;
