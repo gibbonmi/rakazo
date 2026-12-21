@@ -478,6 +478,23 @@ describe("OpenAI-compatible model probes", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["the account and Space it names", actor, true],
+    ["another Space of that account", { ...actor, spaceId: "other-space" }, false],
+    ["another account", { ...actor, userId: "user-2" }, false],
+  ])("probes a granted loopback endpoint for %s", async (_who, as, allowed) => {
+    const granted = "http://127.0.0.1:8000/v1";
+    vi.stubEnv(
+      "RAKAZO_MODEL_ENDPOINT_GRANTS",
+      JSON.stringify([{ userId: actor.userId, spaceId: actor.spaceId, baseUrl: granted }]),
+    );
+    const { client, fetch } = fixture({ actor: as, mcpAllowPrivateEndpoint: false });
+    const probe = client.models.probeOpenAiCompatible({ baseUrl: granted });
+    if (allowed) await expect(probe).resolves.toEqual({ models: ["test-model"] });
+    else await expect(probe).rejects.toThrow(adapters.PRIVATE_MODEL_ENDPOINT_MESSAGE);
+    expect(fetch).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  });
+
   it("probes a private endpoint for any user when the instance flag allows it", async () => {
     const { client, fetch } = fixture({
       actor: { ...actor, isDeploymentOwner: false },

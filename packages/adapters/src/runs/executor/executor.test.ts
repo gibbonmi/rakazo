@@ -14,6 +14,7 @@ import {
   cloudflareModelConfigMessage,
 } from "../../models/endpoints/cloudflare-ai-gateway.js";
 import { PRIVATE_MODEL_ENDPOINT_MESSAGE } from "../../models/endpoints/openai-compatible-url.js";
+import { ORGANIZATION_MODEL_CONNECTION_PREFIX } from "../../models/model-roles.js";
 import { mainRole, withModelRoles } from "../../models/model-roles.test-support.js";
 import { serializeModelSecret } from "../../models/model-secret.js";
 import {
@@ -51,7 +52,7 @@ import {
   selectBuiltinToolsForRun,
 } from "../tools/run-tool-selection.js";
 import { historyMyChatsAllowed } from "../tools/run-tools-memory.js";
-import { isTerminalModelSetupError } from "../turn/run-model.js";
+import { isTerminalModelSetupError, resolveOrganizationModelKey } from "../turn/run-model.js";
 import {
   loadCurrentTurnImages,
   settleSteeringAttachmentLoads,
@@ -4166,6 +4167,62 @@ describe("createRunExecutor", () => {
       await expect(
         executorFor(owner, flag).resolveConnectedModel(scope, COMPATIBLE_PROVIDER, "space-model"),
       ).resolves.toMatchObject({ baseUrl: COMPATIBLE_BASE_URL, allowPrivateEndpoint: true });
+    });
+
+    it("runs a granted endpoint only for its account and Space, and not after revocation", async () => {
+      vi.stubEnv(
+        "RAKAZO_MODEL_ENDPOINT_GRANTS",
+        JSON.stringify([{ ...scope, baseUrl: COMPATIBLE_BASE_URL }]),
+      );
+      const executor = executorFor(null);
+      const run = (as: typeof scope) =>
+        executor.resolveConnectedModel(as, COMPATIBLE_PROVIDER, "space-model");
+      await expect(run(scope)).resolves.toMatchObject({
+        baseUrl: COMPATIBLE_BASE_URL,
+        allowPrivateEndpoint: true,
+      });
+      await expect(run({ ...scope, spaceId: "ws-2" })).rejects.toThrow(
+        PRIVATE_MODEL_ENDPOINT_MESSAGE,
+      );
+      await expect(run({ ...scope, userId: "user-2" })).rejects.toThrow(
+        PRIVATE_MODEL_ENDPOINT_MESSAGE,
+      );
+      vi.stubEnv("RAKAZO_MODEL_ENDPOINT_GRANTS", "");
+      await expect(run(scope)).rejects.toThrow(PRIVATE_MODEL_ENDPOINT_MESSAGE);
+    });
+
+    it("never extends a grant to an organization connection", async () => {
+      vi.stubEnv(
+        "RAKAZO_MODEL_ENDPOINT_GRANTS",
+        JSON.stringify([{ ...scope, baseUrl: COMPATIBLE_BASE_URL }]),
+      );
+      const ciphertext = serializeModelSecret({
+        kind: "openai_compatible",
+        baseUrl: COMPATIBLE_BASE_URL,
+        apiKey: "fake-organization-key",
+      });
+      const prisma = {
+        organizationModelConnection: {
+          findFirst: vi.fn(async () => ({
+            ciphertext,
+            secretId: "secret-org",
+            supportsImages: false,
+          })),
+        },
+      };
+      await expect(
+        resolveOrganizationModelKey(
+          {
+            prisma: prisma as unknown as PrismaClient,
+            secretStore: { load: vi.fn(async (value: string) => value), put: vi.fn() },
+            mcpAllowPrivateEndpoint: false,
+          } as unknown as Parameters<typeof resolveOrganizationModelKey>[0],
+          scope,
+          `${ORGANIZATION_MODEL_CONNECTION_PREFIX}connection-1`,
+          COMPATIBLE_PROVIDER,
+          "space-model",
+        ),
+      ).rejects.toThrow(PRIVATE_MODEL_ENDPOINT_MESSAGE);
     });
   });
 
