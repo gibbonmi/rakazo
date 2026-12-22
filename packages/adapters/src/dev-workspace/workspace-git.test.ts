@@ -1,4 +1,6 @@
+import type { ChildProcess } from "node:child_process";
 import { execFileSync } from "node:child_process";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import {
   chmodSync,
   existsSync,
@@ -13,7 +15,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyWorkspaceFileEdit,
   captureWorkspaceSnapshot,
@@ -37,6 +39,7 @@ import {
   matchesWriteScope,
   parseWorkspaceRootsBySpaceFromEnv,
   parseWorkspaceRootsFromEnv,
+  RepositoryInspectionTimeoutError,
   resolveAuthorizedProjectChecks,
   resolveAuthorizedRepository,
   resolveProjectRepository,
@@ -91,6 +94,31 @@ function createSampleGitRepo(parentDir: string, name: string): { repoPath: strin
     "CLAUDE.md",
     ".env.example",
   ]);
+}
+
+/**
+ * Lets every `git <command>` that `body` starts finish, then drops all but the first character of
+ * its output. Node's own timeout does the same to a finished Git when the process stalls past it.
+ */
+async function withLostOutput<T>(command: string, body: () => Promise<T>): Promise<T> {
+  const loseOutput = (message: unknown) => {
+    const { process: child } = message as { process: ChildProcess };
+    // Node announces a child just before it spawns it.
+    process.nextTick(() => {
+      if (!child.spawnargs.includes(command)) return;
+      child.stdout!.pause();
+      child.once("exit", () => {
+        child.stdout!.read(1);
+        child.stdout!.destroy();
+      });
+    });
+  };
+  subscribe("child_process", loseOutput);
+  try {
+    return await body();
+  } finally {
+    unsubscribe("child_process", loseOutput);
+  }
 }
 
 afterEach(() => {
@@ -170,6 +198,21 @@ describe("dev-workspace security and real git operations", () => {
     expect(() =>
       validateProjectCheckCommand({ name: "push", command: "git", args: ["push"] }),
     ).toThrow(/read-only git/i);
+  });
+
+  it("asks for a retry when Git's answer is lost, and refuses when Git answers with nothing", async () => {
+    const { repoPath } = createSampleGitRepo(makeTempDir("rakazo-roots-"), "app");
+    const lookUp = () => resolveAuthorizedRepository([repoPath], "app");
+    await expect(withLostOutput("rev-parse", lookUp)).rejects.toBeInstanceOf(
+      RepositoryInspectionTimeoutError,
+    );
+
+    const silentGitDir = makeTempDir("rakazo-git-");
+    writeFileSync(path.join(silentGitDir, "git"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    vi.stubEnv("PATH", silentGitDir);
+    await expect(lookUp().finally(() => vi.unstubAllEnvs())).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
   });
 
   it("detects regular pnpm lockfiles at the pinned commit and confines legacy npm to saved checks", async () => {

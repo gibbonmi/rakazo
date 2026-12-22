@@ -649,7 +649,10 @@ export class RepositoryInspectionTimeoutError extends ClientError {
   }
 }
 
-/** Node sets `killed` only when its own `timeout` ended Git, not when another process did. */
+/**
+ * `killed` alone means Node tried to stop Git, which may already have exited with its own code.
+ * `SIGTERM` alone means another process stopped Git. Only both together are a timeout.
+ */
 function isGitTimeout(error: unknown): boolean {
   const { killed, signal } = error as ExecFileException;
   return killed === true && signal === "SIGTERM";
@@ -669,8 +672,10 @@ async function inspectGitRepository(
       signal,
     });
     const { stdout: headCommitRaw } = await headLookup;
-    // When Node stalls past the timeout, Git can exit 0 and still have its output cut short.
-    if (headLookup.child.killed) {
+    // If Node stalls past the timeout, it drops output it has not read, even when Git exited 0.
+    // `killed` stays false if Node had already collected that exit, so check the stream too.
+    // A reply read to its end is judged below, so an empty or invalid one is still a refusal.
+    if (headLookup.child.killed || headLookup.child.stdout?.readableAborted) {
       signal?.throwIfAborted();
       return "timed-out";
     }
