@@ -210,7 +210,7 @@ export async function acceptDevTaskCandidate(
     if (!reviewShowsWholePatch(changedFiles, candidate.patchText)) {
       throw new ClientError(
         "CONFLICT",
-        "This saved review does not show the whole change correctly, so nothing was accepted and no new branch was created. Download the patch to keep a copy of the whole change. Then ask the agent to save any file again without changing it, and accept the new review that makes.",
+        "The saved review did not match the patch, so no new branch was created. Download the patch to keep a copy, then ask the agent to save one of the changed files again without editing it. Review the new change before accepting it.",
       );
     }
     if (!candidate.acceptedCommit) await assertNameFree(repoPath, branches, ref, signal);
