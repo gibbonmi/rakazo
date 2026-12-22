@@ -15,6 +15,24 @@ function row(phase: TaskPhase, open = false) {
 }
 
 describe("rail rows", () => {
+  it("only marks a confirmed reply on a new task without changing its turn", () => {
+    expect(row("new").answered).toBe(false);
+    for (const phase of [
+      "new",
+      "asking",
+      "failed",
+      "planning",
+      "plan_ready",
+      "checking",
+      "accepted",
+      "archived",
+    ] as const) {
+      const summary = { ...summaryOf(TASK_PHASE_FIXTURES[phase].task), hasAnswer: true };
+      const [repo] = railRepositories([sampleProject], [summary], null, []);
+      expect(repo!.tasks[0]).toMatchObject({ answered: phase === "new", turn: row(phase).turn });
+    }
+  });
+
   it("claims no turn for a task whose server sends no phase", () => {
     const { phase: _phase, ...older } = summaryOf(TASK_PHASE_FIXTURES.working.task);
     const [repository] = railRepositories(
