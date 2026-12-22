@@ -196,7 +196,7 @@ export async function acceptDevTaskCandidate(
     if (workspaceExists && currentTreeDigest === null) {
       throw new ClientError(
         "CONFLICT",
-        "Rakazo could not compare the task's files with the change you reviewed, so nothing was accepted. Refresh the task, then accept again.",
+        "Rakazo could not compare the task's files with the change you reviewed, so nothing was accepted.",
       );
     }
     if (

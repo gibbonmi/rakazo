@@ -7,7 +7,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -3790,7 +3789,6 @@ describePostgres(
         );
       const worktree = (await readTask()).workspacePath!;
       const formatter = path.join(worktree, "src/formatter.mjs");
-      const gitFile = path.join(worktree, ".git");
       const reviewed = readFileSync(formatter, "utf8");
       const approve = (operationKey: string) =>
         client.devWorkspace.plans.approve({
@@ -3836,15 +3834,17 @@ describePostgres(
         await acceptDuring("accept-3", async (startAccept) => {
           await startAccept();
           await approve("approve-2");
-          renameSync(gitFile, `${gitFile}-away`);
+          rmSync(path.join(worktree, ".git"));
         }),
       ).toMatch(/could not compare the task's files/);
-      renameSync(`${gitFile}-away`, gitFile);
 
       expect((await readTask()).status).not.toBe("drifted");
       expect(await fixture.row()).toMatchObject({ acceptedRef: null, acceptedAt: null });
       expect(branches()).toBe("");
-      expect((await fixture.accept("accept-4")).acceptedRef).toBe(branch);
+      expect(await fixture.accept("accept-4")).toMatchObject({
+        reconciliation: { workspaceExists: false },
+        activeCandidate: { acceptedRef: branch, acceptedRefState: "present" },
+      });
     });
 
     it("stops a stalled accept that wakes after another holder accepted and undid the change", async () => {
