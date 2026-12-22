@@ -339,6 +339,8 @@ export function MessagingSettingsPanel() {
   const personalLinqProviders = personalLinqAvailable
     ? PERSONAL_LINQ_PROVIDERS.filter((provider) => !linkProviders.includes(provider))
     : [];
+  // Also part of the button's name: the server can offer the same app in a row of its own.
+  const ownLinqAccount = t`Bring your own Linq account`;
   const hasChatApps =
     showSlack ||
     linkProviders.length > 0 ||
@@ -829,12 +831,12 @@ export function MessagingSettingsPanel() {
             .map((provider) => (
               <SettingsRow
                 key={`personal:${provider}`}
-                label={<AppLabel provider={provider} detail={t`Bring your own Linq account`} />}
+                label={<AppLabel provider={provider} detail={ownLinqAccount} />}
                 control={
                   <Button
                     size="sm"
                     variant="secondary"
-                    aria-label={connectLabel(provider)}
+                    aria-label={`${connectLabel(provider)}, ${ownLinqAccount}`}
                     disabled={accountBots.length === 0}
                     onClick={() => setLinqDialog({ provider })}
                   >

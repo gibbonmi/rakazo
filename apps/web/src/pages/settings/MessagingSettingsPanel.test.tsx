@@ -71,8 +71,9 @@ vi.mock("@rakazo/ui-web", () => {
       children,
       onClick,
       disabled,
+      "aria-label": ariaLabel,
     }: ComponentProps<"button"> & { variant?: string; size?: string }) => (
-      <button type="button" disabled={disabled} onClick={onClick}>
+      <button type="button" aria-label={ariaLabel} disabled={disabled} onClick={onClick}>
         {children}
       </button>
     ),
@@ -412,14 +413,22 @@ it("connects Slack to the user's only bot through workspace authorization", asyn
   }
 });
 
-it("lists Slack and code-linked apps as rows with the same Connect action", async () => {
+it("lists every kind of chat app as a row with the same Connect action", async () => {
   messaging.status.mockResolvedValue({
     ...statusWith([]),
-    providers: ["slack", "telegram", "teams"],
+    providers: ["slack", "telegram", "teams", "sendblue", "whatsapp"],
   });
   messaging.installations.list.mockResolvedValue({ available: true, installations: [] });
+  messaging.personal.list.mockResolvedValueOnce({ available: true, connections: [] });
   await renderOverlay();
   for (const app of ["Slack", "Telegram", "Microsoft Teams"]) rowButton(app, "Connect");
+  // Offered by the server and by a personal Linq account at once, so the names must differ.
+  for (const app of ["iMessage", "WhatsApp"]) {
+    expect(rowButton(app, "Connect").getAttribute("aria-label")).toBe(`Connect ${app}`);
+    expect(rowButton(app, "Connect", "Linq").getAttribute("aria-label")).toMatch(
+      new RegExp(`^Connect ${app}, .*Linq`),
+    );
+  }
   expect(container.textContent).not.toContain("teams");
   await act(async () => rowButton("Microsoft Teams", "Connect").click());
   expect(messaging.link.start).toHaveBeenCalledWith({ botId: "bot-1" });
