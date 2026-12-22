@@ -203,6 +203,7 @@ export function mapProject(row: {
   defaultBaseCommit: string;
   checkCommands: Prisma.JsonValue;
   preferences: Prisma.JsonValue;
+  requiredSkill: string | null;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -218,6 +219,7 @@ export function mapProject(row: {
     defaultBaseCommit: row.defaultBaseCommit,
     checkCommands: parseProjectCheckCommands(row.id, row.checkCommands),
     preferences: parseProjectPreferences(row.id, row.preferences),
+    requiredSkill: row.requiredSkill,
     ...(row._count ? { taskCount: row._count.tasks } : {}),
     archivedAt: row.archivedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),

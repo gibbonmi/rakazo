@@ -51,6 +51,7 @@ import {
   skillUpdateFromTool,
 } from "../../tools/skill-tools.js";
 import type { RunContext } from "../assembly/run-context.js";
+import { noteLoadedSkill } from "./run-required-skill.js";
 import type { ToolHandlers } from "./run-tool-gate.js";
 
 /** A command watch may not run what the desktop guard keeps the bot from running itself. */
@@ -324,6 +325,7 @@ export const taskTools: ToolHandlers = {
         file: args.file ? String(args.file) : undefined,
       },
     );
+    noteLoadedSkill(ctx, skill);
     if (skill.source !== "builtin" || skill.name !== "Rakazo") return skill;
     const kind = ctx.computer.kind;
     return {

@@ -20,6 +20,38 @@ export const DEV_TASK_BOT_SETTINGS_DISABLED_REASON =
 export const DEV_TASK_PLAN_SAVED_NOTE =
   "Plan saved as draft. Wait for the user to approve this plan revision before editing files.";
 
+/** Why a plan was refused for the project's required skill. The bot can only fix "not_loaded". */
+export type RequiredSkillProblem = "not_loaded" | "missing" | "skill_read_off";
+
+const REQUIRED_SKILL_PROBLEMS: Record<RequiredSkillProblem, { reason: string; fix: string }> = {
+  not_loaded: {
+    reason: "it was not read before this one",
+    fix: "Ask me again to load it and save the plan",
+  },
+  missing: {
+    reason: "your skills in this space do not include it",
+    fix: "Add it under Skills and ask me again",
+  },
+  skill_read_off: {
+    reason: "the Skill read tool is turned off for this bot",
+    fix: "Turn it on under Tools in the bot's settings and ask me again",
+  },
+};
+
+/** What the person reads when a turn ends because it can't save a plan. */
+export function requiredSkillBlock(skill: string, problem: RequiredSkillProblem): string {
+  const { reason, fix } = REQUIRED_SKILL_PROBLEMS[problem];
+  return `The plan was not saved. This project requires the skill ${JSON.stringify(skill)} for plans, and ${reason}. ${fix}. The person who added this repository or a Space owner can also set "Required skill for plans" to None in the project's Preferences.`;
+}
+
+/** What the bot reads when its plan is refused. */
+export function requiredSkillRefusal(skill: string, problem: RequiredSkillProblem): string {
+  if (problem !== "not_loaded")
+    return `${requiredSkillBlock(skill, problem)} Only the person can do this, so do not save again in this turn. Reply with the plan and tell them this.`;
+  const name = JSON.stringify(skill);
+  return `The plan was not saved. This project requires the skill ${name}, and you had not read it in this turn when you sent the plan. Call skill_read with name ${name} and no file, wait for its text, follow it, then call workspace_save_plan again. You can send the same plan.`;
+}
+
 export function devTaskSystemContext(input: {
   projectName: string;
   repositoryKey: string;
@@ -35,6 +67,7 @@ export function devTaskSystemContext(input: {
   checkCommands: readonly ProjectCheckCommand[];
   projectPreferences: readonly ProjectPreference[];
   taskPreferences: readonly TaskPreference[];
+  requiredSkill?: string | null;
 }): string {
   const lines: string[] = [
     "## Development Task Workspace",
@@ -83,6 +116,11 @@ export function devTaskSystemContext(input: {
   if (input.checkCommands.length > 0) {
     lines.push(
       `Available project checks: ${input.checkCommands.map((check) => check.name).join(", ")}`,
+    );
+  }
+  if (input.requiredSkill && !input.isHelper) {
+    lines.push(
+      `Required skill for plans: ${input.requiredSkill}. In each turn that saves a plan, load it with skill_read in an earlier step than workspace_save_plan and follow it. Its text in a message or an earlier turn does not count.`,
     );
   }
   if (input.projectPreferences.length > 0) {

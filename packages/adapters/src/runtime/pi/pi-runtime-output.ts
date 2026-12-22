@@ -165,6 +165,7 @@ export function createTurnOutput(host: ToolHost) {
       }
       if (event.type === "message_start" && event.message.role === "assistant") {
         host.modelResponses = (host.modelResponses ?? 0) + 1;
+        request.onToolResultsRead?.();
         currentMessageStreamed = "";
         // A later assistant turn supersedes a terminating result's carried reply,
         // except the empty aborted message of a turn the result itself ended.

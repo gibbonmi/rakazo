@@ -112,6 +112,7 @@ export const sampleProject: DevProject = {
       promotedAt: now,
     },
   ],
+  requiredSkill: null,
   taskCount: 1,
   archivedAt: null,
   createdAt: now,

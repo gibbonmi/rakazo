@@ -5,7 +5,9 @@ import type {
   ProjectCheckCommand,
   ProjectPreference,
 } from "@rakazo/contracts";
+import { ClientError } from "@rakazo/core";
 import { IsolationError, isUniqueViolation, requireSpaceOwner } from "@rakazo/db";
+import { skillReadFromTool } from "../tools/skill-tools.js";
 import { resolveBaseCommit } from "./workspace-git.js";
 import {
   detectAuthorizedChecksAtCommit,
@@ -162,6 +164,7 @@ export async function updateDevProject(
     name?: string;
     defaultBaseRef?: string;
     checkCommands?: ProjectCheckCommand[];
+    requiredSkill?: string | null;
   },
 ): Promise<DevProject> {
   await assertSpaceWorkspaceAccess(deps.prisma, actor);
@@ -188,16 +191,31 @@ export async function updateDevProject(
     );
     nextChecks = resolveAuthorizedProjectChecks(authorizedChecks, input.checkCommands);
   }
+  const requiredSkill =
+    input.requiredSkill && (await readableSkillName(deps, actor, input.requiredSkill));
   const updated = await deps.prisma.devProject.update({
     where: { id: existing.id },
     data: {
       ...(input.name ? { name: input.name.trim() } : {}),
       ...(baseRefChanged ? { defaultBaseRef: nextBaseRef, defaultBaseCommit: nextBaseCommit } : {}),
       ...(nextChecks ? { checkCommands: nextChecks } : {}),
+      ...(requiredSkill !== undefined ? { requiredSkill } : {}),
     },
   });
   await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
   return mapProject(updated);
+}
+
+/** The saved name of a skill this person's bots can load, found the way their tool finds it. */
+async function readableSkillName(
+  deps: DevWorkspaceDeps,
+  actor: WorkspaceActor,
+  name: string,
+): Promise<string> {
+  const skill = await skillReadFromTool(deps.prisma, actor, { name });
+  if (typeof skill.name !== "string")
+    throw new ClientError("BAD_REQUEST", `You have no skill "${name}" in this space.`);
+  return skill.name;
 }
 
 export async function promoteProjectPreference(

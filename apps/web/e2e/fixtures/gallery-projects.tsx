@@ -46,6 +46,7 @@ function projectsScreen(
   handlers: Record<string, RpcResponder> = {},
 ): PageScenario {
   const answers: Record<string, unknown> = {
+    "agentSkills/list": [],
     "bots/list": [sampleBot],
     "models/credentials": sampleCredentials,
     "models/list": sampleCatalog,

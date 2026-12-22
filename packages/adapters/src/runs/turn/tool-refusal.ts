@@ -14,9 +14,13 @@ export function refusal(code: string, error: string): { error: string } {
   return refused;
 }
 
-/** The code a refusal was tagged with, or undefined for any other result. */
+/**
+ * The code a refusal was tagged with, or undefined for any other result. A runtime's result, or
+ * one that ends the turn, holds the refusal in its details.
+ */
 export function refusalCode(result: unknown): string | undefined {
-  return result && typeof result === "object" ? codes.get(result) : undefined;
+  if (!result || typeof result !== "object") return undefined;
+  return codes.get(result) ?? refusalCode((result as { details?: unknown }).details);
 }
 
 /** A logged refusal: its code, and the connector tool a catalog call resolved to, if any. */

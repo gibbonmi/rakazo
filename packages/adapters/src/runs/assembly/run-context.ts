@@ -230,6 +230,14 @@ export interface RunState {
   toolResults: Map<string, string>;
   /** Calls refused before their tool ran, by execution id, for the log of a loop one causes. */
   toolRefusals?: Map<string, ToolRefusal>;
+  /**
+   * Skills whose SKILL.md this turn's model was handed, by normalized name, and whether it may have
+   * read the text since. Kept with the turn's own messages, so a turn that starts without that text
+   * starts without the name too.
+   */
+  loadedSkills?: Map<string, boolean>;
+  /** Plans refused in this turn because the project's required skill was missing. */
+  planRefusals?: number;
   /** Consecutive `computer_act`/`browser_act` batches over the action limit, this one included. */
   overLimitActionCalls: number;
   /**
@@ -635,6 +643,7 @@ export async function saveTurnCheckpoint(
   saved.effectOccurrences = effects.occurrences;
   saved.ownInstructionsBaseline = ctx.state.ownInstructionsBaseline;
   if (reply) saved.reply = reply;
+  if (ctx.state.loadedSkills) saved.loadedSkills = [...ctx.state.loadedSkills];
   if (ctx.tools.routineItems) saved.routineItemsEnabled = true;
   if (ctx.state.routineItemNotes) saved.routineItemNotes = ctx.state.routineItemNotes;
   const blob = ctx.state.locationSecrets
@@ -766,6 +775,7 @@ export function restoreTurnCheckpointEffects(
     // leave it undefined, which refuses own instruction writes in this attempt.
     ctx.state.ownInstructionsBaseline = saved.ownInstructionsBaseline;
     restoreReply(ctx.state.reply, saved.reply, ctx.runId);
+    if (saved.loadedSkills) ctx.state.loadedSkills = new Map(saved.loadedSkills);
     if (ctx.tools.routineItems) {
       ctx.state.routineItemNotes = routineItemNotes.safeParse(saved.routineItemNotes).data;
     }

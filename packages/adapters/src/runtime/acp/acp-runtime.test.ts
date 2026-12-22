@@ -454,6 +454,30 @@ describe("acpAgentRuntime", () => {
     expect(text).toBe(toolCallBudgetExceededMessage(1));
   });
 
+  it("counts a result as read only by calls the agent sent after it", async () => {
+    const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    let returned = 0;
+    let read = 0;
+    const readBefore: number[] = [];
+
+    await collect(
+      runtime,
+      request({
+        prompt: "together",
+        onToolResultsRead: () => {
+          read = returned;
+        },
+        executeTool: async () => {
+          readBefore.push(read);
+          returned += 1;
+          return { forecast: "sunny" };
+        },
+      }),
+    );
+
+    expect(readBefore).toEqual([0, 0, 2]);
+  });
+
   it("tells the agent when a tool returned an error", async () => {
     const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
 

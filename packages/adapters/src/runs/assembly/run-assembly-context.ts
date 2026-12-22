@@ -556,6 +556,7 @@ export async function buildTurnPrompt(
           },
           { fallback: [] },
         ),
+        requiredSkill: parts.records.devTask.project.requiredSkill,
       })}\n</dev_workspace>`
     : undefined;
   const prompt = [

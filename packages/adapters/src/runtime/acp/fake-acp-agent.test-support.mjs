@@ -11,6 +11,7 @@
 //   "fail"        answers the prompt with an error
 //   "silent"      ends the turn without a reply
 //   "twice"       calls get_weather twice, then ends the turn without a reply
+//   "together"    sends two get_weather calls at once, then a third after both results
 // anything else gets the reply "ok".
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -47,7 +48,9 @@ const ask = (method, params) =>
     send({ id, method, params });
   });
 
-async function mcp(server, method, params) {
+const rpc = (method, params) => ({ jsonrpc: "2.0", id: nextId++, method, params });
+
+async function post(server, body) {
   const headers = {
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
@@ -56,10 +59,12 @@ async function mcp(server, method, params) {
   const response = await fetch(server.url, {
     method: "POST",
     headers,
-    body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }),
+    body: JSON.stringify(body),
   });
-  return (await response.json()).result;
+  return response.json();
 }
+
+const mcp = async (server, method, params) => (await post(server, rpc(method, params))).result;
 
 async function callTool(sessionId, name, args) {
   const server = servers.get(sessionId);
@@ -171,6 +176,12 @@ async function prompt(params) {
     for (const city of ["Paris", "Rome"]) {
       record({ type: "tool_result", result: await callTool(sessionId, "get_weather", { city }) });
     }
+    return { stopReason: "end_turn" };
+  }
+  if (text.includes("together")) {
+    const weather = (city) => rpc("tools/call", { name: "get_weather", arguments: { city } });
+    await post(servers.get(sessionId), [weather("Paris"), weather("Rome")]);
+    await post(servers.get(sessionId), weather("Oslo"));
     return { stopReason: "end_turn" };
   }
   // Rakazo's continuation after an approval: call the approved request as listed, as a model would.
