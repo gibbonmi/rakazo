@@ -1467,6 +1467,7 @@ describe("The open task", () => {
     expect(sentTo("devWorkspace/plans/save")).toEqual([
       {
         taskId: "task-1",
+        expectedPlanVersion: 1,
         summary: plan!.summary,
         planSteps: plan!.planSteps,
         writeScope: plan!.writeScope,
@@ -2353,6 +2354,128 @@ describe("Approving a plan", () => {
     expect(sentTo("threads/send")[0]).toMatchObject({
       text: "Plan v2 is approved. Continue implementing the approved plan.",
     });
+  });
+
+  const firstPlan = {
+    ...sampleTaskDetail.plans[0]!,
+    status: "approved" as const,
+    namedChecks: [],
+  };
+
+  const writeGrant = (version: number): DevTaskDetail["grants"][number] => ({
+    id: `grant-${version}`,
+    taskId: "task-1",
+    planRevisionId: `plan-${version}`,
+    planVersion: version,
+    workspaceGeneration: version,
+    operation: "workspace.write",
+    operationKey: `approve:v${version}:g${version}:write`,
+    status: "consumed",
+    grantedAt: now,
+    consumedAt: now,
+    invalidatedAt: null,
+    invalidationReason: null,
+  });
+
+  /** What the server leaves of a task once its worktree is reset. */
+  const reset = (task: DevTaskDetail): DevTaskDetail => ({
+    ...task,
+    phase: "new",
+    status: "planning",
+    version: task.version + 1,
+    workspaceGeneration: task.workspaceGeneration + 1,
+    approvedPlanVersion: null,
+    approvedWorkspaceGeneration: null,
+    activeCandidateId: null,
+    activeCandidate: null,
+    changedFileCount: 0,
+    grants: task.grants.map((grant) => ({ ...grant, status: "invalidated", invalidatedAt: now })),
+  });
+
+  const firstChange: DevTaskDetail = {
+    ...sampleTaskDetail,
+    phase: "changed",
+    approvedPlanVersion: 1,
+    approvedWorkspaceGeneration: 1,
+    latestCheckStatus: null,
+    plans: [firstPlan],
+    grants: [writeGrant(1)],
+    checks: [],
+  };
+
+  const secondCandidate = {
+    ...sampleTaskDetail.candidates[0]!,
+    id: "cand-2",
+    sequence: 2,
+    workspaceGeneration: 2,
+    planVersion: 2,
+  };
+
+  /** The same task after a tab started it over, approved it and the agent changed a file. */
+  const secondChange: DevTaskDetail = {
+    ...reset(firstChange),
+    phase: "changed",
+    status: "review",
+    activePlanVersion: 2,
+    approvedPlanVersion: 2,
+    approvedWorkspaceGeneration: 2,
+    activeCandidateId: secondCandidate.id,
+    activeCandidate: secondCandidate,
+    changedFileCount: 1,
+    candidates: [secondCandidate, ...firstChange.candidates],
+    plans: [
+      { ...firstPlan, id: "plan-2", version: 2, workspaceGeneration: 2 },
+      { ...firstPlan, status: "superseded" },
+    ],
+    grants: [writeGrant(2), ...reset(firstChange).grants],
+  };
+
+  it("leaves alone a plan that another tab started over, and shows its work", async () => {
+    serveTasks(reset(firstChange));
+    answer("devWorkspace/plans/save", (input: Input) =>
+      input.expectedPlanVersion === undefined
+        ? { ...firstPlan, id: "plan-3", version: 3, workspaceGeneration: 2, status: "draft" }
+        : conflict("Plan v2 has already replaced this one. Review the current plan."),
+    );
+    await open();
+    serveTasks({ ...secondChange, phase: "working" });
+
+    await click("Approve");
+
+    expect(sentTo("devWorkspace/plans/approve")).toEqual([]);
+    expect(sentTo("threads/send")).toEqual([]);
+    expect(host.textContent).toContain("Plan v2 has already replaced this one");
+    expect(control("Stop", composerForm())).toBeTruthy();
+  });
+
+  it("does not reset the worktree that replaced the one a late tab still shows", async () => {
+    let current = firstChange;
+    const receipts = new Set<unknown>();
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/workspace/recover", ({ operationKey }: Input) => {
+      if (!receipts.has(operationKey)) current = reset(current);
+      receipts.add(operationKey);
+      return current;
+    });
+    const startOver = async (within: ParentNode) => {
+      await click("Redo", within);
+      await click("Start over");
+      await click("Start over", document.body.querySelector('[role="alertdialog"]')!);
+    };
+    await open();
+    const lateTab = await openTab("/app/projects/proj-1/tasks/task-1");
+
+    await startOver(host);
+    current = secondChange;
+    await rereadEverything();
+    await startOver(host);
+    expect(current.workspaceGeneration).toBe(3);
+
+    await startOver(lateTab.host);
+
+    expect(sentTo("devWorkspace/workspace/recover")).toHaveLength(3);
+    expect(current.workspaceGeneration).toBe(3);
   });
 
   it("keeps the prior plan above a newer question after resetting to base", async () => {

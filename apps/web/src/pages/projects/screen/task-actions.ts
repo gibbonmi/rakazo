@@ -230,6 +230,7 @@ export function useApprovePlan(task: DevTaskDetail, thread: TaskThread, phase: T
     const configured = new Set(task.project.checkCommands.map((check) => check.name));
     const resave = plan && {
       taskId: task.id,
+      expectedPlanVersion: plan.version,
       summary: plan.summary,
       planSteps: plan.planSteps,
       writeScope: plan.writeScope,
@@ -387,7 +388,12 @@ export function useRecover(task: DevTaskDetail) {
 
   function submission(action: DevRecoveryAction) {
     const slot = `${task.id}:${task.version}:${task.workspaceGeneration}:${action}`;
-    return { slot, taskId: task.id, action, operationKey: keys.obtain(slot, `recover:${action}`) };
+    // Every tab sends one key per worktree, so a tab that is behind cannot reset the next one.
+    const operationKey =
+      action === "reset_to_base"
+        ? `recover:${action}:g${task.workspaceGeneration}`
+        : keys.obtain(slot, `recover:${action}`);
+    return { slot, taskId: task.id, action, operationKey };
   }
 
   return {

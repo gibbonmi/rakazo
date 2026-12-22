@@ -851,6 +851,46 @@ describePostgres(
       return { ...ctx, taskId, candidate };
     }
 
+    it("starts a plan over once and keeps its approval when a late page asks again", async () => {
+      const { client, taskId } = await seedChangedTask();
+      await client.devWorkspace.workspace.recover({
+        taskId,
+        action: "reset_to_base",
+        operationKey: "reset",
+      });
+      const startOver = () =>
+        client.devWorkspace.plans.save({
+          taskId,
+          expectedPlanVersion: 1,
+          summary: "Change the formatter",
+          planSteps: [{ id: "s1", title: "Edit the formatter" }],
+          writeScope: ["src/"],
+          namedChecks: [],
+        });
+      expect(await startOver()).toMatchObject({ version: 2, workspaceGeneration: 2 });
+      await client.devWorkspace.plans.approve({
+        taskId,
+        planVersion: 2,
+        workspaceGeneration: 2,
+        operation: "workspace.write",
+        operationKey: "approve:v2:g2:write",
+      });
+
+      await expect(startOver()).rejects.toMatchObject({ code: "CONFLICT" });
+
+      const { plans } = await client.devWorkspace.tasks.get({ taskId });
+      expect(plans.map((plan) => plan.version)).toEqual([2, 1]);
+      const candidate = await client.devWorkspace.workspace.applyEdit({
+        taskId,
+        planVersion: 2,
+        workspaceGeneration: 2,
+        operationKey: "edit-after-late-start-over",
+        path: "src/formatter.mjs",
+        content: cleanEdit,
+      });
+      expect(candidate).toMatchObject({ planVersion: 2, workspaceGeneration: 2 });
+    });
+
     it("tells task lists once when an edit is refused for drift", async () => {
       const { taskId, edit, editOnDisk, signalsDuring } = await seedChangedTask();
       await editOnDisk(taskId);
