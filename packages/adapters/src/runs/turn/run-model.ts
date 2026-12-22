@@ -37,7 +37,10 @@ import {
   cloudflareModelConfigMessage,
   cloudflareProviderEnv,
 } from "../../models/endpoints/cloudflare-ai-gateway.js";
-import { assertAllowedOpenAiCompatibleUrl } from "../../models/endpoints/openai-compatible-url.js";
+import {
+  assertAllowedOpenAiCompatibleUrl,
+  modelEndpointGranted,
+} from "../../models/endpoints/openai-compatible-url.js";
 import { readModelCredential } from "../../models/model-credential-read.js";
 import {
   kickModelCredentialRefresh,
@@ -326,13 +329,18 @@ function storedModelRunFields(
   provider: string,
   modelId: string,
   credential: NonNullable<Parameters<typeof connectionModelSettings>[3]>,
+  /** Who a personal connection runs for; organization connections take no endpoint grant. */
+  grantee?: { userId: string; spaceId: string },
 ) {
   const endpoint = secret.kind === "openai_compatible" ? secret : undefined;
   const apiKeySecret = secret.kind === "api_key" ? secret : undefined;
   const baseUrl = endpoint?.baseUrl;
-  const allowPrivateEndpoint = baseUrl ? deps.mcpAllowPrivateEndpoint === true : undefined;
+  let allowPrivateEndpoint: boolean | undefined;
   if (baseUrl) {
     try {
+      allowPrivateEndpoint =
+        deps.mcpAllowPrivateEndpoint === true ||
+        (grantee !== undefined && modelEndpointGranted(grantee, baseUrl));
       // The public gate stays with the request-time fetch guard.
       assertAllowedOpenAiCompatibleUrl(baseUrl, {
         allowPublic: true,
@@ -500,7 +508,10 @@ async function resolveModelKeyMaterial(
       }
       assertCompatibleModelEnabled(credential, resolved.secret, modelId);
       const oauth = resolved.secret.kind === "oauth" ? resolved.secret.credential : undefined;
-      const fields = storedModelRunFields(deps, resolved.secret, provider, modelId, credential);
+      const fields = storedModelRunFields(deps, resolved.secret, provider, modelId, credential, {
+        userId,
+        spaceId,
+      });
       // The live catalog can describe models absent from the bundled catalog.
       return {
         ...fields,

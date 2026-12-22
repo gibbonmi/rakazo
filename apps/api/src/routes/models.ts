@@ -14,6 +14,7 @@ import {
   listPiCatalog,
   ModelSignInError,
   mediaModelsView,
+  modelEndpointGranted,
   oauthCredentialEmail,
   prepareStoredModelAuth,
   probeCatalogProviderModels,
@@ -424,7 +425,11 @@ export function modelsRoutes(ctx: RouterContext) {
               { ...input, apiKey, headers },
               preset ? deps.modelConnectionFetch : undefined,
               context.signal,
-              { allowPrivate: mayUsePrivateEndpoint(deps), catalogProbe: preset !== undefined },
+              {
+                allowPrivate:
+                  mayUsePrivateEndpoint(deps) || modelEndpointGranted(context.actor, input.baseUrl),
+                catalogProbe: preset !== undefined,
+              },
             );
             return { models };
           } catch (error) {

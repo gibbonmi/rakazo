@@ -347,6 +347,7 @@ export async function runNamedProjectCheck(input: {
   baseCommit: string;
   patchText: string;
   expectedTreeDigest?: string;
+  expectedTreeId?: string | null;
   checkCommand: ProjectCheckCommand;
   checkRunnerImage?: string;
   extraSecrets?: readonly string[];
@@ -364,6 +365,7 @@ export async function runNamedProjectCheck(input: {
     worktreePath: input.worktreePath,
     baseCommit: input.baseCommit,
     expectedTreeDigest: input.expectedTreeDigest,
+    expectedTreeId: input.expectedTreeId,
     expectedPatchText: input.patchText,
     extraSecrets: input.extraSecrets,
   });

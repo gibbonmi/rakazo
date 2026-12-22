@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assertAllowedOpenAiCompatibleRequestUrl,
   assertAllowedOpenAiCompatibleUrl,
   assertHttpsForKeyedOpenAiCompatibleUrl,
+  modelEndpointGranted,
   normalizeOpenAiCompatibleBaseUrl,
   openAiCompatAllowPublicHosts,
   PRIVATE_MODEL_ENDPOINT_MESSAGE,
@@ -282,5 +283,51 @@ describe("model provider allowlist and built-in public hosts", () => {
     expect(assertAllowedOpenAiCompatibleUrl("http://127.0.0.1:8000/v1", OWNER).href).toBe(
       "http://127.0.0.1:8000/v1",
     );
+  });
+});
+
+describe("model endpoint grants", () => {
+  const grantee = { userId: "user-1", spaceId: "space-1" };
+  const endpoint = "http://127.0.0.1:8080/v1";
+  const grants = (entry: Record<string, unknown> = {}) =>
+    JSON.stringify([{ ...grantee, baseUrl: endpoint, ...entry }]);
+
+  it("grants only the named account and Space on the exact loopback endpoint", () => {
+    vi.stubEnv("RAKAZO_MODEL_ENDPOINT_GRANTS", grants());
+    expect(modelEndpointGranted(grantee, endpoint)).toBe(true);
+    expect(modelEndpointGranted({ ...grantee, userId: "user-2" }, endpoint)).toBe(false);
+    expect(modelEndpointGranted({ ...grantee, spaceId: "space-2" }, endpoint)).toBe(false);
+    for (const variant of [
+      "http://127.0.0.1:8081/v1",
+      "http://127.0.0.1/v1",
+      "http://localhost:8080/v1",
+      "http://[::1]:8080/v1",
+      "http://127.0.0.2:8080/v1",
+      "https://127.0.0.1:8080/v1",
+      "http://127.0.0.1:8080/v2",
+      "http://127.0.0.1:8080/proxy/v1",
+      "http://169.254.169.254:8080/v1",
+    ]) {
+      expect(modelEndpointGranted(grantee, variant)).toBe(false);
+    }
+    vi.stubEnv("RAKAZO_MODEL_ENDPOINT_GRANTS", "");
+    expect(modelEndpointGranted(grantee, endpoint)).toBe(false);
+  });
+
+  it.each([
+    "not json",
+    JSON.stringify({ ...grantee, baseUrl: endpoint }),
+    grants({ baseUrl: "http://localhost:8080/v1" }),
+    grants({ baseUrl: "http://127.0.0.1/v1" }),
+    grants({ baseUrl: "http://127.0.0.1:80/v1" }),
+    grants({ baseUrl: "http://127.0.0.1:65536/v1" }),
+    grants({ baseUrl: "http://127.0.0.1:8080/v1/" }),
+    grants({ baseUrl: "https://127.0.0.1:8080/v1" }),
+    grants({ spaceId: "" }),
+    grants({ role: "admin" }),
+  ])("refuses every grant when the setting is %s", (configured) => {
+    vi.stubEnv("RAKAZO_MODEL_ENDPOINT_GRANTS", configured);
+    expect(() => modelEndpointGranted(grantee, endpoint)).toThrow(/RAKAZO_MODEL_ENDPOINT_GRANTS/);
+    expect(modelEndpointGranted(grantee, "https://models.example.test/v1")).toBe(false);
   });
 });

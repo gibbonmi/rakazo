@@ -26,7 +26,7 @@ import {
   readAcceptedBranch,
   readBranches,
 } from "./workspace-accept-git.js";
-import { taskStateDirectory } from "./workspace-git.js";
+import { matchesRecordedTree, reviewShowsWholePatch, taskStateDirectory } from "./workspace-git.js";
 import type {
   AuthorizedDevTask,
   DevWorkspaceDeps,
@@ -34,10 +34,11 @@ import type {
 } from "./workspace-service-shared.js";
 import {
   assertAuthorizedDevTask,
+  parseCandidateFiles,
   taskTitleSlug,
   withTaskWriterLease,
 } from "./workspace-service-shared.js";
-import { getDevTaskDetail, reconcileTaskWorkspace } from "./workspace-tasks-service.js";
+import { getDevTaskDetail, reconcileWithCurrentTree } from "./workspace-tasks-service.js";
 
 interface AcceptanceInput {
   taskId: string;
@@ -153,7 +154,7 @@ export async function acceptDevTaskCandidate(
   actor: WorkspaceActor,
   input: AcceptanceInput,
 ): Promise<DevTaskDetail> {
-  await reconcileTaskWorkspace(deps, actor, input.taskId);
+  const { reconciliation, currentTree } = await reconcileWithCurrentTree(deps, actor, input.taskId);
   const accepted = await changeAcceptance(deps, actor, input, "accept", async (context) => {
     const { task, candidate, save } = context;
     const { signal } = context.lease;
@@ -188,10 +189,28 @@ export async function acceptDevTaskCandidate(
         "The last operation on this task did not finish. Clear the interruption, then accept.",
       );
     }
-    if (task.status === "drifted") {
+    // Another writer can keep the reconcile from saving or reporting drift, so judge what it read.
+    if (reconciliation.workspaceExists && !currentTree) {
+      throw new ClientError(
+        "CONFLICT",
+        "Rakazo could not compare the task's files with the change you reviewed, so nothing was accepted.",
+      );
+    }
+    if (
+      task.status === "drifted" ||
+      (currentTree && !matchesRecordedTree(currentTree, candidate))
+    ) {
       throw new ClientError(
         "CONFLICT",
         "The task's files no longer match the change you reviewed, so nothing was accepted. Capture them to review what is there now.",
+      );
+    }
+    // Older versions saved some reviews with wrong file names, or with files or copied lines left out.
+    const changedFiles = parseCandidateFiles(candidate.id, candidate.changedFiles);
+    if (!reviewShowsWholePatch(changedFiles, candidate.patchText)) {
+      throw new ClientError(
+        "CONFLICT",
+        "The saved review did not show the change correctly, so no new branch was created. Download the patch to keep a copy, then ask the agent to save one of the changed files again without editing it. Review the new change before accepting it.",
       );
     }
     if (!candidate.acceptedCommit) await assertNameFree(repoPath, branches, ref, signal);

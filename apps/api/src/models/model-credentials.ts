@@ -18,6 +18,7 @@ import {
   liveCatalogEntry,
   modelCredentialDto,
   modelDisplay,
+  modelEndpointGranted,
   parseModelSecret,
   prepareAllowedThinkingLevels as prepareModelThinkingLevels,
   probeOpenAiCompatibleModelDetails,
@@ -591,7 +592,12 @@ export function createModelConnector(deps: RouterDeps, codexCatalog: CodexLiveCa
           }
         }
       }
-      const options = { omitVisionModelIds, allowPrivateEndpoint: mayUsePrivateEndpoint(deps) };
+      const allowPrivateEndpoint =
+        mayUsePrivateEndpoint(deps) ||
+        (owner === "personal" &&
+          input.baseUrl !== undefined &&
+          modelEndpointGranted(actor, input.baseUrl));
+      const options = { omitVisionModelIds, allowPrivateEndpoint };
       if (cliInfo) {
         const probed = await probePersonalCliModels(
           input.provider,

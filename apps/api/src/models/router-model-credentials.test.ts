@@ -170,6 +170,38 @@ describe("model credential persistence", () => {
     }
   });
 
+  it("saves a granted loopback endpoint only for the account and Space it names", async () => {
+    vi.stubEnv(
+      "RAKAZO_MODEL_ENDPOINT_GRANTS",
+      JSON.stringify([
+        { userId: actor.userId, spaceId: actor.spaceId, baseUrl: privateConnect.baseUrl },
+      ]),
+    );
+    const { deps, handler } = persistDeps();
+    const response = await call(handler, "models/connect", privateConnect, {
+      ...actor,
+      userId: "user-2",
+    });
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({
+      json: { message: adapters.PRIVATE_MODEL_ENDPOINT_MESSAGE },
+    });
+    expect(deps.secrets.put).not.toHaveBeenCalled();
+    const build = vi.spyOn(adapters, "buildModelConnectPlaintext").mockImplementation(() => {
+      throw new Error("stop after validation");
+    });
+    try {
+      await call(handler, "models/connect", privateConnect, actor);
+      expect(build).toHaveBeenCalledWith(
+        expect.objectContaining({ baseUrl: privateConnect.baseUrl }),
+        undefined,
+        expect.objectContaining({ allowPrivateEndpoint: true }),
+      );
+    } finally {
+      build.mockRestore();
+    }
+  });
+
   it("refuses zero data retention for a provider that cannot enforce it, and stores nothing", async () => {
     const { deps, handler } = persistDeps();
     const response = await call(handler, "models/connect", {
