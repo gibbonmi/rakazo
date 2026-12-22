@@ -743,7 +743,7 @@ describe("accepting a task change into the person's repository", () => {
     occupy(repoPath);
 
     const undo = withLostOutput(argument, () => undoRef(repoPath, ref, commit));
-    await expect(undo).rejects.toThrow();
+    await expect(undo).rejects.toThrow(/timed out/);
     expect(git(repoPath, ["rev-parse", ref])).toBe(commit);
   });
 
@@ -752,7 +752,9 @@ describe("accepting a task change into the person's repository", () => {
     const { commit } = await accept(candidate);
 
     expect(await stateOf(repoPath, commit)).toBe("present");
-    await expect(withLostOutput("for-each-ref", () => stateOf(repoPath, commit))).rejects.toThrow();
+    await expect(withLostOutput("for-each-ref", () => stateOf(repoPath, commit))).rejects.toThrow(
+      /timed out/,
+    );
   });
 
   it("runs no hook from the person's repository", async () => {
