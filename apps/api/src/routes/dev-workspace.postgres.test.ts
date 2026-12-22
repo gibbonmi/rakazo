@@ -4315,6 +4315,155 @@ describePostgres(
       await expectPhase(taskId, "drifted");
     });
 
+    async function seedVerifiedTask() {
+      const ctx = await seedChangedTask();
+      const { taskId, candidate, client } = ctx;
+      await ctx.recordCheck(taskId, candidate.id, "test", "passed");
+      await ctx.check(taskId, candidate.id);
+      await ctx.expectPhase(taskId, "verified");
+      const { workspacePath } = await ctx.taskRow(taskId);
+      const readThatFails = async () => {
+        const gate = gateGit(" status --porcelain=v1 ", "fail");
+        try {
+          return await client.devWorkspace.tasks.get({ taskId });
+        } finally {
+          gate.close();
+        }
+      };
+      return { ...ctx, formatter: path.join(workspacePath!, "src/formatter.mjs"), readThatFails };
+    }
+
+    it("hides passed checks while a task's files cannot be read, and restores them on a match", async () => {
+      const ctx = await seedVerifiedTask();
+      const { taskId, candidate, client, readThatFails, signalsDuring } = ctx;
+      const read = () => client.devWorkspace.tasks.get({ taskId });
+      const { grants } = await read();
+
+      expect(await signalsDuring(taskId, readThatFails)).toEqual([["projects", "drifted"]]);
+      expect(await readThatFails()).toMatchObject({
+        phase: "drifted",
+        approvedPlanVersion: 1,
+        grants,
+        reconciliation: {
+          driftDetected: true,
+          currentTreeDigest: null,
+          interruptionReason: expect.stringContaining("could not read"),
+        },
+      });
+      expect(await ctx.listed(taskId)).toBe("drifted");
+
+      expect(await signalsDuring(taskId, read)).toEqual([["projects", "verified"]]);
+      await ctx.expectPhase(taskId, "verified");
+
+      await readThatFails();
+      expect(await signalsDuring(taskId, () => ctx.check(taskId, candidate.id))).toEqual([
+        ["projects", "review"],
+        ["projects", "verified"],
+      ]);
+    });
+
+    it("keeps passed checks withdrawn once a read finds changed files, even after the change is undone", async () => {
+      const longerThanGitOutputLimit = "x".repeat(9_000_000);
+      for (const changedContent of ["// changed by hand\n", longerThanGitOutputLimit]) {
+        const { taskId, expectPhase, formatter, readThatFails } = await seedVerifiedTask();
+        await readThatFails();
+        writeFileSync(formatter, changedContent);
+        await expectPhase(taskId, "drifted");
+        await readThatFails();
+        await expectPhase(taskId, "drifted");
+
+        writeFileSync(formatter, cleanEdit);
+        await expectPhase(taskId, "changed");
+        await readThatFails();
+        await expectPhase(taskId, "changed");
+      }
+    });
+
+    it("keeps passed checks withdrawn when overlapping reads disagree, whichever saves last", async () => {
+      const changed = "// changed by hand\n";
+      for (const [seenByPausedRead, seenByOtherRead] of [
+        [cleanEdit, changed],
+        [changed, cleanEdit],
+      ] as const) {
+        const { taskId, client, expectPhase, formatter, listed, readThatFails } =
+          await seedVerifiedTask();
+        await readThatFails();
+        writeFileSync(formatter, seenByPausedRead);
+        const gate = gateGit(" write-tree ", "pause");
+        try {
+          const pausedRead = client.devWorkspace.tasks.get({ taskId });
+          await waitFor("the paused read's last Git command", gate.reached);
+          writeFileSync(formatter, seenByOtherRead);
+          await client.devWorkspace.tasks.get({ taskId });
+          gate.release();
+          await pausedRead;
+        } finally {
+          gate.close();
+        }
+        expect(await listed(taskId)).toBe("drifted");
+        writeFileSync(formatter, cleanEdit);
+        await expectPhase(taskId, "changed");
+      }
+    });
+
+    it("does not restore passed checks that a revised plan or a new file mode outdated", async () => {
+      for (const namedChecks of [[], ["patch-whitespace"]]) {
+        const { taskId, savePlan, approve, expectPhase, readThatFails } = await seedVerifiedTask();
+        await readThatFails();
+        await savePlan(taskId, namedChecks);
+        await approve(taskId, "workspace.check", 2);
+        await expectPhase(taskId, "changed");
+      }
+
+      const { taskId, candidate, expectPhase, formatter, readThatFails } = await seedVerifiedTask();
+      await runAsSystem("drop the tree ID, which older releases did not record", () =>
+        system.devTaskCandidate.update({ where: { id: candidate.id }, data: { treeId: null } }),
+      );
+      await readThatFails();
+      chmodSync(formatter, 0o755);
+      await expectPhase(taskId, "changed");
+    });
+
+    it("restores passed checks, and saves no second change, when unchanged files are captured", async () => {
+      const { taskId, candidate, client, editOnDisk, readThatFails } = await seedVerifiedTask();
+      const capture = () =>
+        client.devWorkspace.workspace.recover({
+          taskId,
+          action: "capture_drift",
+          operationKey: `capture:${randomUUID()}`,
+        });
+      await readThatFails();
+      expect(await capture()).toMatchObject({ phase: "verified", activeCandidateId: candidate.id });
+
+      await editOnDisk(taskId);
+      const captured = await capture();
+      expect(captured.phase).toBe("changed");
+      expect(captured.activeCandidateId).not.toBe(candidate.id);
+    });
+
+    it("leaves an accepted task and a reset task alone when an old tab captures their files", async () => {
+      const { repoPath } = createTempRepo(rootTmp, "old-tab");
+      const { taskId, candidate, client } = await seedChangedTask({ workspaceRoots: [repoPath] });
+      const recover = (action: DevRecoveryAction) =>
+        client.devWorkspace.workspace.recover({
+          taskId,
+          action,
+          operationKey: `${action}:${randomUUID()}`,
+        });
+      const { activeCandidate: accepted } = await client.devWorkspace.candidates.accept({
+        taskId,
+        candidateId: candidate.id,
+        operationKey: "accept",
+      });
+      expect(await recover("capture_drift")).toMatchObject({
+        phase: "accepted",
+        activeCandidate: accepted,
+      });
+
+      await recover("reset_to_base");
+      expect(await recover("capture_drift")).toMatchObject({ phase: "new", activeCandidate: null });
+    });
+
     it("stops a stalled accept that wakes after another holder accepted and undid the change", async () => {
       const fixture = await acceptFixture("accept-stalled-create");
       const { task, candidate, observe } = fixture;
