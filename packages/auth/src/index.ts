@@ -7,7 +7,6 @@ import type {
 } from "@rakazo/adapter-kit";
 import {
   AnalyticsVisitorId,
-  EXACT_SIGN_IN_CALLBACK_URL,
   LAST_SIGN_IN_COOKIE,
   PartnerClickId,
   SignupAttribution,
@@ -80,6 +79,7 @@ import {
 import { socialCallbackProtection } from "./social-callback-protection.js";
 import type { TokenKey } from "./token-storage.js";
 import { encryptStoredOAuthTokens, openIdToken, sealIdToken } from "./token-storage.js";
+import { APP_SCHEME_ORIGIN, buildTrustedOrigins, EXACT_SCHEME_ORIGIN } from "./trusted-origins.js";
 
 export { hashPassword, verifyPassword } from "better-auth/crypto";
 export { agentImportEmail } from "./agent-import-email.js";
@@ -115,6 +115,7 @@ export {
 export { referralEmail } from "./referral-email.js";
 export type { SocialAuthConfig } from "./social.js";
 export { publicSignInProviders, socialAuthFromFields } from "./social.js";
+export { buildTrustedOrigins } from "./trusted-origins.js";
 export { welcomeEmail } from "./welcome-email.js";
 
 export interface AuthEnv {
@@ -368,6 +369,8 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
         : {}),
     },
     database: prismaAdapter(prisma, { provider: "postgresql" }),
+    // Renewed at most once a day in use, so a device can sit idle for up to 30 days.
+    session: { expiresIn: 30 * 24 * 60 * 60 },
     emailAndPassword: {
       enabled: env.passwordAuth !== false,
       // Signup policy is mutable deployment state, so the request hook below
@@ -1169,74 +1172,6 @@ function withoutToken(session: unknown): unknown {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
-}
-
-export interface TrustedOriginsInput {
-  /** Trusted along with their localhost↔127.0.0.1 twins. */
-  origins: string[];
-  /** Trusted exactly as given. */
-  extraOrigins?: string[];
-  /**
-   * For matching a request's Origin header: also trust each origin's normalized form and its
-   * [::1] twin, and leave out empty values and the app scheme, which that check accepts first.
-   */
-  requestOrigins?: boolean;
-}
-
-/** The one trusted-origin list, for Better Auth and the API's request origin check. */
-export function buildTrustedOrigins({
-  origins,
-  extraOrigins = [],
-  requestOrigins = false,
-}: TrustedOriginsInput): string[] {
-  const listed = requestOrigins
-    ? origins.filter((origin) => origin && origin !== APP_SCHEME_ORIGIN)
-    : origins;
-  const variants = listed.flatMap(requestOrigins ? requestOriginVariants : loopbackTwinOrigins);
-  return [...new Set([...listed, ...extraOrigins, ...variants])];
-}
-
-const APP_SCHEME_ORIGIN = "rakazo://";
-const EXACT_SCHEME_ORIGIN = `${new URL(EXACT_SIGN_IN_CALLBACK_URL).protocol}//`;
-
-function requestOriginVariants(origin: string): string[] {
-  const variants = loopbackTwinOrigins(origin);
-  try {
-    const url = new URL(origin);
-    if (url.protocol === "http:" || url.protocol === "https:") {
-      variants.push(url.origin);
-    }
-    if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
-      const v6 = new URL(origin);
-      v6.hostname = "[::1]";
-      variants.push(v6.origin);
-    }
-  } catch {
-    return variants;
-  }
-  return variants;
-}
-
-function isLoopbackHost(host: string): boolean {
-  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
-}
-
-/** Same-scheme/port localhost and 127.0.0.1 variants when `origin` is loopback. */
-function loopbackTwinOrigins(origin: string): string[] {
-  try {
-    const url = new URL(origin);
-    if (!isLoopbackHost(url.hostname)) return [];
-    const twins: string[] = [];
-    for (const host of ["localhost", "127.0.0.1"] as const) {
-      if (host === url.hostname) continue;
-      const twin = new URL(origin);
-      twin.hostname = host;
-      twins.push(twin.origin);
-    }
-    return twins;
-  } catch {
-    return [];
-  }
 }
 
 /**
