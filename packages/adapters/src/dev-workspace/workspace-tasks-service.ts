@@ -377,7 +377,7 @@ export async function reconcileWithCurrentTree(
       await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
     }
   }
-  const reconciliation = {
+  const reconciliation: DevWorkspaceReconciliation = {
     workspaceExists,
     driftDetected,
     interrupted,
