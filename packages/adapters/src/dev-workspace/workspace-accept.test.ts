@@ -22,7 +22,7 @@ import {
   readBranches,
 } from "./workspace-accept-git.js";
 import { captureWorkspaceSnapshot, ensureTaskWorktree } from "./workspace-git.js";
-import { commitFixture } from "./workspace-git.test-support.js";
+import { commitFixture, withLostOutput } from "./workspace-git.test-support.js";
 import { safeGitEnv } from "./workspace-security.js";
 
 const tempDirs: string[] = [];
@@ -725,6 +725,34 @@ describe("accepting a task change into the person's repository", () => {
 
     git(sibling, ["switch", "-q", "--detach", head]);
     await expect(undoRef(repoPath, ref, commit)).resolves.toBe("deleted");
+  });
+
+  it.each<[string, (repoPath: string) => void]>([
+    ["worktree", (repoPath) => git(repoPath, ["switch", "-q", NAME])],
+    [
+      "core.ignorecase",
+      (repoPath) => {
+        git(repoPath, ["config", "core.ignorecase", "true"]);
+        git(repoPath, ["switch", "-q", "--orphan", NAME.replace("rakazo/", "Rakazo/")]);
+      },
+    ],
+    ["--git-common-dir", (repoPath) => git(repoPath, ["bisect", "start"])],
+  ])("keeps a branch that is in use when undo loses Git's %s output", async (argument, occupy) => {
+    const { repoPath, candidate } = await setup();
+    const { commit, ref } = await accept(candidate);
+    occupy(repoPath);
+
+    const undo = withLostOutput(argument, () => undoRef(repoPath, ref, commit));
+    await expect(undo).rejects.toThrow();
+    expect(git(repoPath, ["rev-parse", ref])).toBe(commit);
+  });
+
+  it("does not report an accepted branch as gone when Git's list of branches is lost", async () => {
+    const { repoPath, candidate } = await setup();
+    const { commit } = await accept(candidate);
+
+    expect(await stateOf(repoPath, commit)).toBe("present");
+    await expect(withLostOutput("for-each-ref", () => stateOf(repoPath, commit))).rejects.toThrow();
   });
 
   it("runs no hook from the person's repository", async () => {
