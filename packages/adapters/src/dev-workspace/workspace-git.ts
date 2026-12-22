@@ -706,7 +706,17 @@ async function buildTempIndexSnapshot(input: {
     }
     const { stdout: diffStdout } = await execGit(
       input.worktreePath,
-      ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--unified=3", input.baseCommit],
+      [
+        "diff",
+        "--cached",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--unified=3",
+        input.baseCommit,
+      ],
       { extraEnv, requireCompleteOutput: true },
     );
     if (Buffer.byteLength(diffStdout, "utf8") > MAX_PATCH_BYTES) {

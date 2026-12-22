@@ -557,8 +557,12 @@ describe("accepting a task change into the person's repository", () => {
     );
   });
 
-  it("reviews every file it commits, each under its own name", async () => {
+  it("reviews every file it commits under its own name, whatever the repository's diff settings", async () => {
     const { root, repoPath, candidate } = await setup();
+    git(repoPath, ["config", "color.ui", "always"]);
+    // Git before 2.45 ignores these two.
+    git(repoPath, ["config", "diff.srcPrefix", "old/"]);
+    git(repoPath, ["config", "diff.dstPrefix", "new/"]);
     mkdirSync(path.join(repoPath, "plan b"));
     writeFileSync(path.join(repoPath, "plan b/draft.md"), "the draft\n");
     const { head: baseCommit } = commitFixture(repoPath, ["plan b"]);
