@@ -1,6 +1,4 @@
-import type { ChildProcess } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import {
   chmodSync,
   existsSync,
@@ -30,7 +28,7 @@ import {
   searchWorkspaceFiles,
   verifyLineFeedbackAnchor,
 } from "./workspace-git.js";
-import { commitFixture } from "./workspace-git.test-support.js";
+import { commitFixture, withLostOutput } from "./workspace-git.test-support.js";
 import {
   BUILTIN_PATCH_WHITESPACE_CHECK,
   BUILTIN_PATCH_WHITESPACE_CHECK_NAME,
@@ -94,31 +92,6 @@ function createSampleGitRepo(parentDir: string, name: string): { repoPath: strin
     "CLAUDE.md",
     ".env.example",
   ]);
-}
-
-/**
- * Lets every `git <command>` that `body` starts finish, then drops all but the first character of
- * its output. Node's own timeout does the same to a finished Git when the process stalls past it.
- */
-async function withLostOutput<T>(command: string, body: () => Promise<T>): Promise<T> {
-  const loseOutput = (message: unknown) => {
-    const { process: child } = message as { process: ChildProcess };
-    // Node announces a child just before it spawns it.
-    process.nextTick(() => {
-      if (!child.spawnargs.includes(command)) return;
-      child.stdout!.pause();
-      child.once("exit", () => {
-        child.stdout!.read(1);
-        child.stdout!.destroy();
-      });
-    });
-  };
-  subscribe("child_process", loseOutput);
-  try {
-    return await body();
-  } finally {
-    unsubscribe("child_process", loseOutput);
-  }
 }
 
 afterEach(() => {
@@ -646,6 +619,38 @@ describe("dev-workspace security and real git operations", () => {
 
     await removeTaskWorktree(repoPath, wtA);
     await removeTaskWorktree(repoPath, wtB);
+  });
+
+  it.each(["config", "status", "diff", "write-tree", "ls-files"])(
+    "refuses a snapshot when Git succeeds but its %s output is lost",
+    async (command) => {
+      const { repoPath, head } = createSampleGitRepo(makeTempDir("rakazo-roots-"), "lost-repo");
+      execFileSync("git", ["config", "hook.planted.command", "true"], {
+        cwd: repoPath,
+        env: safeGitEnv(),
+      });
+      writeFileSync(path.join(repoPath, "src/format.mjs"), "export const changed = 1;\n", "utf8");
+      const prepare = () =>
+        prepareCleanCandidateArchiveEntries({ worktreePath: repoPath, baseCommit: head });
+
+      (await prepare()).cleanup();
+      await expect(withLostOutput(command, prepare)).rejects.toThrow(/timed out/);
+    },
+  );
+
+  it("keeps a worktree Git finished adding when only the command's output is lost", async () => {
+    const { repoPath, head } = createSampleGitRepo(makeTempDir("rakazo-roots-"), "written-repo");
+    const worktreePath = await withLostOutput("worktree", () =>
+      ensureTaskWorktree({
+        stateDir: makeTempDir("rakazo-state-"),
+        spaceId: "space-1",
+        taskId: "task-written",
+        generation: 1,
+        repoPath,
+        baseCommit: head,
+      }),
+    );
+    expect(existsSync(path.join(worktreePath, "src/format.mjs"))).toBe(true);
   });
 
   it("supports the real Rakazo repository including tracked symlinks", async () => {
