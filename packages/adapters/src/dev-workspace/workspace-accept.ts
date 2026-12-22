@@ -26,7 +26,7 @@ import {
   readAcceptedBranch,
   readBranches,
 } from "./workspace-accept-git.js";
-import { matchesRecordedTree, taskStateDirectory } from "./workspace-git.js";
+import { matchesRecordedTree, reviewShowsWholePatch, taskStateDirectory } from "./workspace-git.js";
 import type {
   AuthorizedDevTask,
   DevWorkspaceDeps,
@@ -34,6 +34,7 @@ import type {
 } from "./workspace-service-shared.js";
 import {
   assertAuthorizedDevTask,
+  parseCandidateFiles,
   taskTitleSlug,
   withTaskWriterLease,
 } from "./workspace-service-shared.js";
@@ -202,6 +203,14 @@ export async function acceptDevTaskCandidate(
       throw new ClientError(
         "CONFLICT",
         "The task's files no longer match the change you reviewed, so nothing was accepted. Capture them to review what is there now.",
+      );
+    }
+    // Older versions saved some reviews with files left out, misnamed or invented.
+    const changedFiles = parseCandidateFiles(candidate.id, candidate.changedFiles);
+    if (!reviewShowsWholePatch(changedFiles, candidate.patchText)) {
+      throw new ClientError(
+        "CONFLICT",
+        "The saved review did not match the patch, so no new branch was created. Download the patch to keep a copy, then ask the agent to save one of the changed files again without editing it. Review the new change before accepting it.",
       );
     }
     if (!candidate.acceptedCommit) await assertNameFree(repoPath, branches, ref, signal);

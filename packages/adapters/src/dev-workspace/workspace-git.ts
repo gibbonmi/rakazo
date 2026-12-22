@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import type { DevCandidateFile, DevFeedbackSide } from "@rakazo/contracts";
 import { parseDevDiffLines } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
@@ -651,6 +651,19 @@ function parseUnifiedPatchFiles(patchText: string): DevCandidateFile[] {
     });
   }
   return files;
+}
+
+/** Whether a saved review shows every part of its patch, with each file under its real name. */
+export function reviewShowsWholePatch(
+  changedFiles: readonly DevCandidateFile[],
+  patchText: string,
+): boolean {
+  const names = (files: readonly DevCandidateFile[]) =>
+    files.map((file) => [file.oldPath, file.path]);
+  return (
+    changedFiles.map((file) => file.patch).join("") === patchText &&
+    isDeepStrictEqual(names(changedFiles), names(parseUnifiedPatchFiles(patchText)))
+  );
 }
 
 interface BuiltTempIndexSnapshot {
