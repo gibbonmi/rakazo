@@ -20,21 +20,18 @@ export function DiffLines({
 }) {
   const { t } = useLingui();
   const hunks = diffHunks(file.patch);
-  if (hunks.length === 0) {
-    const notes = diffNotes(file.patch);
-    if (notes.length === 0) return null;
-    return (
-      <div className="px-3 py-1.5 font-mono text-caption leading-5 text-muted-foreground">
-        {notes.map((line, index) => (
-          <div key={`${index}:${line}`} className="break-all whitespace-pre-wrap">
-            {line}
-          </div>
-        ))}
-      </div>
-    );
-  }
+  const notes = diffNotes(file.patch);
   return (
     <div className="font-mono text-caption">
+      {notes.length > 0 ? (
+        <div className="px-3 py-1.5 leading-5 text-muted-foreground">
+          {notes.map((line, index) => (
+            <div key={`${index}:${line}`} className="break-all whitespace-pre-wrap">
+              {line}
+            </div>
+          ))}
+        </div>
+      ) : null}
       {hunks.map((hunk, index) => (
         <div key={hunk.header}>
           {index > 0 ? (
