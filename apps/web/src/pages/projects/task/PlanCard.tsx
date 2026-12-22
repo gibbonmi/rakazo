@@ -63,7 +63,9 @@ function PlanBody({
           <li key={step.id} className="break-words">
             {step.title}
             {step.detail ? (
-              <span className="block text-caption text-muted-foreground">{step.detail}</span>
+              <span className="block text-caption whitespace-pre-wrap text-muted-foreground">
+                {step.detail}
+              </span>
             ) : null}
           </li>
         ))}
