@@ -125,6 +125,8 @@ export const devWorkspaceRpc = {
             planSteps: z.array(DevPlanStepSchema).min(1).max(40),
             writeScope: z.array(z.string().trim().min(1).max(240)).max(64),
             namedChecks: z.array(z.string().trim().min(1).max(80)).max(24),
+            /** The plan this save replaces. Refused once a newer plan is in place. */
+            expectedPlanVersion: z.number().int().positive().optional(),
           }),
         )
         .output(DevPlanRevisionSchema),
