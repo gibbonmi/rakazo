@@ -31,6 +31,7 @@ import {
   captureWorkspaceSnapshot,
   cleanBaseTreeDigest,
   ensureTaskWorktree,
+  matchesRecordedPatch,
   matchesRecordedTree,
   resolveBaseCommit,
   taskStateDirectory,
@@ -56,6 +57,7 @@ import {
   workspaceRequestId,
 } from "./workspace-service-shared.js";
 import {
+  everyNamedCheckPassed,
   isUnfinishedCheck,
   liveCheckStatus,
   readAnsweredThreads,
@@ -111,6 +113,11 @@ function writeRecoveryReceipt(
   writeFileSync(tempPath, JSON.stringify(existing, null, 2), "utf8");
   renameSync(tempPath, filePath);
 }
+
+const FILES_UNREAD_REASON =
+  "Rakazo could not read the workspace files, so it cannot tell whether they changed. The next read compares them again.";
+/** Saved only when a failed read hides `verified`, so a later read can tell what to restore. */
+const PASS_HIDDEN_REASON = `${FILES_UNREAD_REASON} If they still match, the passed checks count again.`;
 
 function computeReconciledTaskStatus(input: {
   currentStatus: string;
@@ -323,8 +330,9 @@ export async function reconcileWithCurrentTree(
   const workspaceExists = Boolean(
     task.workspacePath && existsSync(path.join(task.workspacePath, ".git")),
   );
-  let currentTree: { treeDigest: string; treeId: string } | null = null;
+  let currentTree: Awaited<ReturnType<typeof captureWorkspaceSnapshot>> | null = null;
   let driftDetected = false;
+  let filesUnread = false;
   if (workspaceExists && task.workspacePath) {
     try {
       currentTree = await captureWorkspaceSnapshot({
@@ -332,22 +340,33 @@ export async function reconcileWithCurrentTree(
         baseCommit: task.baseCommit,
       });
       driftDetected = !writerLeaseHeld && !matchesRecordedTree(currentTree, expectedTree);
-    } catch {
+    } catch (error) {
       driftDetected = true;
+      // A refusal is about what Git found, such as a diff that is too large, so it is a change.
+      filesUnread = !(error instanceof ClientError);
     }
   }
   const interrupted = Boolean(
     (!writerLeaseHeld && task.activeOperationKey) || task.status === "interrupted",
   );
+  const passHidden = task.status === "drifted" && task.interruptionReason === PASS_HIDDEN_REASON;
+  const unreadReason =
+    passHidden || task.status === "verified" ? PASS_HIDDEN_REASON : FILES_UNREAD_REASON;
+  // What a failed read saved gives way to what this read finds.
+  const savedReason = task.interruptionReason?.startsWith(FILES_UNREAD_REASON)
+    ? null
+    : task.interruptionReason;
   const interruptionReason =
-    (interrupted || driftDetected ? task.interruptionReason : null) ??
+    (interrupted || driftDetected ? savedReason : null) ??
     (!writerLeaseHeld && task.activeOperationKey
       ? `Previous workspace operation (${task.activeOperationKey}) ended before completion. Reconcile before writing again.`
-      : driftDetected
-        ? "Workspace files changed outside recorded task edits. Capture drift or reset before continuing."
-        : null);
+      : filesUnread
+        ? unreadReason
+        : driftDetected
+          ? "Workspace files changed outside recorded task edits. Capture drift or reset before continuing."
+          : null);
   const reconciledAt = new Date();
-  const nextStatus = computeReconciledTaskStatus({
+  let nextStatus = computeReconciledTaskStatus({
     currentStatus: task.status,
     interrupted,
     driftDetected,
@@ -355,17 +374,30 @@ export async function reconcileWithCurrentTree(
     hasApprovedPlan: Boolean(task.approvedPlanVersion),
   });
   if (
-    !writerLeaseHeld &&
-    (nextStatus !== task.status ||
-      interruptionReason !== task.interruptionReason ||
-      !task.lastReconciledAt)
+    passHidden &&
+    nextStatus === "review" &&
+    activeCandidate &&
+    currentTree &&
+    matchesRecordedPatch(currentTree, activeCandidate) &&
+    (await everyNamedCheckPassed(deps.prisma, {
+      taskId: task.id,
+      planVersion: task.activePlanVersion,
+      candidateId: activeCandidate.id,
+    }))
   ) {
+    nextStatus = "verified";
+  }
+  const changed = nextStatus !== task.status || interruptionReason !== task.interruptionReason;
+  if (!writerLeaseHeld && (changed || !task.lastReconciledAt)) {
     const reconciled = await deps.prisma.devTask.updateMany({
       where: {
         id: task.id,
         version: task.version,
         activeOperationKey: task.activeOperationKey,
-        status: task.status,
+        // Overlapping reads can save in either order. A change that one found outranks a match.
+        ...(driftDetected && !filesUnread
+          ? {}
+          : { status: task.status, interruptionReason: task.interruptionReason }),
       },
       data: {
         status: nextStatus,
@@ -373,7 +405,7 @@ export async function reconcileWithCurrentTree(
         lastReconciledAt: reconciledAt,
       },
     });
-    if (reconciled.count > 0 && nextStatus !== task.status) {
+    if (reconciled.count > 0 && changed) {
       await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
     }
   }
@@ -718,6 +750,15 @@ export async function recoverTaskWorkspace(
         "Recovery operationKey was already used for a different recovery action.",
       );
     }
+    const activeCandidate = task.activeCandidateId
+      ? await deps.prisma.devTaskCandidate.findFirst({
+          where: { id: task.activeCandidateId, taskId: task.id },
+        })
+      : null;
+    const expectedTree = activeCandidate ?? {
+      treeDigest: cleanBaseTreeDigest(task.baseCommit),
+      treeId: null,
+    };
 
     if (input.action === "capture_drift") {
       if (!task.workspacePath || !existsSync(path.join(task.workspacePath, ".git"))) {
@@ -731,6 +772,13 @@ export async function recoverTaskWorkspace(
           worktreePath: task.workspacePath,
           baseCommit: task.baseCommit,
         });
+        // A second copy of the same change would hide the first one's checks and accepted branch.
+        if (
+          snapshot.treeDigest === expectedTree.treeDigest &&
+          matchesRecordedPatch(snapshot, expectedTree)
+        ) {
+          return;
+        }
         await deps.prisma.$transaction(async (tx) => {
           await assertLeaseHeld(tx, lease);
           await tx.$queryRaw`SELECT id FROM dev_tasks WHERE id = ${task.id} FOR UPDATE`;
@@ -810,19 +858,13 @@ export async function recoverTaskWorkspace(
       committed = true;
     } else if (input.action === "clear_interruption") {
       if (existingReceipt) return;
-      const activeCandidate = task.activeCandidateId
-        ? await deps.prisma.devTaskCandidate.findFirst({
-            where: { id: task.activeCandidateId, taskId: task.id },
-          })
-        : null;
-      const expectedDigest = activeCandidate?.treeDigest ?? cleanBaseTreeDigest(task.baseCommit);
       let drifted = false;
       if (task.workspacePath && existsSync(path.join(task.workspacePath, ".git"))) {
         const snap = await captureWorkspaceSnapshot({
           worktreePath: task.workspacePath,
           baseCommit: task.baseCommit,
         });
-        drifted = snap.treeDigest !== expectedDigest;
+        drifted = snap.treeDigest !== expectedTree.treeDigest;
       }
       const nextStatus = computeStatusAfterClearingInterruption({
         driftDetected: drifted,

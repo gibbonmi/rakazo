@@ -668,6 +668,13 @@ export function reviewShowsWholePatch(
   );
 }
 
+function patchTooLarge() {
+  return new ClientError(
+    "BAD_REQUEST",
+    "Workspace diff exceeds the maximum supported candidate patch size.",
+  );
+}
+
 interface BuiltTempIndexSnapshot {
   tempDir: string;
   tempIndex: string;
@@ -735,12 +742,7 @@ async function buildTempIndexSnapshot(input: {
       ],
       { extraEnv, requireCompleteOutput: true },
     );
-    if (Buffer.byteLength(diffStdout, "utf8") > MAX_PATCH_BYTES) {
-      throw new ClientError(
-        "BAD_REQUEST",
-        "Workspace diff exceeds the maximum supported candidate patch size.",
-      );
-    }
+    if (Buffer.byteLength(diffStdout, "utf8") > MAX_PATCH_BYTES) throw patchTooLarge();
     assertNoCredentialsInText(diffStdout, input.extraSecrets);
 
     const hash = createHash("sha256");
@@ -776,7 +778,9 @@ async function buildTempIndexSnapshot(input: {
     };
   } catch (error) {
     rmSync(tempDir, { recursive: true, force: true });
-    throw error;
+    // Node stops Git at execGit's `maxBuffer`, before the size check above can run.
+    const { code } = error as NodeJS.ErrnoException;
+    throw code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? patchTooLarge() : error;
   }
 }
 

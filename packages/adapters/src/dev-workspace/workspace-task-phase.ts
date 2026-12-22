@@ -16,7 +16,7 @@ import { parsePlanStringList } from "./workspace-service-shared.js";
 
 type CheckReceipt = { checkName: string; status: string; createdAt: Date };
 
-export function latestNamedCheckReceipts(
+function latestNamedCheckReceipts(
   checks: readonly CheckReceipt[],
   plan: { namedChecks: readonly string[]; createdAt: Date },
 ): CheckReceipt[] {
@@ -27,6 +27,29 @@ export function latestNamedCheckReceipts(
     if (!seen || check.createdAt > seen.createdAt) latest.set(check.checkName, check);
   }
   return [...latest.values()];
+}
+
+/** The rule for `verified`: every check the plan names last passed on this change and this plan. */
+export async function everyNamedCheckPassed(
+  db: Prisma.TransactionClient,
+  input: { taskId: string; planVersion: number; candidateId: string },
+): Promise<boolean> {
+  const plan = await db.devPlanRevision.findUniqueOrThrow({
+    where: { taskId_version: { taskId: input.taskId, version: input.planVersion } },
+    select: { id: true, namedChecks: true, createdAt: true },
+  });
+  const checks = await db.devTaskCheck.findMany({
+    where: { taskId: input.taskId, candidateId: input.candidateId },
+    select: { checkName: true, status: true, createdAt: true },
+  });
+  const namedChecks = parsePlanStringList(plan.id, "namedChecks", plan.namedChecks);
+  const results = latestNamedCheckReceipts(checks, { namedChecks, createdAt: plan.createdAt });
+  return (
+    namedChecks.length > 0 &&
+    namedChecks.every((name) =>
+      results.some((check) => check.checkName === name && check.status === "passed"),
+    )
+  );
 }
 
 export function isUnfinishedCheck(check: { status: string }): boolean {
