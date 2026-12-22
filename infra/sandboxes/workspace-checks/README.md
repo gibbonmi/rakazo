@@ -1,6 +1,8 @@
 # Run Rakazo lint in Projects
 
-Build this image on a trusted Linux checkout with Docker using its [containerd image store](https://docs.docker.com/engine/storage/containerd/) (the default for new installs of Docker 29), Node 24 from the official distribution, its bundled npm and the pnpm version pinned in `package.json`. Use the same architecture as the Docker host. The image provides Biome for lint. It does not include the full dependency tree for tests or type checks.
+Build this image on a trusted Linux checkout with Docker Engine and CLI 28 or later, Docker's containerd image store, Node 24 from the official distribution, its bundled npm and the pnpm version pinned in `package.json`. Use the same architecture as the Docker host. The image provides Biome for lint. It does not include the full dependency tree for tests or type checks.
+
+The build reads the `Descriptor` digest from `docker image inspect`, which Docker added in [API 1.48](https://docs.docker.com/reference/api/engine/version-history/) and reports only with the containerd image store. New installs of Docker 29 use that store. An engine upgraded from an earlier version keeps its old store until you [turn on the containerd image store](https://docs.docker.com/engine/storage/containerd/). Changing stores hides existing images and containers until you switch back. If Docker does not report this digest, the build stops. It does not fall back to an unverified image.
 
 ## Prepare the host
 
