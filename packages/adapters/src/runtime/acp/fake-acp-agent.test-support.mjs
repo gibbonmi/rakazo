@@ -11,7 +11,7 @@
 //   "fail"        answers the prompt with an error
 //   "silent"      ends the turn without a reply
 //   "twice"       calls get_weather twice, then ends the turn without a reply
-//   "together"    sends two get_weather calls at once, then a third after both results
+//   "together"    sends two get_weather calls at once, then three more, each after the last result
 // anything else gets the reply "ok".
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -180,8 +180,9 @@ async function prompt(params) {
   }
   if (text.includes("together")) {
     const weather = (city) => rpc("tools/call", { name: "get_weather", arguments: { city } });
-    await post(servers.get(sessionId), [weather("Paris"), weather("Rome")]);
-    await post(servers.get(sessionId), weather("Oslo"));
+    const server = servers.get(sessionId);
+    await Promise.all([post(server, weather("Paris")), post(server, weather("Rome"))]);
+    for (const city of ["Oslo", "Lima", "Cairo"]) await post(server, weather(city));
     return { stopReason: "end_turn" };
   }
   // Rakazo's continuation after an approval: call the approved request as listed, as a model would.
