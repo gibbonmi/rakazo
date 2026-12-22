@@ -236,7 +236,8 @@ function overlappingPageCoverage(
   return newest;
 }
 
-function newestSeq(messages: readonly MessageIdentity[]): number | null {
+/** The newest saved message's seq. Live rows have none. */
+export function newestSeq(messages: readonly MessageIdentity[]): number | null {
   return messages.reduce<number | null>(
     (newest, message) =>
       isDurableMessage(message) && typeof message.seq === "number"

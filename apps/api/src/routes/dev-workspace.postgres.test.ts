@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -30,7 +31,13 @@ import {
   saveDevPlanRevision,
   undoDevTaskAccept,
 } from "@rakazo/adapters";
-import type { Actor, DevRecoveryAction, DevTaskDetail, DevTaskPhase } from "@rakazo/contracts";
+import type {
+  Actor,
+  DevCandidateFile,
+  DevRecoveryAction,
+  DevTaskDetail,
+  DevTaskPhase,
+} from "@rakazo/contracts";
 import { RunStatus } from "@rakazo/contracts";
 import {
   BACKGROUND_HELPER_TRIGGER,
@@ -40,6 +47,7 @@ import {
   isTerminal,
   pollUntil,
 } from "@rakazo/core";
+import { deferred } from "@rakazo/core/test-async";
 import {
   asSystem,
   createDb,
@@ -843,6 +851,46 @@ describePostgres(
       return { ...ctx, taskId, candidate };
     }
 
+    it("starts a plan over once and keeps its approval when a late page asks again", async () => {
+      const { client, taskId } = await seedChangedTask();
+      await client.devWorkspace.workspace.recover({
+        taskId,
+        action: "reset_to_base",
+        operationKey: "reset",
+      });
+      const startOver = () =>
+        client.devWorkspace.plans.save({
+          taskId,
+          expectedPlanVersion: 1,
+          summary: "Change the formatter",
+          planSteps: [{ id: "s1", title: "Edit the formatter" }],
+          writeScope: ["src/"],
+          namedChecks: [],
+        });
+      expect(await startOver()).toMatchObject({ version: 2, workspaceGeneration: 2 });
+      await client.devWorkspace.plans.approve({
+        taskId,
+        planVersion: 2,
+        workspaceGeneration: 2,
+        operation: "workspace.write",
+        operationKey: "approve:v2:g2:write",
+      });
+
+      await expect(startOver()).rejects.toMatchObject({ code: "CONFLICT" });
+
+      const { plans } = await client.devWorkspace.tasks.get({ taskId });
+      expect(plans.map((plan) => plan.version)).toEqual([2, 1]);
+      const candidate = await client.devWorkspace.workspace.applyEdit({
+        taskId,
+        planVersion: 2,
+        workspaceGeneration: 2,
+        operationKey: "edit-after-late-start-over",
+        path: "src/formatter.mjs",
+        content: cleanEdit,
+      });
+      expect(candidate).toMatchObject({ planVersion: 2, workspaceGeneration: 2 });
+    });
+
     it("tells task lists once when an edit is refused for drift", async () => {
       const { taskId, edit, editOnDisk, signalsDuring } = await seedChangedTask();
       await editOnDisk(taskId);
@@ -859,6 +907,45 @@ describePostgres(
         expect(check(taskId, candidate.id)).rejects.toThrow(/drift/i),
       );
       expect(sent).toEqual([["projects", "drifted"]]);
+    });
+
+    it("checks an unchanged task after a Git display setting rewords its diff", async () => {
+      const { repoPath } = createTempRepo(rootTmp, "display-setting");
+      const image = hasLocalDockerImage(LOCAL_CHECK_IMAGE) ? LOCAL_CHECK_IMAGE : undefined;
+      const { taskId, candidate, check, recordCheck, expectPhase } = await seedChangedTask({
+        workspaceRoots: [repoPath],
+        workspaceCheckImage: image,
+      });
+      execFileSync("git", ["config", "core.abbrev", "12"], { cwd: repoPath, env: gitEnv });
+      if (image) {
+        expect((await check(taskId, candidate.id, "test")).status).toBe("passed");
+      } else {
+        await recordCheck(taskId, candidate.id, "test", "passed");
+      }
+      expect((await check(taskId, candidate.id)).status).toBe("passed");
+      await expectPhase(taskId, "verified");
+    });
+
+    it("finds a new file mode during and before a check, with or without a recorded tree ID", async () => {
+      for (const savedByOlderRelease of [false, true]) {
+        const { taskId, candidate, check, taskRow } = await seedChangedTask();
+        if (savedByOlderRelease) {
+          await runAsSystem("drop the tree ID, which older releases did not record", () =>
+            system.devTaskCandidate.update({ where: { id: candidate.id }, data: { treeId: null } }),
+          );
+        }
+        const changedFile = path.join((await taskRow(taskId)).workspacePath!, "src/formatter.mjs");
+        const changes = vi
+          .spyOn(events, "publishSpaceChange")
+          .mockImplementationOnce(async () => chmodSync(changedFile, 0o755));
+        try {
+          expect((await check(taskId, candidate.id)).status).toBe("passed");
+        } finally {
+          changes.mockRestore();
+        }
+        expect((await taskRow(taskId)).status).toBe("drifted");
+        await expect(check(taskId, candidate.id)).rejects.toThrow(/drift/i);
+      }
     });
 
     it("tells task lists when reading a task first finds it drifted, and not again", async () => {
@@ -954,6 +1041,62 @@ describePostgres(
       expect(await signalsDuring(taskId, botGone)).toEqual([["projects", "ready"]]);
       expect(await signalsDuring(taskId, botGone)).toEqual([]);
       await archiveBot(null);
+      await expectPhase(taskId, "plan_ready");
+    });
+
+    it("keeps an approval only when Git times out on the task's own repository", async () => {
+      const {
+        client,
+        createTask,
+        savePlan,
+        approve,
+        edit,
+        signalsDuring,
+        ownerActor,
+        expectPhase,
+      } = await seedTaskList();
+      const taskId = await createTask("Approved, then Git stops answering");
+      await savePlan(taskId);
+      await approve(taskId, "workspace.write");
+      await expectPhase(taskId, "stopped");
+      const fakeGit = path.join(mkdtempSync(path.join(rootTmp, "fake-git-")), "git");
+      const whileGitRuns = async (script: string, work: () => Promise<unknown>) => {
+        writeFileSync(fakeGit, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+        vi.stubEnv("PATH", `${path.dirname(fakeGit)}${path.delimiter}${gitEnv.PATH}`);
+        const signals = await signalsDuring(taskId, work);
+        vi.stubEnv("PATH", gitEnv.PATH);
+        return signals;
+      };
+      const refused = (work: Promise<unknown>, code: string) =>
+        expect(work).rejects.toMatchObject({ code });
+
+      const timedOut = await whileGitRuns("exec sleep 60", () =>
+        Promise.all([
+          refused(client.devWorkspace.tasks.get({ taskId }), "SERVICE_UNAVAILABLE"),
+          refused(edit(taskId, 1, cleanEdit), "SERVICE_UNAVAILABLE"),
+        ]),
+      );
+      expect(timedOut).toEqual([]);
+      await expectPhase(taskId, "stopped");
+
+      const otherRoots = path.join(mkdtempSync(path.join(rootTmp, "remapped-")), "roots");
+      createTempRepo(otherRoots, "rakazo-sample");
+      const remapped = makeClient(ownerActor, { workspaceRoots: [otherRoots] });
+      const withdrawn = [["projects", "ready"]];
+      expect(
+        await whileGitRuns("exec sleep 60", () =>
+          refused(remapped.devWorkspace.tasks.get({ taskId }), "FORBIDDEN"),
+        ),
+      ).toEqual(withdrawn);
+      await expectPhase(taskId, "plan_ready");
+
+      await approve(taskId, "workspace.write");
+      await expectPhase(taskId, "stopped");
+      expect(
+        await whileGitRuns("exit 128", () =>
+          refused(client.devWorkspace.tasks.get({ taskId }), "FORBIDDEN"),
+        ),
+      ).toEqual(withdrawn);
       await expectPhase(taskId, "plan_ready");
     });
 
@@ -1277,6 +1420,227 @@ describePostgres(
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         }),
       );
+
+    /** An approved plan with no go-ahead sent, as when the last approval's reply is lost. */
+    async function seedApprovedPlan() {
+      const ctx = await seedTaskList();
+      const { client, createTask, send, savePlan, settleRun, taskRow, expectPhase } = ctx;
+      const taskId = await createTask("Label petabyte sizes");
+      await send(taskId, "Label petabyte sizes.");
+      await send(taskId, "Exabytes too.");
+      await savePlan(taskId, []);
+      await settleRun(taskId, "completed");
+      const { threadId } = await taskRow(taskId);
+      /** Approves with the key every client uses, and returns the key of the first go-ahead. */
+      const approveWrite = async (
+        planVersion: number,
+        workspaceGeneration: number,
+        approvedTaskId = taskId,
+      ) => {
+        const operationKey = `approve:v${planVersion}:g${workspaceGeneration}:write`;
+        await client.devWorkspace.plans.approve({
+          taskId: approvedTaskId,
+          planVersion,
+          workspaceGeneration,
+          operation: "workspace.write",
+          operationKey,
+        });
+        return `continue:${operationKey}`;
+      };
+      const firstKey = await approveWrite(1, 1);
+      await expectPhase(taskId, "stopped");
+      const messages = async () => (await client.threads.get({ devTaskId: taskId })).messages;
+      return {
+        ...ctx,
+        taskId,
+        threadId,
+        approveWrite,
+        firstKey,
+        /** The key of a Continue pressed on a page whose newest message is `seenSeq`. */
+        laterKey: (seenSeq: number) => `${firstKey}:after:${seenSeq}`,
+        newestSeq: async () => Math.max(...(await messages()).map(({ seq }) => seq)),
+        question: async () =>
+          (await messages()).flatMap(({ blocks }) => blocks).find(({ kind }) => kind === "ask"),
+        goAhead: (clientNonce: string) =>
+          client.threads.send({
+            devTaskId: taskId,
+            expectedThreadId: threadId,
+            text: "Continue implementing the approved plan.",
+            clientNonce,
+          }),
+        saved: () =>
+          runAsSystem("count what the task chat holds", async () => ({
+            messages: await system.message.count({ where: { threadId } }),
+            runs: await system.run.count({ where: { threadId } }),
+          })),
+      };
+    }
+
+    const refusedGoAhead = (goAhead: Promise<unknown>) =>
+      expect(goAhead).rejects.toMatchObject({ code: "CONFLICT" });
+
+    /** Starts each write once the one before it waits for the task chat, then lets them run. */
+    async function inLockOrder<Reply>(threadId: string, writes: Array<() => Promise<Reply>>) {
+      const locked = deferred<number>();
+      const release = deferred();
+      const holding = runAsSystem("hold the task chat", () =>
+        system.$transaction(
+          async (tx) => {
+            await tx.$queryRaw`SELECT id FROM threads WHERE id = ${threadId} FOR UPDATE`;
+            const [holder] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+            locked.resolve(holder!.pid);
+            await release.promise;
+          },
+          { timeout: 20_000 },
+        ),
+      );
+      holding.catch(locked.reject);
+      const holderPid = await locked.promise;
+      // The first write waits for the holder and the next one waits for that write.
+      const untilQueued = (count: number) =>
+        pollUntil(
+          async () => {
+            const [queue] = await runAsSystem(
+              "count the writes waiting for the task chat",
+              () => system.$queryRaw<Array<{ waiting: number }>>`
+                WITH RECURSIVE queued(pid) AS (
+                  SELECT pid FROM pg_stat_activity
+                  WHERE datname = current_database()
+                    AND ${holderPid}::int = ANY(pg_blocking_pids(pid))
+                  UNION
+                  SELECT a.pid FROM pg_stat_activity a
+                  JOIN queued q ON q.pid = ANY(pg_blocking_pids(a.pid))
+                  WHERE a.datname = current_database()
+                )
+                SELECT count(*)::int AS waiting FROM queued`,
+            );
+            return queue?.waiting === count;
+          },
+          { intervalMs: 20, timeoutMs: 10_000, waitingFor: `${count} writes behind the held chat` },
+        );
+      const replies: Promise<Reply>[] = [];
+      try {
+        for (const write of writes) {
+          const reply = write();
+          replies.push(reply);
+          const settledEarly = reply.then(() => {
+            throw new Error("a write finished without waiting for the task chat");
+          });
+          await Promise.race([untilQueued(replies.length), settledEarly]);
+        }
+      } finally {
+        release.resolve();
+        await holding;
+      }
+      return Promise.all(replies);
+    }
+
+    it.each(["Continue", "Approve plan"])(
+      "starts an approved plan once when %s comes first, and again only for a later Continue",
+      async (firstClick) => {
+        const ctx = await seedApprovedPlan();
+        const { taskId, firstKey, laterKey, newestSeq, goAhead, saved, settleRun, edit } = ctx;
+        const before = await saved();
+        const seenBefore = await newestSeq();
+        const clicks = [laterKey(seenBefore), firstKey];
+        const [sent, repeated] = firstClick === "Continue" ? clicks : clicks.reverse();
+        const started = await goAhead(sent!);
+        expect(await goAhead(repeated!)).toEqual(started);
+        const startedOnce = { messages: before.messages + 1, runs: before.runs + 1 };
+        expect(await saved()).toEqual(startedOnce);
+
+        // Every task's first plan has the same key, so another task must still get its own run.
+        const otherTaskId = await ctx.createTask("Label zettabyte sizes");
+        await ctx.savePlan(otherTaskId, []);
+        await ctx.approveWrite(1, 1, otherTaskId);
+        const otherStarted = await ctx.client.threads.send({
+          devTaskId: otherTaskId,
+          text: "Continue implementing the approved plan.",
+          clientNonce: firstKey,
+        });
+        const { threadId: otherThreadId } = await ctx.taskRow(otherTaskId);
+        expect((await newestRun(otherThreadId)).id).toBe(otherStarted.runId);
+        expect(await saved()).toEqual(startedOnce);
+
+        await settleRun(taskId, "running");
+        const seenAfter = await newestSeq();
+        await refusedGoAhead(goAhead(laterKey(seenAfter)));
+        // An edit marks the approval used, and it still covers a later Continue.
+        await edit(taskId, 1, cleanEdit);
+        await settleRun(taskId, "completed");
+        // This tab loaded before the page above did, so it has not shown the go-ahead either.
+        expect(await goAhead(laterKey(seenBefore - 1))).toEqual(started);
+        expect(await saved()).toEqual(startedOnce);
+
+        const continued = await goAhead(laterKey(seenAfter));
+        expect(await goAhead(laterKey(seenAfter))).toEqual(continued);
+        expect(await saved()).toEqual({ messages: before.messages + 2, runs: before.runs + 2 });
+      },
+    );
+
+    it.each(["Continue", "Approve plan"])(
+      "starts an approved plan once when two clicks wait for the chat, %s first",
+      async (firstClick) => {
+        const { threadId, firstKey, laterKey, newestSeq, goAhead, saved } =
+          await seedApprovedPlan();
+        const before = await saved();
+        const clicks = [laterKey(await newestSeq()), firstKey];
+        const ordered = firstClick === "Continue" ? clicks : clicks.reverse();
+        const [started, repeated] = await inLockOrder(
+          threadId,
+          ordered.map((key) => () => goAhead(key)),
+        );
+        expect(repeated).toEqual(started);
+        expect(await saved()).toEqual({ messages: before.messages + 1, runs: before.runs + 1 });
+      },
+    );
+
+    it("never answers an open question with a go-ahead, but replays a saved one", async () => {
+      const { taskId, threadId, firstKey, laterKey, newestSeq, goAhead, saved, question, send } =
+        await seedApprovedPlan();
+      const continueKey = laterKey(await newestSeq());
+      const started = await goAhead(continueKey);
+      await askPerson(await newestRun(threadId));
+      const asked = await saved();
+      expect(await goAhead(continueKey)).toEqual(started);
+      expect(await goAhead(firstKey)).toEqual(started);
+      await refusedGoAhead(goAhead(laterKey(await newestSeq())));
+      expect(await saved()).toEqual(asked);
+      expect(await question()).toMatchObject({ status: "pending" });
+      await send(taskId, "The formatter.");
+      expect(await question()).toMatchObject({ status: "answered", answer: "The formatter." });
+
+      const unsent = await seedApprovedPlan();
+      await unsent.send(unsent.taskId, "Which sizes are left?");
+      await askPerson(await newestRun(unsent.threadId));
+      const askedFirst = await unsent.saved();
+      await refusedGoAhead(unsent.goAhead(unsent.firstKey));
+      expect(await unsent.saved()).toEqual(askedFirst);
+      expect(await unsent.question()).toMatchObject({ status: "pending" });
+    });
+
+    it.each([
+      { change: "a new plan", workspaceGeneration: 1 },
+      { change: "a workspace reset", workspaceGeneration: 2 },
+    ])("needs a new approval to continue after $change", async ({ workspaceGeneration }) => {
+      const ctx = await seedApprovedPlan();
+      const { client, taskId, firstKey, laterKey, newestSeq, goAhead, saved, settleRun } = ctx;
+      await goAhead(firstKey);
+      await settleRun(taskId, "completed");
+      if (workspaceGeneration === 2)
+        await client.devWorkspace.workspace.recover({
+          taskId,
+          action: "reset_to_base",
+          operationKey: "reset-approved-plan",
+        });
+      await ctx.savePlan(taskId, []);
+      const before = await saved();
+      await refusedGoAhead(goAhead(laterKey(await newestSeq())));
+      expect(await saved()).toEqual(before);
+
+      await goAhead(await ctx.approveWrite(2, workspaceGeneration));
+      expect(await saved()).toEqual({ messages: before.messages + 1, runs: before.runs + 1 });
+    });
 
     it("keeps the turn with an answered run while a newer helper result has finished", async () => {
       const ctx = await seedChangedTask();
@@ -3778,6 +4142,326 @@ describePostgres(
       expect(again.activeCandidate).toMatchObject({ acceptedRef: null, acceptedAt: null });
       expect((await fixture.undo("undo-3")).undone).toBeNull();
       expect(name).toContain("add-petabyte-formatting");
+    });
+
+    it("refuses an older review that shows the change wrongly, until the agent saves a file again", async () => {
+      const fixture = await acceptFixture("accept-older-review");
+      const { client, git, task, branches } = fixture;
+      const saveFile = (operationKey: string) =>
+        client.devWorkspace.workspace.applyEdit({
+          taskId: task.id,
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operationKey,
+          path: 'src/say "hi".mjs',
+          content: `${git("show", "main:src/formatter.mjs")}\ncopy from here is file text\n`,
+        });
+      const { id, patchText, changedFiles } = await saveFile("edit-2");
+      const [formatter, quoted] = changedFiles as [DevCandidateFile, DevCandidateFile];
+      const saveReview = (data: { patchText?: string; changedFiles: DevCandidateFile[] }) =>
+        runAsSystem("save the review as an older version did", () =>
+          system.devTaskCandidate.update({ where: { id }, data }),
+        );
+      const expectRefusal = async (operationKey: string) => {
+        const saved = await fixture.row(id);
+        await expect(fixture.accept(operationKey, id), operationKey).rejects.toThrow(
+          /no new branch was created/,
+        );
+        expect(branches(), operationKey).toBe("");
+        expect(await fixture.row(id), operationKey).toEqual(saved);
+      };
+
+      const unreadable = patchText.replace(/[ab](?=\/src\/formatter)/g, "c");
+      await saveReview({ patchText: unreadable, changedFiles: [quoted] });
+      await expectRefusal("left out, in a section that cannot be read");
+      await saveReview({ patchText, changedFiles: [formatter] });
+      await expectRefusal("left out");
+      await saveReview({ patchText, changedFiles: [formatter, { ...quoted, path: "src/hi.mjs" }] });
+      await expectRefusal("misnamed");
+      const invented = { ...quoted, path: "src/no.mjs" };
+      await saveReview({ patchText, changedFiles: [formatter, quoted, invented] });
+      await expectRefusal("invented");
+      const { treeId } = await fixture.row(id);
+      const copyPatch = `${git("diff", "--find-copies", "main", treeId!)}\n`;
+      expect(copyPatch).toContain("\ncopy from src/formatter.mjs\n");
+      const copied = {
+        ...quoted,
+        status: "modified" as const,
+        patch: copyPatch.replace(formatter.patch, ""),
+      };
+      await saveReview({ patchText: copyPatch, changedFiles: [formatter, copied] });
+      await expectRefusal("copied lines missing");
+
+      await saveReview({ patchText, changedFiles });
+      const { acceptedRef } = await fixture.accept("shown in full", id);
+      await saveReview({ patchText, changedFiles: [formatter] });
+      expect((await fixture.accept("already accepted", id)).acceptedRef).toBe(acceptedRef);
+      expect(branches()).toBe(acceptedRef);
+      git("update-ref", "-d", acceptedRef!);
+      await expectRefusal("saved, but stopped before its branch");
+      expect((await fixture.undo("undo", id)).undone).toBe("already_gone");
+      await expectRefusal("undone");
+
+      const fresh = await saveFile("edit-3");
+      const { acceptedRef: freshRef } = await fixture.accept("fresh", fresh.id);
+      expect(branches()).toBe(freshRef);
+      expect(git("diff", "--name-only", "-z", "main", freshRef!).split("\0")).toEqual([
+        "src/formatter.mjs",
+        'src/say "hi".mjs',
+        "",
+      ]);
+    });
+
+    it("refuses files that changed or could not be read when another writer keeps that from being saved", async () => {
+      const fixture = await acceptFixture("accept-unsaved-drift");
+      const { client, task, branch, branches } = fixture;
+      const readTask = () =>
+        runAsSystem("read the task", () =>
+          system.devTask.findUniqueOrThrow({ where: { id: task.id } }),
+        );
+      const worktree = (await readTask()).workspacePath!;
+      const formatter = path.join(worktree, "src/formatter.mjs");
+      const reviewed = readFileSync(formatter, "utf8");
+      const approve = (operationKey: string) =>
+        client.devWorkspace.plans.approve({
+          taskId: task.id,
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.check",
+          operationKey,
+        });
+      const acceptDuring = async (
+        key: string,
+        otherWriter: (startAccept: () => Promise<void>) => Promise<unknown>,
+      ) => {
+        const gate = gateGit(" status --porcelain=v1 ", "pause");
+        try {
+          let accepting = Promise.resolve("not started");
+          await otherWriter(async () => {
+            accepting = fixture.accept(key).then(() => "accepted", firstLine);
+            await waitFor("accept's snapshot", gate.reached);
+          });
+          gate.release();
+          return await accepting;
+        } finally {
+          gate.close();
+        }
+      };
+
+      writeFileSync(formatter, "// changed outside the task\n");
+      expect(
+        await acceptDuring("accept-1", async (startAccept) => {
+          await startAccept();
+          await approve("approve-1");
+        }),
+      ).toMatch(/no longer match the change you reviewed/);
+      expect(
+        await acceptDuring("accept-2", (startAccept) =>
+          withLease(db.prisma, `dev-task-writer:${task.id}`, { ttlMs: 30_000 }, startAccept),
+        ),
+      ).toMatch(/no longer match the change you reviewed/);
+
+      writeFileSync(formatter, reviewed);
+      expect(
+        await acceptDuring("accept-3", async (startAccept) => {
+          await startAccept();
+          await approve("approve-2");
+          rmSync(path.join(worktree, ".git"));
+        }),
+      ).toMatch(/could not compare the task's files/);
+
+      expect((await readTask()).status).not.toBe("drifted");
+      expect(await fixture.row()).toMatchObject({ acceptedRef: null, acceptedAt: null });
+      expect(branches()).toBe("");
+      expect(await fixture.accept("accept-4")).toMatchObject({
+        reconciliation: { workspaceExists: false },
+        activeCandidate: { acceptedRef: branch, acceptedRefState: "present" },
+      });
+    });
+
+    it("treats a changed file's new mode as drift, even when another writer keeps that from being saved", async (test) => {
+      const { taskId, candidate, client, check, expectPhase, recordCheck, taskRow } =
+        await seedChangedTask();
+      const worktree = (await taskRow(taskId)).workspacePath!;
+      const recordsModes = execFileSync("git", ["config", "core.fileMode"], {
+        cwd: worktree,
+        env: gitEnv,
+        encoding: "utf8",
+      });
+      if (recordsModes.trim() !== "true") test.skip();
+      await recordCheck(taskId, candidate.id, "test", "passed");
+      await check(taskId, candidate.id);
+      await expectPhase(taskId, "verified");
+
+      chmodSync(path.join(worktree, "src/formatter.mjs"), 0o755);
+      const gate = gateGit(" status --porcelain=v1 ", "pause");
+      try {
+        let accepting = Promise.resolve("not started");
+        await withLease(db.prisma, `dev-task-writer:${taskId}`, { ttlMs: 30_000 }, async () => {
+          accepting = client.devWorkspace.candidates
+            .accept({ taskId, candidateId: candidate.id, operationKey: "accept" })
+            .then(() => "accepted", firstLine);
+          await waitFor("accept's snapshot", gate.reached);
+        });
+        gate.release();
+        expect(await accepting).toMatch(/no longer match the change you reviewed/);
+      } finally {
+        gate.close();
+      }
+      expect((await taskRow(taskId)).status).toBe("verified");
+
+      await expectPhase(taskId, "drifted");
+      await expect(check(taskId, candidate.id)).rejects.toThrow(/drift/i);
+      await expectPhase(taskId, "drifted");
+    });
+
+    async function seedVerifiedTask() {
+      const ctx = await seedChangedTask();
+      const { taskId, candidate, client } = ctx;
+      await ctx.recordCheck(taskId, candidate.id, "test", "passed");
+      await ctx.check(taskId, candidate.id);
+      await ctx.expectPhase(taskId, "verified");
+      const { workspacePath } = await ctx.taskRow(taskId);
+      const readThatFails = async () => {
+        const gate = gateGit(" status --porcelain=v1 ", "fail");
+        try {
+          return await client.devWorkspace.tasks.get({ taskId });
+        } finally {
+          gate.close();
+        }
+      };
+      return { ...ctx, formatter: path.join(workspacePath!, "src/formatter.mjs"), readThatFails };
+    }
+
+    it("hides passed checks while a task's files cannot be read, and restores them on a match", async () => {
+      const ctx = await seedVerifiedTask();
+      const { taskId, candidate, client, readThatFails, signalsDuring } = ctx;
+      const read = () => client.devWorkspace.tasks.get({ taskId });
+      const { grants } = await read();
+
+      expect(await signalsDuring(taskId, readThatFails)).toEqual([["projects", "drifted"]]);
+      expect(await readThatFails()).toMatchObject({
+        phase: "drifted",
+        approvedPlanVersion: 1,
+        grants,
+        reconciliation: {
+          driftDetected: true,
+          currentTreeDigest: null,
+          interruptionReason: expect.stringContaining("could not read"),
+        },
+      });
+      expect(await ctx.listed(taskId)).toBe("drifted");
+
+      expect(await signalsDuring(taskId, read)).toEqual([["projects", "verified"]]);
+      await ctx.expectPhase(taskId, "verified");
+
+      await readThatFails();
+      expect(await signalsDuring(taskId, () => ctx.check(taskId, candidate.id))).toEqual([
+        ["projects", "review"],
+        ["projects", "verified"],
+      ]);
+    });
+
+    it("keeps passed checks withdrawn once a read finds changed files, even after the change is undone", async () => {
+      const longerThanGitOutputLimit = "x".repeat(9_000_000);
+      for (const changedContent of ["// changed by hand\n", longerThanGitOutputLimit]) {
+        const { taskId, expectPhase, formatter, readThatFails } = await seedVerifiedTask();
+        await readThatFails();
+        writeFileSync(formatter, changedContent);
+        await expectPhase(taskId, "drifted");
+        await readThatFails();
+        await expectPhase(taskId, "drifted");
+
+        writeFileSync(formatter, cleanEdit);
+        await expectPhase(taskId, "changed");
+        await readThatFails();
+        await expectPhase(taskId, "changed");
+      }
+    });
+
+    it("keeps passed checks withdrawn when overlapping reads disagree, whichever saves last", async () => {
+      const changed = "// changed by hand\n";
+      for (const [seenByPausedRead, seenByOtherRead] of [
+        [cleanEdit, changed],
+        [changed, cleanEdit],
+      ] as const) {
+        const { taskId, client, expectPhase, formatter, listed, readThatFails } =
+          await seedVerifiedTask();
+        await readThatFails();
+        writeFileSync(formatter, seenByPausedRead);
+        const gate = gateGit(" write-tree ", "pause");
+        try {
+          const pausedRead = client.devWorkspace.tasks.get({ taskId });
+          await waitFor("the paused read's last Git command", gate.reached);
+          writeFileSync(formatter, seenByOtherRead);
+          await client.devWorkspace.tasks.get({ taskId });
+          gate.release();
+          await pausedRead;
+        } finally {
+          gate.close();
+        }
+        expect(await listed(taskId)).toBe("drifted");
+        writeFileSync(formatter, cleanEdit);
+        await expectPhase(taskId, "changed");
+      }
+    });
+
+    it("does not restore passed checks that a revised plan or a new file mode outdated", async () => {
+      for (const namedChecks of [[], ["patch-whitespace"]]) {
+        const { taskId, savePlan, approve, expectPhase, readThatFails } = await seedVerifiedTask();
+        await readThatFails();
+        await savePlan(taskId, namedChecks);
+        await approve(taskId, "workspace.check", 2);
+        await expectPhase(taskId, "changed");
+      }
+
+      const { taskId, candidate, expectPhase, formatter, readThatFails } = await seedVerifiedTask();
+      await runAsSystem("drop the tree ID, which older releases did not record", () =>
+        system.devTaskCandidate.update({ where: { id: candidate.id }, data: { treeId: null } }),
+      );
+      await readThatFails();
+      chmodSync(formatter, 0o755);
+      await expectPhase(taskId, "changed");
+    });
+
+    it("restores passed checks, and saves no second change, when unchanged files are captured", async () => {
+      const { taskId, candidate, client, editOnDisk, readThatFails } = await seedVerifiedTask();
+      const capture = () =>
+        client.devWorkspace.workspace.recover({
+          taskId,
+          action: "capture_drift",
+          operationKey: `capture:${randomUUID()}`,
+        });
+      await readThatFails();
+      expect(await capture()).toMatchObject({ phase: "verified", activeCandidateId: candidate.id });
+
+      await editOnDisk(taskId);
+      const captured = await capture();
+      expect(captured.phase).toBe("changed");
+      expect(captured.activeCandidateId).not.toBe(candidate.id);
+    });
+
+    it("leaves an accepted task and a reset task alone when an old tab captures their files", async () => {
+      const { repoPath } = createTempRepo(rootTmp, "old-tab");
+      const { taskId, candidate, client } = await seedChangedTask({ workspaceRoots: [repoPath] });
+      const recover = (action: DevRecoveryAction) =>
+        client.devWorkspace.workspace.recover({
+          taskId,
+          action,
+          operationKey: `${action}:${randomUUID()}`,
+        });
+      const { activeCandidate: accepted } = await client.devWorkspace.candidates.accept({
+        taskId,
+        candidateId: candidate.id,
+        operationKey: "accept",
+      });
+      expect(await recover("capture_drift")).toMatchObject({
+        phase: "accepted",
+        activeCandidate: accepted,
+      });
+
+      await recover("reset_to_base");
+      expect(await recover("capture_drift")).toMatchObject({ phase: "new", activeCandidate: null });
     });
 
     it("stops a stalled accept that wakes after another holder accepted and undid the change", async () => {

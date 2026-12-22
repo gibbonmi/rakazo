@@ -1,18 +1,22 @@
-import type { DevTaskPhase } from "@rakazo/contracts";
+import type { DevTaskPhase, MessageBlock } from "@rakazo/contracts";
 import { RunStatus } from "@rakazo/contracts";
 import {
   BACKGROUND_HELPER_TRIGGER,
   BACKGROUND_RUN_TRIGGERS,
+  isBackgroundRunTrigger,
   isTerminal,
+  userVisibleMessages,
+  visibleTranscriptBlock,
   WAITING_ON_USER_RUN_STATUSES,
   WORKING_RUN_STATUSES,
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
+import { contentEncryptionOf, readMessageBlocks } from "@rakazo/db";
 import { parsePlanStringList } from "./workspace-service-shared.js";
 
 type CheckReceipt = { checkName: string; status: string; createdAt: Date };
 
-export function latestNamedCheckReceipts(
+function latestNamedCheckReceipts(
   checks: readonly CheckReceipt[],
   plan: { namedChecks: readonly string[]; createdAt: Date },
 ): CheckReceipt[] {
@@ -23,6 +27,29 @@ export function latestNamedCheckReceipts(
     if (!seen || check.createdAt > seen.createdAt) latest.set(check.checkName, check);
   }
   return [...latest.values()];
+}
+
+/** The rule for `verified`: every check the plan names last passed on this change and this plan. */
+export async function everyNamedCheckPassed(
+  db: Prisma.TransactionClient,
+  input: { taskId: string; planVersion: number; candidateId: string },
+): Promise<boolean> {
+  const plan = await db.devPlanRevision.findUniqueOrThrow({
+    where: { taskId_version: { taskId: input.taskId, version: input.planVersion } },
+    select: { id: true, namedChecks: true, createdAt: true },
+  });
+  const checks = await db.devTaskCheck.findMany({
+    where: { taskId: input.taskId, candidateId: input.candidateId },
+    select: { checkName: true, status: true, createdAt: true },
+  });
+  const namedChecks = parsePlanStringList(plan.id, "namedChecks", plan.namedChecks);
+  const results = latestNamedCheckReceipts(checks, { namedChecks, createdAt: plan.createdAt });
+  return (
+    namedChecks.length > 0 &&
+    namedChecks.every((name) =>
+      results.some((check) => check.checkName === name && check.status === "passed"),
+    )
+  );
 }
 
 export function isUnfinishedCheck(check: { status: string }): boolean {
@@ -113,6 +140,129 @@ export async function readThreadTurns(
           : { kind: "idle" },
     ]),
   );
+}
+
+type AnswerRow = {
+  id: string;
+  threadId: string;
+  role: string;
+  botId: string | null;
+  authorUserId: string | null;
+  blocks: Prisma.JsonValue;
+  replyToMessageId: string | null;
+  runId: string | null;
+  trigger: string | null;
+  runStatus: string | null;
+};
+
+function answered(rows: AnswerRow[], botId: string, userId: string): boolean {
+  const peerRuns = new Set<string>();
+  const messages: (Omit<AnswerRow, "blocks" | "runId"> & {
+    blocks: MessageBlock[];
+    runId?: string;
+  })[] = [];
+  for (const row of rows) {
+    if (row.runId && !row.trigger) return false;
+    if (isBackgroundRunTrigger(row.trigger) || row.trigger === BACKGROUND_HELPER_TRIGGER) continue;
+    const { blocks, intact } = readMessageBlocks(row);
+    if (!intact) return false;
+    if (
+      blocks.some(
+        (block) =>
+          block.kind === "app_connect" &&
+          block.requestedByUserId &&
+          block.requestedByUserId !== userId,
+      )
+    )
+      continue;
+    if (row.runId && row.trigger === "bot_message") peerRuns.add(row.runId);
+    messages.push({
+      ...row,
+      runId: row.runId ?? undefined,
+      blocks: blocks.map(visibleTranscriptBlock),
+    });
+  }
+  const visible = userVisibleMessages(messages, {
+    knownPeerRunIds: peerRuns,
+    includeDelegatedReplyText: false,
+  });
+  let prompt = false;
+  let reply = false;
+  for (const message of visible) {
+    const text = message.blocks.some(
+      (block) =>
+        block.kind === "text" && typeof block.text === "string" && block.text.trim() !== "",
+    );
+    if (message.role === "user") {
+      prompt =
+        (!message.authorUserId || message.authorUserId === userId) &&
+        (text || message.blocks.some((block) => block.kind === "file" || block.kind === "image"));
+      reply = false;
+    } else if (
+      message.role === "bot" &&
+      text &&
+      (!message.runId || message.runStatus === "completed")
+    ) {
+      reply = prompt && message.botId === botId;
+    }
+  }
+  return reply;
+}
+
+export async function readAnsweredThreads(
+  prisma: PrismaClient,
+  actor: { spaceId: string; userId: string },
+  tasks: readonly { threadId: string; botId: string; phase: DevTaskPhase }[],
+  turns: ReadonlyMap<string, ThreadTurn>,
+): Promise<Set<string>> {
+  const eligible = tasks.filter(
+    (task) => task.phase === "new" && turns.get(task.threadId)?.kind === "idle",
+  );
+  const result = new Set<string>();
+  if (!eligible.length) return result;
+  const verifiedThreads = await prisma.thread.findMany({
+    where: {
+      id: { in: eligible.map((task) => task.threadId) },
+      spaceId: actor.spaceId,
+      userId: actor.userId,
+      memberUserId: actor.userId,
+      devTaskBot: { archivedAt: null },
+      devTask: { archivedAt: null, project: { archivedAt: null } },
+    },
+    select: { id: true, spaceId: true, userId: true, devTaskBotId: true },
+  });
+  const bots = new Map(verifiedThreads.map((thread) => [thread.id, thread.devTaskBotId]));
+  const threads = eligible.filter((task) => bots.get(task.threadId) === task.botId);
+  if (!threads.length) return result;
+  const rows = await prisma.$queryRaw<AnswerRow[]>`
+    SELECT m.id, m."threadId", m.role, m."botId", m."authorUserId", m.blocks,
+           m."replyToMessageId", m."runId", r.trigger, r.status AS "runStatus"
+    FROM unnest(
+      ${threads.map((task) => task.threadId)}::text[],
+      ${threads.map((task) => task.botId)}::text[]
+    ) AS t(id, "botId")
+    CROSS JOIN LATERAL (
+      SELECT id, "threadId", seq, role, "botId", "authorUserId", blocks, "replyToMessageId", "runId"
+      FROM messages WHERE "threadId" = t.id ORDER BY seq DESC LIMIT 32
+    ) m
+    LEFT JOIN runs r ON r.id = m."runId" AND r."spaceId" = ${actor.spaceId} AND r."botId" = t."botId"
+      AND (r."threadId" = t.id OR (r.trigger = ${BACKGROUND_HELPER_TRIGGER} AND EXISTS (
+        SELECT 1 FROM messages source
+        WHERE source.id = r."sourceMessageId" AND source."threadId" = t.id
+      )))
+    ORDER BY m."threadId", m.seq`;
+  const opened = (await contentEncryptionOf(prisma)?.openRows("Message", rows)) ?? rows;
+  const byThread = new Map<string, AnswerRow[]>();
+  for (const row of opened) {
+    const messages = byThread.get(row.threadId);
+    if (messages) messages.push(row);
+    else byThread.set(row.threadId, [row]);
+  }
+  for (const task of threads) {
+    if (answered(byThread.get(task.threadId) ?? [], task.botId, actor.userId))
+      result.add(task.threadId);
+  }
+  return result;
 }
 
 export interface TaskPhaseFacts {

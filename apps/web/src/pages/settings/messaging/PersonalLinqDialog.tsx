@@ -53,6 +53,7 @@ export function PersonalLinqDialog({
   const isWhatsApp = provider === "linq-whatsapp";
 
   const saveConnection = useSave({
+    sensitive: true,
     save: (
       input: {
         id?: string;
@@ -73,12 +74,13 @@ export function PersonalLinqDialog({
     failed: t`Couldn't save Linq connection`,
   });
 
+  // Keyed on the connection, so a later render with a new `bots` list keeps what was typed.
   useEffect(() => {
+    setApiKey("");
+    setSigningSecret("");
     if (!provider) return;
     setBotId(existing?.botId ?? bots[0]?.id ?? "");
     setPhoneNumber(existing?.phoneNumber ?? "");
-    setApiKey("");
-    setSigningSecret("");
     setAllowedMarkets(existing?.allowedMarkets?.join(", ") ?? "EEA, BR, TR");
     if (existing) {
       setPrepared({ id: existing.id, webhookUrl: existing.webhookUrl });
@@ -97,7 +99,7 @@ export function PersonalLinqDialog({
     return () => {
       cancelled = true;
     };
-  }, [provider, existing, bots, rpc, t]);
+  }, [provider, existing?.id]);
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();

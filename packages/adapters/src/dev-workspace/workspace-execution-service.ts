@@ -162,6 +162,7 @@ export async function saveDevPlanRevision(
     planSteps: DevPlanStep[];
     writeScope: string[];
     namedChecks: string[];
+    expectedPlanVersion?: number;
     createdByActor?: "user" | "bot";
   },
 ): Promise<DevPlanRevision> {
@@ -183,6 +184,15 @@ export async function saveDevPlanRevision(
       await assertLeaseHeld(tx, lease);
       await tx.$queryRaw`SELECT id FROM dev_tasks WHERE id = ${task.id} FOR UPDATE`;
       const latest = await tx.devTask.findUniqueOrThrow({ where: { id: task.id } });
+      if (
+        input.expectedPlanVersion !== undefined &&
+        input.expectedPlanVersion !== latest.activePlanVersion
+      ) {
+        throw new ClientError(
+          "CONFLICT",
+          `Plan v${latest.activePlanVersion} has already replaced this one. Review the current plan.`,
+        );
+      }
       if (latest.activeOperationKey) {
         throw new ClientError(
           "CONFLICT",

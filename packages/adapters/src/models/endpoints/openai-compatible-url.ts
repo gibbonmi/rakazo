@@ -12,6 +12,7 @@ import {
   OPENAI_COMPATIBLE_PROVIDER_ID,
 } from "@rakazo/contracts";
 import { parseEnvFlag } from "@rakazo/core";
+import * as z from "zod";
 import { modelProviderAllowlist } from "../model-provider-allowlist.js";
 
 export { normalizeOpenAiCompatibleBaseUrl, OPENAI_COMPATIBLE_PROVIDER_ID };
@@ -117,6 +118,55 @@ export type OpenAiCompatibleUrlPolicy = { allowPublic?: boolean; allowPrivate?: 
 
 export const PRIVATE_MODEL_ENDPOINT_MESSAGE =
   "Private model endpoints need MCP_ALLOW_PRIVATE_ENDPOINT=true on the API and worker.";
+
+/** The only endpoint a grant can name: IPv4 loopback, its port written out, path `/v1`. */
+const GRANTABLE_MODEL_ENDPOINT = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/;
+
+const modelEndpointGrantsSchema = z.array(
+  z.strictObject({
+    userId: z.string().min(1),
+    spaceId: z.string().min(1),
+    // The parser drops a default port and refuses one past 65535, so only a canonical URL survives.
+    baseUrl: z
+      .string()
+      .regex(GRANTABLE_MODEL_ENDPOINT)
+      .refine((baseUrl) => URL.parse(baseUrl)?.href === baseUrl),
+  }),
+);
+
+/**
+ * Whether RAKAZO_MODEL_ENDPOINT_GRANTS lets this account, in this Space, reach this model
+ * endpoint without MCP_ALLOW_PRIVATE_ENDPOINT. A malformed setting refuses every grant.
+ */
+export function modelEndpointGranted(
+  grantee: { userId: string; spaceId: string },
+  baseUrl: string,
+): boolean {
+  const configured = process.env.RAKAZO_MODEL_ENDPOINT_GRANTS?.trim();
+  if (!configured) return false;
+  let endpoint: string;
+  try {
+    endpoint = normalizeOpenAiCompatibleBaseUrl(baseUrl);
+  } catch {
+    return false;
+  }
+  // Other endpoints never match, so a bad setting cannot refuse them.
+  if (!GRANTABLE_MODEL_ENDPOINT.test(endpoint)) return false;
+  let grants: z.infer<typeof modelEndpointGrantsSchema>;
+  try {
+    grants = modelEndpointGrantsSchema.parse(JSON.parse(configured));
+  } catch {
+    throw new ConnectionSetupError(
+      'RAKAZO_MODEL_ENDPOINT_GRANTS must be a JSON array of {"userId","spaceId","baseUrl"} with baseUrl http://127.0.0.1:<port>/v1.',
+    );
+  }
+  return grants.some(
+    (grant) =>
+      grant.userId === grantee.userId &&
+      grant.spaceId === grantee.spaceId &&
+      grant.baseUrl === endpoint,
+  );
+}
 
 export function assertAllowedOpenAiCompatibleUrl(
   raw: string,

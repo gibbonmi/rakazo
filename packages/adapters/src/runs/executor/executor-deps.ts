@@ -81,7 +81,10 @@ export interface ExecutorDeps {
   /** The deployment default model can run; see resolveDeploymentModel. */
   deploymentModelConfigured?: boolean;
   dataDir?: string;
-  devWorkspace?: DevWorkspaceConfig;
+  /** A run's Space uses its entry in `authorizedRootsBySpace` in place of `authorizedRoots`. */
+  devWorkspace?: DevWorkspaceConfig & {
+    authorizedRootsBySpace?: ReadonlyMap<string, readonly string[]>;
+  };
   notifications?: NotificationProvider;
   jobs: JobPublisher;
   /** Publishes board-change signals and wakes ticket owners; absent disables both. */

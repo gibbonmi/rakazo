@@ -221,7 +221,10 @@ export type Branches = Array<{ name: string; commit: string; symbolic: boolean }
 /** Broken and dangling refs are not listed. */
 export async function readBranches(repoPath: string, signal?: AbortSignal): Promise<Branches> {
   const format = "--format=%(refname)%00%(objectname)%00%(symref)";
-  const { stdout } = await acceptGit(repoPath, ["for-each-ref", format, "refs/heads"], { signal });
+  const { stdout } = await acceptGit(repoPath, ["for-each-ref", format, "refs/heads"], {
+    signal,
+    requireCompleteOutput: true,
+  });
   return stdout
     .split("\n")
     .filter(Boolean)
@@ -270,14 +273,14 @@ async function isCaseInsensitiveRepo(repoPath: string, signal?: AbortSignal): Pr
   const { stdout } = await acceptGit(
     repoPath,
     ["config", "--type=bool", "--default=false", "core.ignorecase"],
-    { signal },
+    { signal, requireCompleteOutput: true },
   );
   return stdout.trim() === "true";
 }
 
 async function checkedOutBranches(repoPath: string, signal?: AbortSignal): Promise<string[]> {
   const args = ["worktree", "list", "--porcelain", "-z"];
-  const { stdout } = await acceptGit(repoPath, args, { signal });
+  const { stdout } = await acceptGit(repoPath, args, { signal, requireCompleteOutput: true });
   return stdout
     .split("\0")
     .filter((line) => line.startsWith("branch "))
@@ -296,7 +299,7 @@ function ifPresent<T>(read: () => T): T | null {
 
 async function gitCommonDir(repoPath: string, signal?: AbortSignal): Promise<string> {
   const args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-  const { stdout } = await acceptGit(repoPath, args, { signal });
+  const { stdout } = await acceptGit(repoPath, args, { signal, requireCompleteOutput: true });
   return stdout.trim();
 }
 

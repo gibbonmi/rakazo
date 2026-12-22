@@ -41,13 +41,17 @@ import {
 } from "@rakazo/db";
 import * as z from "zod";
 import { interruptChecksLeftByEarlierWriter } from "./workspace-check-recovery.js";
-import { resolveAuthorizedRepository } from "./workspace-security.js";
+import type { WorkspaceRoot } from "./workspace-security.js";
+import {
+  RepositoryInspectionTimeoutError,
+  resolveProjectRepository,
+} from "./workspace-security.js";
 import { taskWriterLeaseKey } from "./workspace-task-writer.js";
 
 export type WorkspaceActor = Pick<Actor, "spaceId" | "userId">;
 
 export interface DevWorkspaceConfig {
-  authorizedRoots: readonly string[];
+  authorizedRoots: readonly WorkspaceRoot[];
   stateDir: string;
   checkRunnerImage?: string;
   checkTimeoutMs?: number;
@@ -449,7 +453,11 @@ export async function assertAuthorizedDevTask(
   deps: Pick<DevWorkspaceDeps, "prisma" | "events">,
   actor: WorkspaceActor,
   taskId: string,
-  options: { includeArchived?: boolean; authorizedRoots: readonly string[]; signal?: AbortSignal },
+  options: {
+    includeArchived?: boolean;
+    authorizedRoots: readonly WorkspaceRoot[];
+    signal?: AbortSignal;
+  },
 ) {
   const { prisma } = deps;
   await assertSpaceWorkspaceAccess(prisma, actor);
@@ -488,19 +496,11 @@ export async function assertAuthorizedDevTask(
     );
   }
   try {
-    const authorizedRepo = await resolveAuthorizedRepository(
-      options.authorizedRoots,
-      task.project.repositoryKey,
-      { signal: options.signal },
-    );
-    if (authorizedRepo.canonicalPath !== task.project.repositoryPath) {
-      throw new ClientError(
-        "FORBIDDEN",
-        `Repository "${task.project.repositoryKey}" no longer resolves to its authorized path.`,
-      );
-    }
+    await resolveProjectRepository(options.authorizedRoots, task.project, {
+      signal: options.signal,
+    });
   } catch (error) {
-    if (options.signal?.aborted) throw error;
+    if (options.signal?.aborted || error instanceof RepositoryInspectionTimeoutError) throw error;
     await withdrawGrantsOnRefusal(
       deps,
       actor,

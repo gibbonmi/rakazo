@@ -1,7 +1,10 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { NotificationProvider } from "@rakazo/adapter-kit";
 import { BACKGROUND_HELPER_TRIGGER, HELPER_RESULT_TRIGGER } from "@rakazo/core";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEV_TASK_PLAN_SAVED_NOTE,
   devTaskSystemContext,
@@ -9,11 +12,14 @@ import {
 import {
   DEV_WORKSPACE_READ_ONLY_TOOL_NAMES,
   DEV_WORKSPACE_WRITE_TOOL_NAMES,
+  WORKSPACE_LIST_FILES_TOOL,
   WORKSPACE_READ_FILE_TOOL,
   WORKSPACE_SAVE_PLAN_TOOL,
   WORKSPACE_STATUS_TOOL,
   WORKSPACE_WRITE_FILE_TOOL,
 } from "../../dev-workspace/dev-workspace.tool-definition.js";
+import { commitFixture } from "../../dev-workspace/workspace-git.test-support.js";
+import type { RunContext } from "../assembly/run-context.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 import {
   notifyMemberMessage,
@@ -22,7 +28,9 @@ import {
 } from "../lifecycle/run-notifications.js";
 import { findRunRecoveryBlockers } from "../lifecycle/run-recovery.js";
 import { reconcileStuckWork } from "../lifecycle/stuck-work.js";
+import type { ToolCall } from "./run-tool-gate.js";
 import { dispatchToolName, selectDevTaskBuiltinTools } from "./run-tool-selection.js";
+import { devWorkspaceTools } from "./run-tools-dev-workspace.js";
 
 describe("dev task prompt context and tool selection", () => {
   it("includes user-edited plan steps, actor, write scope, and checks in devTaskSystemContext", () => {
@@ -370,5 +378,64 @@ describe("dev task notification suppression and recovery independence", () => {
 
     expect(blockers.has("run-dev-task")).toBe(false);
     expect(blockers.get("run-ordinary-chat")).toBe("run-takeover");
+  });
+});
+
+describe("dev workspace tools in a Space with its own repositories", () => {
+  const tempDirs: string[] = [];
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("authorizes a task's checkout from the run's Space, not the shared roots", async () => {
+    const checkoutsDir = mkdtempSync(path.join(os.tmpdir(), "rakazo-space-checkouts-"));
+    const sharedRootsDir = mkdtempSync(path.join(os.tmpdir(), "rakazo-shared-roots-"));
+    tempDirs.push(checkoutsDir, sharedRootsDir);
+    const repoPath = path.join(checkoutsDir, "app");
+    mkdirSync(repoPath);
+    writeFileSync(path.join(repoPath, "README.md"), "app\n", "utf8");
+    const { head } = commitFixture(repoPath, ["README.md"]);
+    const runInSpace = (spaceId: string) =>
+      ({
+        run: { spaceId, userId: "user-1" },
+        source: { devTask: { taskId: "task-1" } },
+        deps: {
+          prisma: {
+            spaceMember: { findUnique: async () => ({ userId: "user-1" }) },
+            spacePolicy: { findUnique: async () => ({ allowDevWorkspaces: true }) },
+            devTask: {
+              findFirst: async ({ where }: { where: { spaceId: string } }) => ({
+                id: "task-1",
+                spaceId: where.spaceId,
+                botId: "bot-1",
+                bot: { archivedAt: null },
+                executorKind: "native",
+                baseCommit: head,
+                workspacePath: null,
+                project: { repositoryKey: "app", repositoryPath: repoPath },
+              }),
+            },
+            devPlanGrant: { updateMany: async () => ({ count: 0 }) },
+          },
+          devWorkspace: {
+            authorizedRoots: [sharedRootsDir],
+            authorizedRootsBySpace: new Map([["space-scoped", [repoPath]]]),
+            stateDir: path.join(sharedRootsDir, "state"),
+          },
+        },
+      }) as unknown as RunContext;
+    const listFiles = (ctx: RunContext) =>
+      devWorkspaceTools[WORKSPACE_LIST_FILES_TOOL]!(ctx, {
+        args: {},
+        finish: (result: unknown) => result,
+      } as unknown as ToolCall);
+
+    expect(await listFiles(runInSpace("space-scoped"))).toEqual({
+      files: ["README.md"],
+      count: 1,
+    });
+    expect(await listFiles(runInSpace("space-shared"))).toEqual({
+      error: expect.stringMatching(/not in the server's authorized workspace roots/),
+    });
   });
 });

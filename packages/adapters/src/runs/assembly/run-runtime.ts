@@ -37,7 +37,10 @@ import { reconcileCloudAgents } from "../../cloud-agents/cloud-agent-service.js"
 import { browserEgressRouteIssuer } from "../../computers/browser-egress-run.js";
 import { createIdleComputerSweeper } from "../../computers/computer-idle.js";
 import { reconcileComputerUpdates } from "../../computers/computer-update.js";
-import { parseWorkspaceRootsFromEnv } from "../../dev-workspace/workspace-security.js";
+import {
+  parseWorkspaceRootsBySpaceFromEnv,
+  parseWorkspaceRootsFromEnv,
+} from "../../dev-workspace/workspace-security.js";
 import {
   normalizeCheckRunnerImage,
   workspaceStateDir,
@@ -112,6 +115,7 @@ import { createJobReconciler } from "../wakeups/job-reconciler.js";
 export interface RunRuntimeEnv extends PipedreamEnvironmentValues, DigitalOceanEnvironmentValues {
   dataDir: string;
   workspaceRoots?: string[];
+  workspaceRootsBySpace?: ReadonlyMap<string, readonly string[]>;
   workspaceStateDir?: string;
   workspaceCheckImage?: string;
   composioApiKey: string | undefined;
@@ -153,6 +157,9 @@ export function runRuntimeEnvFromProcess(source: NodeJS.ProcessEnv): RunRuntimeE
   return {
     dataDir,
     workspaceRoots: parseWorkspaceRootsFromEnv(source.RAKAZO_WORKSPACE_ROOTS),
+    workspaceRootsBySpace: parseWorkspaceRootsBySpaceFromEnv(
+      source.RAKAZO_WORKSPACE_ROOTS_BY_SPACE,
+    ),
     workspaceStateDir: workspaceStateDir(dataDir, source.RAKAZO_WORKSPACE_STATE_DIR?.trim()),
     workspaceCheckImage: normalizeCheckRunnerImage(source.RAKAZO_WORKSPACE_CHECK_IMAGE),
     encryptionKey: resolveEncryptionKey(source),
@@ -427,6 +434,7 @@ export function createRunRuntime(
     dataDir: env.dataDir,
     devWorkspace: {
       authorizedRoots: env.workspaceRoots ?? [],
+      authorizedRootsBySpace: env.workspaceRootsBySpace,
       stateDir: env.workspaceStateDir ?? workspaceStateDir(env.dataDir),
       checkRunnerImage: env.workspaceCheckImage,
     },
