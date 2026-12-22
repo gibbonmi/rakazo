@@ -183,7 +183,7 @@ export function parseCandidateFiles(id: string, value: Prisma.JsonValue): DevCan
 
 export function workspaceRequestId(
   actor: WorkspaceActor,
-  scope: "task" | "feedback",
+  scope: "task" | "feedback" | "plan",
   parentId: string,
   nonce?: string,
 ): string | undefined {

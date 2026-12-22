@@ -853,22 +853,27 @@ describePostgres(
       return { ...ctx, taskId, candidate };
     }
 
-    it("starts a plan over once and keeps its approval when a late page asks again", async () => {
+    it("starts a plan over once, keeps it and its approval when a late page saves, and saves a repeated edit once", async () => {
       const { client, taskId } = await seedChangedTask();
       await client.devWorkspace.workspace.recover({
         taskId,
         action: "reset_to_base",
         operationKey: "reset",
       });
-      const startOver = () =>
+      const save = (seen: {
+        expectedPlanVersion?: number;
+        expectedPlanApproved?: boolean;
+        clientNonce?: string;
+      }) =>
         client.devWorkspace.plans.save({
           taskId,
-          expectedPlanVersion: 1,
+          ...seen,
           summary: "Change the formatter",
           planSteps: [{ id: "s1", title: "Edit the formatter" }],
           writeScope: ["src/"],
           namedChecks: [],
         });
+      const startOver = () => save({ expectedPlanVersion: 1 });
       expect(await startOver()).toMatchObject({ version: 2, workspaceGeneration: 2 });
       await client.devWorkspace.plans.approve({
         taskId,
@@ -878,7 +883,10 @@ describePostgres(
         operationKey: "approve:v2:g2:write",
       });
 
-      await expect(startOver()).rejects.toMatchObject({ code: "CONFLICT" });
+      const planChanged = { code: "DEV_PLAN_CHANGED" };
+      const draftSeen = { expectedPlanVersion: 2, expectedPlanApproved: false };
+      await expect(save(draftSeen)).rejects.toMatchObject(planChanged);
+      await expect(startOver()).rejects.toMatchObject(planChanged);
 
       const { plans } = await client.devWorkspace.tasks.get({ taskId });
       expect(plans.map((plan) => plan.version)).toEqual([2, 1]);
@@ -891,6 +899,14 @@ describePostgres(
         content: cleanEdit,
       });
       expect(candidate).toMatchObject({ planVersion: 2, workspaceGeneration: 2 });
+
+      const edit = { expectedPlanVersion: 2, expectedPlanApproved: true, clientNonce: "edit" };
+      const saved = await save(edit);
+      expect(saved).toMatchObject({ version: 3, status: "draft" });
+      expect(await save(edit)).toEqual(saved);
+      expect(await save({})).toMatchObject({ version: 4 });
+      const { clientNonce } = edit;
+      await expect(save({ clientNonce })).rejects.toMatchObject(planChanged);
     });
 
     it("tells task lists once when an edit is refused for drift", async () => {

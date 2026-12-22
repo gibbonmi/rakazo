@@ -106,11 +106,8 @@ const refusal = (message: string) =>
     { status: 400 },
   );
 
-const conflict = (message: string) =>
-  Response.json(
-    { json: { defined: false, code: "CONFLICT", status: 409, message } },
-    { status: 409 },
-  );
+const conflict = (message: string, code = "CONFLICT") =>
+  Response.json({ json: { defined: false, code, status: 409, message } }, { status: 409 });
 
 const badGateway = () =>
   Response.json(
@@ -2302,6 +2299,9 @@ describe("Approving a plan", () => {
     expect(sentTo("devWorkspace/plans/save")).toEqual([
       {
         taskId: "task-1",
+        expectedPlanVersion: 1,
+        expectedPlanApproved: false,
+        clientNonce: expect.any(String),
         summary: "Label petabytes and exabytes",
         planSteps: [{ id: "step-1", title: "Add both units" }],
         writeScope: ["src/format.js"],
@@ -2312,18 +2312,64 @@ describe("Approving a plan", () => {
     expect(sentTo("devWorkspace/plans/approve")[0]).toMatchObject({ planVersion: 2 });
   });
 
-  it("keeps the words of a plan edit that fails to save", async () => {
-    servePlanned();
-    answer("devWorkspace/plans/save", () => {
+  it("keeps the words of a plan edit that fails to save, and shows a newer plan before replacing it", async () => {
+    const server = servePlanned();
+    const reply = deferred<void>();
+    answer("devWorkspace/plans/save", async () => {
+      await reply.promise;
       throw new TypeError("offline");
     });
+    const saves = () => sentTo("devWorkspace/plans/save");
     await open();
 
     await click("Edit plan");
     await enterText("#plan-summary", "Label exabytes too");
     await click("Save plan");
+    const [lost] = saves();
+    expect(lost).toMatchObject({ expectedPlanVersion: 1, expectedPlanApproved: false });
+    expect(field("#plan-summary")?.readOnly).toBe(true);
+    reply.resolve();
+    await settle();
+    await click("Save plan");
+    expect(saves()).toEqual([lost, lost]);
 
-    expect(field("#plan-summary")?.value).toBe("Label exabytes too");
+    server.task = {
+      ...plannedTask,
+      activePlanVersion: 2,
+      plans: [{ ...plannedTask.plans[0]!, id: "plan-2", version: 2, summary: "Use binary units" }],
+    };
+    await reads["devWorkspace/plans/approve"]!({
+      planVersion: 2,
+      operation: "workspace.write",
+      operationKey: "approved-in-another-tab",
+    });
+    answer("devWorkspace/plans/save", () =>
+      conflict("Another workspace operation is already in progress for this task."),
+    );
+    await enterText("#plan-summary", "Label exabytes as well");
+    await click("Save plan");
+    const busy = saves().at(-1);
+    expect(busy?.clientNonce).not.toBe(lost?.clientNonce);
+
+    answer("devWorkspace/plans/save", () =>
+      conflict("Plan v2 has already replaced this one.", "DEV_PLAN_CHANGED"),
+    );
+    await click("Save plan");
+
+    expect(saves().at(-1)).toEqual(busy);
+    expect(field("#plan-summary")?.value).toBe("Label exabytes as well");
+    const form = field("#plan-summary")!.closest("form")!;
+    expect(form.textContent).toContain("Plan v2 has already replaced this one");
+    expect(form.textContent).toContain("Use binary units");
+    expect(form.querySelector('[aria-label="Approved"]')).toBeTruthy();
+
+    await click("Save plan");
+    expect(saves().at(-1)).toMatchObject({
+      expectedPlanVersion: 2,
+      expectedPlanApproved: true,
+      summary: "Label exabytes as well",
+    });
+    expect(saves().at(-1)?.clientNonce).not.toBe(busy?.clientNonce);
   });
 
   it("shows, filters checks on, and re-approves the plan after resetting to base", async () => {

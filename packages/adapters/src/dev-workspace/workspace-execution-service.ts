@@ -6,6 +6,7 @@ import type {
   DevTaskCandidate,
   DevTaskFeedback,
 } from "@rakazo/contracts";
+import { DEV_PLAN_CHANGED } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import type { HeldLease, PrismaClient } from "@rakazo/db";
 import { assertLeaseHeld, IsolationError } from "@rakazo/db";
@@ -163,6 +164,8 @@ export async function saveDevPlanRevision(
     writeScope: string[];
     namedChecks: string[];
     expectedPlanVersion?: number;
+    expectedPlanApproved?: boolean;
+    clientNonce?: string;
     createdByActor?: "user" | "bot";
   },
 ): Promise<DevPlanRevision> {
@@ -180,18 +183,43 @@ export async function saveDevPlanRevision(
         );
       }
     }
+    const requestId = workspaceRequestId(actor, "plan", task.id, input.clientNonce);
     return deps.prisma.$transaction(async (tx) => {
       await assertLeaseHeld(tx, lease);
       await tx.$queryRaw`SELECT id FROM dev_tasks WHERE id = ${task.id} FOR UPDATE`;
       const latest = await tx.devTask.findUniqueOrThrow({ where: { id: task.id } });
+      const alreadySaved = requestId
+        ? await tx.devPlanRevision.findUnique({ where: { id: requestId } })
+        : null;
+      if (alreadySaved?.version === latest.activePlanVersion) return alreadySaved;
       if (
-        input.expectedPlanVersion !== undefined &&
-        input.expectedPlanVersion !== latest.activePlanVersion
+        alreadySaved ||
+        (input.expectedPlanVersion !== undefined &&
+          input.expectedPlanVersion !== latest.activePlanVersion)
       ) {
         throw new ClientError(
           "CONFLICT",
           `Plan v${latest.activePlanVersion} has already replaced this one. Review the current plan.`,
+          DEV_PLAN_CHANGED,
         );
+      }
+      if (input.expectedPlanApproved === false) {
+        const approval = await tx.devPlanGrant.findFirst({
+          where: {
+            taskId: task.id,
+            planVersion: latest.activePlanVersion,
+            workspaceGeneration: latest.workspaceGeneration,
+            status: { in: ["granted", "consumed"] },
+          },
+          select: { id: true },
+        });
+        if (approval) {
+          throw new ClientError(
+            "CONFLICT",
+            `Plan v${latest.activePlanVersion} has been approved since this edit began. Replacing it withdraws the approval.`,
+            DEV_PLAN_CHANGED,
+          );
+        }
       }
       if (latest.activeOperationKey) {
         throw new ClientError(
@@ -207,6 +235,7 @@ export async function saveDevPlanRevision(
       await invalidatePendingTaskGrants(tx, task.id, `Superseded by plan v${nextVersion}.`);
       const created = await tx.devPlanRevision.create({
         data: {
+          id: requestId,
           spaceId: actor.spaceId,
           taskId: task.id,
           ownerUserId: actor.userId,
