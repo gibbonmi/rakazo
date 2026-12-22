@@ -473,17 +473,26 @@ describe("The Projects frame", () => {
       phase: "checking" as const,
     };
     const sameBot = { ...running, title: "More work", id: "task-4" };
-    serveTasks(running, other, checking, sameBot);
+    const answered = {
+      ...formatTask,
+      id: "task-5",
+      title: "Explain rounding",
+      phase: "new" as const,
+      hasAnswer: true,
+    };
+    serveTasks(running, other, checking, sameBot, answered);
     await open();
     const box = await typeInto(composer(), "Leave this here", "draft");
     expect(rail().textContent).toContain("2 bots");
     const input = await enterText('input[aria-label="Find a task or bot"]', "oRBit");
     expect(all("li button", rail())).toEqual([taskRow(other.title)]);
-    serveTasks(other, checking, { ...running, phase: "check_failed" });
+    serveTasks(other, checking, { ...running, phase: "check_failed" }, answered);
     await signal("runs");
     expect(input.value).toBe("oRBit");
     await click("Show 1 hidden decision", rail());
     expect(document.activeElement).toBe(input);
+    expect(rail().textContent).toContain("Needs you 1");
+    expect(rail().textContent).toContain("Answered 1");
     expect(all("li button", rail())[0]).toBe(taskRow(running.title));
     expect(taskRow(running.title).getAttribute("aria-current")).toBe("page");
     expect(taskRow(running.title).textContent).toContain("Check failed");
@@ -493,16 +502,6 @@ describe("The Projects frame", () => {
     expect(all("li button", rail())).toEqual([taskRow(checking.title)]);
     await openTask(checking.title);
     expect(address).toBe("/app/projects/proj-1/tasks/task-3");
-  });
-
-  it("groups an answered task apart from the decisions that need you", async () => {
-    const answered = { ...formatTask, phase: "new" as const, hasAnswer: true };
-    serveTasks({ ...sampleTaskDetail, phase: "check_failed" }, answered);
-    await open();
-    expect(rail().textContent).toContain("Needs you 1");
-    expect(rail().textContent).toContain("Answered 1");
-    await enterText('input[aria-label="Find a task or bot"]', "no such task");
-    expect(rail().textContent).toContain("Show 1 hidden decision");
   });
 
   it("keeps a task the agent is working on marked as the agent's after you leave it", async () => {
