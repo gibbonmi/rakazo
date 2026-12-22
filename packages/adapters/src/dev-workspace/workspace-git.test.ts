@@ -638,6 +638,45 @@ describe("dev-workspace security and real git operations", () => {
     },
   );
 
+  it("archives the recorded files whatever Git's display settings, and refuses any others", async () => {
+    const { repoPath, head } = createSampleGitRepo(makeTempDir("rakazo-roots-"), "display-repo");
+    const changedFile = path.join(repoPath, "src/format.mjs");
+    writeFileSync(changedFile, "export const changed = 1;\n", "utf8");
+    const workspace = { worktreePath: repoPath, baseCommit: head };
+    const recorded = await captureWorkspaceSnapshot(workspace);
+    const digestOnly = { expectedTreeDigest: recorded.treeDigest };
+    const patchOnly = { expectedPatchText: recorded.patchText };
+    const withoutTreeId = { ...digestOnly, ...patchOnly, expectedTreeId: null };
+    const withTreeId = { ...withoutTreeId, expectedTreeId: recorded.treeId };
+    const archivedEntries = async (
+      expected: Partial<Parameters<typeof prepareCleanCandidateArchiveEntries>[0]>,
+    ) => {
+      const archive = await prepareCleanCandidateArchiveEntries({ ...workspace, ...expected });
+      archive.cleanup();
+      return archive.entries;
+    };
+    const setIdLength = (length: string) =>
+      execFileSync("git", ["config", "core.abbrev", length], { cwd: repoPath, env: safeGitEnv() });
+    const recordedEntries = await archivedEntries(withTreeId);
+
+    setIdLength("12");
+    expect((await captureWorkspaceSnapshot(workspace)).patchText).not.toBe(recorded.patchText);
+    expect(await archivedEntries(withTreeId)).toEqual(recordedEntries);
+
+    setIdLength("7");
+    for (const expected of [withoutTreeId, patchOnly, digestOnly]) {
+      expect(await archivedEntries(expected)).toEqual(recordedEntries);
+    }
+    chmodSync(changedFile, 0o755);
+    for (const expected of [withTreeId, withoutTreeId, patchOnly]) {
+      await expect(archivedEntries(expected)).rejects.toThrow(/no longer match the recorded/);
+    }
+    writeFileSync(changedFile, "export const changed = 2;\n", "utf8");
+    for (const expected of [withTreeId, withoutTreeId, patchOnly, digestOnly]) {
+      await expect(archivedEntries(expected)).rejects.toMatchObject({ code: "CONFLICT" });
+    }
+  });
+
   it("keeps a worktree Git finished adding when only the command's output is lost", async () => {
     const { repoPath, head } = createSampleGitRepo(makeTempDir("rakazo-roots-"), "written-repo");
     const worktreePath = await withLostOutput("worktree", () =>

@@ -754,6 +754,7 @@ export async function prepareCleanCandidateArchiveEntries(input: {
   worktreePath: string;
   baseCommit: string;
   expectedTreeDigest?: string;
+  expectedTreeId?: string | null;
   expectedPatchText?: string;
   extraSecrets?: readonly string[];
 }): Promise<{
@@ -774,7 +775,12 @@ export async function prepareCleanCandidateArchiveEntries(input: {
         "Workspace drift detected; cannot run checks against a drifted working tree.",
       );
     }
-    if (input.expectedPatchText !== undefined && built.patchText !== input.expectedPatchText) {
+    if (
+      !matchesRecordedPatch(built, {
+        treeId: input.expectedTreeId,
+        patchText: input.expectedPatchText,
+      })
+    ) {
       throw new ClientError(
         "CONFLICT",
         "Workspace contents no longer match the recorded candidate export patch.",
@@ -827,6 +833,15 @@ export function matchesRecordedTree(
     current.treeDigest === recorded.treeDigest &&
     (recorded.treeId === null || current.treeId === recorded.treeId)
   );
+}
+
+/** Git display settings can reword an unchanged tree's patch, so a recorded tree ID decides. */
+export function matchesRecordedPatch(
+  current: { treeId: string; patchText: string },
+  recorded: { treeId?: string | null; patchText?: string },
+): boolean {
+  if (recorded.treeId) return current.treeId === recorded.treeId;
+  return recorded.patchText === undefined || current.patchText === recorded.patchText;
 }
 
 export function verifyLineFeedbackAnchor(input: {
