@@ -2,8 +2,9 @@ import type { DevDiffLine } from "@rakazo/contracts";
 import { parseDevDiffLines } from "@rakazo/contracts";
 
 export function diffHunks(patch: string): { header: string; lines: DevDiffLine[] }[] {
+  // With the m flag, ^ would also match after a carriage return inside a file's text.
   return patch
-    .split(/^(?=@@ )/m)
+    .split(/\n(?=@@ )/)
     .filter((chunk) => chunk.startsWith("@@ "))
     .map((chunk) => ({ header: chunk.split("\n", 1)[0]!, lines: parseDevDiffLines(chunk) }));
 }
