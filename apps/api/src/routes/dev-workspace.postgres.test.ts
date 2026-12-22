@@ -24,6 +24,7 @@ import {
   createWorkspaceCheckRecoveryHandler,
   GraphileJobPublisher,
   InMemoryJobQueue,
+  PiAgentRuntime,
   readThreadTurns,
   returnHelperOutcome,
   runDevTaskCheck,
@@ -59,6 +60,7 @@ import {
   searchHistory,
   withLease,
 } from "@rakazo/db";
+import { createLogger, createTestSink, getLogger, installLogger } from "@rakazo/logging";
 import { MarkdownMemoryStore } from "@rakazo/memory";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import type { RouterDeps } from "../router.js";
@@ -2014,6 +2016,182 @@ describePostgres(
         new Set(["asking", "working", "failed", "idle"]),
       );
     }, 180_000);
+
+    describe("a project that requires a skill for plans", () => {
+      type BotCall = [name: string, args: Record<string, unknown>];
+      const loadSkill: BotCall = ["skill_read", { name: "poteto-mode" }];
+      const loadPlaybook: BotCall = [
+        "skill_read",
+        { name: "poteto-mode", file: "playbooks/feature.md" },
+      ];
+      const plan: BotCall = [
+        "workspace_save_plan",
+        {
+          summary: "Label petabyte sizes",
+          steps: [{ id: "s1", title: "Edit the formatter" }],
+          write_scope: ["src/"],
+        },
+      ];
+
+      /** One streamed model response that makes these calls, or ends the turn without any. */
+      const modelResponse = (calls: BotCall[]) => {
+        const tool_calls = calls.map(([name, args], index) => ({
+          index,
+          id: randomUUID(),
+          type: "function",
+          function: { name, arguments: JSON.stringify(args) },
+        }));
+        const chunks = [
+          { delta: calls.length ? { tool_calls } : { content: "Done." }, finish_reason: null },
+          { delta: {}, finish_reason: calls.length ? "tool_calls" : "stop" },
+        ].map((choice) => JSON.stringify({ choices: [{ index: 0, ...choice }] }));
+        return new Response([...chunks, "[DONE]"].map((data) => `data: ${data}\n\n`).join(""), {
+          headers: { "content-type": "text/event-stream" },
+        });
+      };
+
+      async function seedSkillProject() {
+        const ctx = await seedTaskList();
+        const { ownerActor, client, project, taskRow, send } = ctx;
+        const skill = await runAsSystem("add the workflow skill", async () => {
+          // Members see their plugin skills only in an organization with a default Space.
+          await system.space.update({ where: { id: ctx.space.id }, data: { isDefault: true } });
+          return system.agentSkill.create({
+            data: {
+              spaceId: ownerActor.spaceId,
+              userId: ownerActor.userId,
+              name: "poteto-mode",
+              description: "How to plan a change",
+              content: "Route to the matching playbook.",
+              files: { "playbooks/feature.md": "Trace the change first." },
+              source: "plugin",
+            },
+          });
+        });
+        /** Runs the task's next turn in Pi with these model responses, and returns the calls' results. */
+        const turn = async (taskId: string, ...responses: BotCall[][]) => {
+          await send(taskId, "Plan this change.");
+          const run = await newestRun((await taskRow(taskId)).threadId);
+          const results: unknown[] = [];
+          const pi = new PiAgentRuntime({
+            modelFetch: async () => modelResponse(responses.shift() ?? []),
+          });
+          const executor = createRunExecutor({
+            prisma: db.prisma,
+            events,
+            runtime: {
+              describe: () => pi.describe(),
+              abort: (runId) => pi.abort(runId),
+              run: (request, context) =>
+                pi.run(
+                  {
+                    ...request,
+                    model: {
+                      provider: "openai-compatible",
+                      id: "fixture",
+                      baseUrl: "http://127.0.0.1:9/v1",
+                      allowPrivateEndpoint: true,
+                    },
+                    executeTool: async (...call) => {
+                      const result = await request.executeTool!(...call);
+                      results.push(result);
+                      return result;
+                    },
+                  },
+                  context,
+                ),
+            },
+            sandbox: {
+              describe: () => ({
+                id: "fake",
+                capabilities: { graphical: false, unavailable: true },
+              }),
+            } as never,
+            memory,
+            memoryProviders,
+            home: {} as never,
+            artifacts,
+            secrets: [],
+            secretStore,
+            jobs,
+            dataDir,
+            devWorkspace: { authorizedRoots: [rootsDir], stateDir },
+            deploymentModelConfigured: true,
+            deploymentLabs: ["projects"],
+          });
+          await runAsTenant(ownerActor, () => executor.continueRun(run.id, "test-worker"));
+          return results;
+        };
+        const requireSkill = (requiredSkill: string | null) =>
+          client.devWorkspace.projects.update({ projectId: project.id, requiredSkill });
+        return { ...ctx, skill, turn, requireSkill };
+      }
+
+      it("refuses a bot's plan until its model has read the skill in that turn, and never a person's", async () => {
+        const { client, createTask, project, requireSkill, savePlan, turn } =
+          await seedSkillProject();
+        const taskId = await createTask("Label petabyte sizes");
+        await requireSkill("poteto-mode");
+        await client.devWorkspace.projects.update({ projectId: project.id, name: "Renamed" });
+        expect(await savePlan(taskId)).toMatchObject({ version: 1, createdByActor: "user" });
+
+        await turn(taskId, [loadSkill]);
+        // The second plan was written in the response that loads the skill, before its text came back.
+        const results = await turn(taskId, [loadPlaybook], [plan], [loadSkill, plan], [plan]);
+        const refused = {
+          error: expect.stringMatching(
+            /Call skill_read with name "poteto-mode" and no file.*You can send the same plan\./,
+          ),
+        };
+        expect(results).toEqual([
+          expect.objectContaining({ content: "Trace the change first." }),
+          refused,
+          expect.objectContaining({ content: "Route to the matching playbook." }),
+          refused,
+          expect.objectContaining({ ok: true, planVersion: 2 }),
+        ]);
+      });
+
+      it("ends the turn with the person's way out when the bot can't load the skill", async () => {
+        const { client, createTask, requireSkill, skill, turn } = await seedSkillProject();
+        const taskId = await createTask("Label petabyte sizes");
+        await requireSkill("poteto-mode");
+        await runAsSystem("remove the skill", () =>
+          system.agentSkill.delete({ where: { id: skill.id } }),
+        );
+        const blocked = expect.stringMatching(
+          /Add it under Skills.*set "Required skill for plans" to None/,
+        );
+        const sink = createTestSink();
+        const logger = getLogger();
+        installLogger(createLogger({ service: "test", sinks: [sink] }));
+        try {
+          expect(await turn(taskId, [plan], [plan], [plan])).toEqual([
+            { error: blocked },
+            { error: blocked },
+            expect.objectContaining({
+              terminate: true,
+              content: [{ type: "text", text: blocked }],
+            }),
+          ]);
+        } finally {
+          installLogger(logger);
+        }
+        const { messages } = await client.threads.get({ devTaskId: taskId });
+        const shown = messages.flatMap(({ blocks }) => blocks).find(({ kind }) => kind === "steps");
+        expect(shown).toMatchObject({ steps: [{ count: 3, outcomes: { failed: 3 } }] });
+        const logged = sink.events.flatMap(
+          (event) => event["tool.refusal"] ?? event["tool.outcome"] ?? [],
+        );
+        expect(logged).toEqual(Array(3).fill(["dev_task_required_skill", "error"]).flat());
+
+        await expect(requireSkill("poteto-mode")).rejects.toThrow("You have no skill");
+        await requireSkill(null);
+        expect(await turn(taskId, [plan])).toEqual([
+          expect.objectContaining({ ok: true, planVersion: 1 }),
+        ]);
+      });
+    });
 
     it("retains a shared repository and the other member's task when a creator leaves", async () => {
       const { ownerActor, teammateActor, bot } = await seedSpaceAndBot();

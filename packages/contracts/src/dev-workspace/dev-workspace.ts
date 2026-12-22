@@ -129,6 +129,8 @@ export const DevProjectSchema = z.object({
   defaultBaseCommit: z.string(),
   checkCommands: z.array(ProjectCheckCommandSchema),
   preferences: z.array(ProjectPreferenceSchema),
+  /** The skill a bot must load in the turn that saves a plan. */
+  requiredSkill: z.string().nullable().default(null),
   taskCount: z.number().int().nonnegative().optional(),
   archivedAt: z.string().nullable(),
   createdAt: z.string(),

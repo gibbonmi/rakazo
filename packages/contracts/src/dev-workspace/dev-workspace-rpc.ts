@@ -46,6 +46,7 @@ export const devWorkspaceRpc = {
             name: z.string().trim().min(1).max(120).optional(),
             defaultBaseRef: z.string().trim().min(1).max(160).optional(),
             checkCommands: z.array(ProjectCheckCommandSchema).max(24).optional(),
+            requiredSkill: z.string().trim().min(1).max(120).nullable().optional(),
           }),
         )
         .output(DevProjectSchema),

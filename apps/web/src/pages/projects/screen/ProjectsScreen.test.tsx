@@ -154,6 +154,7 @@ beforeEach(() => {
   }));
 
   answer("bots/list", [sampleBot]);
+  answer("agentSkills/list", []);
   answer("models/credentials", sampleCredentials);
   answer("models/list", sampleCatalog);
   answer("spacePolicy/get", openSpacePolicy);
@@ -554,6 +555,29 @@ describe("The Projects frame", () => {
     await click("Save preference");
     expect(sentTo("devWorkspace/projects/promotePreference")).toEqual([
       { projectId: "proj-2", label: "Tests", value: "Add one per change" },
+    ]);
+  });
+
+  it("shows, changes and turns off the skill a repository requires for plans", async () => {
+    let project: DevProject = { ...sampleProject, requiredSkill: "removed-skill" };
+    answer("devWorkspace/projects/list", () => [project]);
+    answer("devWorkspace/projects/update", (input: Input) => {
+      project = { ...project, requiredSkill: input.requiredSkill as string | null };
+      return project;
+    });
+    answer("agentSkills/list", [{ id: "skill-1", name: "poteto-mode", source: "plugin" }]);
+    await open();
+    await click("Preferences", repository("sample-repo"));
+    const required = () => choice("Required skill for plans")?.textContent;
+
+    expect(required()).toBe("removed-skill");
+    await choose("Required skill for plans", "poteto-mode");
+    expect(required()).toBe("poteto-mode");
+    await choose("Required skill for plans", "None");
+    expect(required()).toBe("None");
+    expect(sentTo("devWorkspace/projects/update")).toEqual([
+      { projectId: "proj-1", requiredSkill: "poteto-mode" },
+      { projectId: "proj-1", requiredSkill: null },
     ]);
   });
 

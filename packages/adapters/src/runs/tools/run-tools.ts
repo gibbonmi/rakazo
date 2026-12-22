@@ -24,6 +24,7 @@ import {
 import {
   DEV_WORKSPACE_ALL_TOOL_NAMES,
   DEV_WORKSPACE_WRITE_TOOL_NAMES,
+  WORKSPACE_SAVE_PLAN_TOOL,
 } from "../../dev-workspace/dev-workspace.tool-definition.js";
 import { phoneAppUsage } from "../../devices/tools/phone-app-usage.js";
 import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
@@ -51,6 +52,7 @@ import { markReadOutsideContent } from "../assembly/run-context.js";
 import { noteComputerTaskStep } from "../lifecycle/run-progress.js";
 import { logToolRefusal } from "../turn/tool-completion-audit.js";
 import { locationInputRefusal, refusal, refusalCode } from "../turn/tool-refusal.js";
+import { refusePlanWithoutSkill } from "./run-required-skill.js";
 import { auditToolCall } from "./run-tool-audit.js";
 import type { ToolHandler } from "./run-tool-gate.js";
 import { gateToolCall } from "./run-tool-gate.js";
@@ -361,6 +363,10 @@ async function dispatchTool(
     return refuse(
       refusal("dev_task_tool_unavailable", `${name} is not available inside a development task.`),
     );
+  }
+  if (ctx.source.devTask && name === WORKSPACE_SAVE_PLAN_TOOL) {
+    const withoutSkill = await refusePlanWithoutSkill(ctx, ctx.source.devTask.taskId);
+    if (withoutSkill) return refuse(withoutSkill);
   }
   // Only offered tools reach the model, but a runtime can still emit any name, and a connector
   // tool named like a local one still runs the local handler.

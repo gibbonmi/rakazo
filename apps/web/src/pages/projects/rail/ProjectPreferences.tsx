@@ -7,11 +7,15 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  Field,
+  FieldLabel,
   FormActions,
   Input,
+  OptionSelect,
 } from "@rakazo/ui-web";
+import { useQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useSave, useSpaceQueries } from "../../../lib/query/query";
 
 export function ProjectPreferences({
@@ -25,6 +29,21 @@ export function ProjectPreferences({
   const queries = useSpaceQueries();
   const [preferenceName, setPreferenceName] = useState("");
   const [preferenceRule, setPreferenceRule] = useState("");
+  const requiredSkillId = useId();
+  const skills = useQuery(queries.agentSkills.list.queryOptions()).data ?? [];
+  // Another member's skill, or one since removed, still shows as what the project requires.
+  const skillNames = new Set([
+    "",
+    project.requiredSkill ?? "",
+    ...skills.map((skill) => skill.name),
+  ]);
+
+  const requireSkill = useSave({
+    save: (input: { projectId: string; requiredSkill: string | null }, client) =>
+      client.devWorkspace.projects.update(input),
+    stale: [queries.devWorkspace.projects.list.key(), queries.devWorkspace.tasks.get.key()],
+    failed: t`Could not change the required skill`,
+  });
 
   const promotePreference = useSave({
     save: async (input: { projectId: string; label: string; value: string }, client) => {
@@ -46,13 +65,28 @@ export function ProjectPreferences({
 
   return (
     <Dialog open onOpenChange={(open) => (open ? null : onClose())}>
-      <DialogContent className="max-h-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] pointer-fine:max-h-[calc(100%-5rem)]">
+      <DialogContent className="max-h-[calc(100%-2rem)] grid-rows-[auto_auto_minmax(0,1fr)_auto] pointer-fine:max-h-[calc(100%-5rem)]">
         <DialogHeader>
           <DialogTitle>
             <Trans>Preferences</Trans>
           </DialogTitle>
           <DialogDescription className="font-mono">{project.name}</DialogDescription>
         </DialogHeader>
+        <Field orientation="horizontal">
+          <FieldLabel htmlFor={requiredSkillId}>
+            <Trans>Required skill for plans</Trans>
+          </FieldLabel>
+          <OptionSelect
+            id={requiredSkillId}
+            className="w-44"
+            value={project.requiredSkill ?? ""}
+            disabled={requireSkill.pending}
+            options={[...skillNames].map((name) => ({ value: name, label: name || t`None` }))}
+            onValueChange={(name) =>
+              requireSkill.run({ projectId: project.id, requiredSkill: name || null })
+            }
+          />
+        </Field>
         <ul className="min-h-0 space-y-4 overflow-y-auto empty:hidden">
           {project.preferences.map((preference) => (
             <li key={preference.id} className="flex items-start justify-between gap-2 text-body-sm">

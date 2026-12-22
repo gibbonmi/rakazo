@@ -16,6 +16,12 @@ Look for `devWorkspace` in the [RPC contract](../../packages/contracts/src/dev-w
   and [checks](../../packages/adapters/src/dev-workspace/workspace-checks-service.ts)
   use the same [grant policy](../../packages/adapters/src/dev-workspace/workspace-plan-grants.ts)
   with distinct operations.
+- **Required skill.** Before a bot's plan is saved,
+  [`refusePlanWithoutSkill`](../../packages/adapters/src/runs/tools/run-required-skill.ts) compares the
+  project's `requiredSkill` with the skills its own turn loaded. Those names travel in the turn
+  checkpoint, beside the messages that hold the skill's text. A plan saved on the page skips this.
+  A load counts once the runtime says the model may have read it (`onToolResultsRead`). Pi says so
+  as each response starts. An agent CLI hides its responses, so there it is as each call arrives.
 - **Candidate history.** Approved edits and drift capture both
   [publish a snapshot](../../packages/adapters/src/dev-workspace/workspace-candidates.ts).
   Drift capture publishes nothing when the files already match the task's current change.

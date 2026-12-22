@@ -186,17 +186,22 @@ it("reports a pinned turn whose pending tool is offline as unavailable, not inco
   expect(restoreTurnCheckpointEffects(fixture(), checkpoint("desktop_run"), model)).toBeUndefined();
 });
 
-it("keeps this routine's staged decisions when the run resumes", async () => {
+it("keeps this routine's staged decisions and loaded skills when the run resumes", async () => {
   const routineItems = { routineId: "routine", spaceId: "space", botId: "bot", userId: "user" };
   const paused = Object.assign(fixture([tool("browser_act")]), { deps: {}, run: {} });
   paused.tools.routineItems = routineItems;
   paused.state.routineItemNotes = [{ key: "feed/123", decision: "skipped" }];
+  paused.state.loadedSkills = new Map([
+    ["poteto-mode", true],
+    ["not-read-yet", false],
+  ]);
   await saveTurnCheckpoint(paused, checkpoint("browser_act"));
 
   const resumed = fixture([tool("browser_act")]);
   resumed.tools.routineItems = routineItems;
   expect(restoreTurnCheckpointEffects(resumed, saved.blob, model)).toBe(saved.blob);
   expect(resumed.state.routineItemNotes).toEqual(paused.state.routineItemNotes);
+  expect(resumed.state.loadedSkills).toEqual(paused.state.loadedSkills);
 });
 
 it("drops a checkpoint that used item tracking once item tracking is turned off", async () => {

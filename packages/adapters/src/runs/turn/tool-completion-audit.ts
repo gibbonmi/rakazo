@@ -106,14 +106,6 @@ export function toolCompletionAuditPayload(
   return payload;
 }
 
-/** A call turned away with `refusal(...)`, either directly or inside a runtime result's details. */
-function isRefusedResult(result: unknown): boolean {
-  return (
-    refusalCode(result) !== undefined ||
-    refusalCode((result as { details?: unknown } | null)?.details) !== undefined
-  );
-}
-
 export async function appendToolCompletionAudit(
   deps: { events: Pick<ThreadEvents, "append"> },
   target: { spaceId: string; threadId: string; botId: string; runId: string },
@@ -127,7 +119,7 @@ export async function appendToolCompletionAudit(
   const toolError =
     payload.outcome === "error" &&
     !refused &&
-    !isRefusedResult(completion.result) &&
+    refusalCode(completion.result) === undefined &&
     !SECRET_TOOL.test(completion.name)
       ? typeof payload.error === "string"
         ? payload.error

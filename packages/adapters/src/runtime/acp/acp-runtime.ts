@@ -267,6 +267,9 @@ async function runAcpTurn(
     // or pause the turn.
     let toolsDone: Promise<unknown> = Promise.resolve();
     const callTool = (name: string, args: Record<string, unknown>): Promise<CallToolResult> => {
+      // Said as the call arrives, not as it runs: the model wrote it without the results of the
+      // calls still ahead of it.
+      request.onToolResultsRead?.();
       const call = toolsDone.then(() => runTool(name, args));
       toolsDone = call;
       return call;

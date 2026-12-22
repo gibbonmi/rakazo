@@ -290,6 +290,11 @@ export interface AgentRunRequest {
    * exact names. Results include unavailable sources. Only shown hits mark outside content as read.
    */
   searchTools?: (request: ToolSearchRequest) => Promise<ToolSearchResult>;
+  /**
+   * The model may now have read every tool result returned so far. Called as each response starts,
+   * or, by a runtime that can't see where a response starts, as each call arrives.
+   */
+  onToolResultsRead?: () => void;
   /** Called after a tool returns; implementations must not persist raw result contents. */
   onToolCompleted?: (completion: AgentToolCompletion) => Promise<void> | void;
   /**
