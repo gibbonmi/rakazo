@@ -173,7 +173,13 @@ Rakazo 通过编排工具和输入 schema、显式 operate 授权，以及匹配
 
 第 1 步的地址经过 T3 Connect，是公网 HTTPS。直接私有地址（例如 Tailscale）需要在 API 和 worker 上设置 `MCP_ALLOW_PRIVATE_ENDPOINT=true`。该设置是部署级的：会让每个用户的 MCP 服务器都能访问私有地址。
 
-带仓库启动时，会在未归档且 Git remote 匹配的 T3 Code 项目中，从该项目当前 checkout 分支出一个新 worktree；没有匹配项目的仓库会被拒绝。不带仓库启动使用 scratch folder。智能体使用 T3 Code 默认模型；未设置时使用第一个可运行提供商的模型。不支持图片。Rakazo 只在智能体运行结束后发送 follow-up；它会排在 T3 Code 自身启动的回合之后。取消只停止智能体当前运行，或移除尚未开始的 follow-up。当智能体运行结束后另一个运行立即开始（例如 T3 Code 自行继续），卡片会跟踪那个运行。连接访问级别允许时，T3 Code 持有而不启动的 follow-up（如 worktree 设置停止或失败、提供商失败或在 T3 Code 中 **Stop** 后）会在约一分钟后把卡片标记为失败，并从 T3 Code 队列移除。缺少 Rakazo 所用工具的 T3 Code 版本会让卡片失败。
+带仓库启动时，会在未归档且 Git remote 匹配的 T3 Code 项目中，从该项目当前 checkout 分支出一个新 worktree；没有匹配项目的仓库会被拒绝。不带仓库启动使用 scratch folder。智能体使用 T3 Code 默认模型；未设置时使用第一个可运行提供商的模型。不支持图片。缺少 Rakazo 所用工具的 T3 Code 版本会让卡片失败。
+
+Rakazo 只在智能体运行结束后发送 follow-up；它会排在 T3 Code 自身启动的回合之后。T3 Code 持有而不启动的 follow-up（如 worktree 设置停止或失败、提供商失败或在 T3 Code 中 **Stop** 后）会在约一分钟后把卡片标记为失败，并在连接访问级别允许时从 T3 Code 队列移除。
+
+当智能体运行结束后另一个运行立即开始，无论是 T3 Code 自行继续，还是有人在该会话中发送了消息，卡片都会跟踪那个运行。取消会请求 T3 Code 停止卡片跟踪的运行；如果该运行尚未开始，则请求将其移出队列。follow-up 尚未确认时，取消针对的是会话中最新的运行。这些请求都可能失败，取决于连接的访问级别，以及该运行是否已经开始或结束。
+
+请在单独的 T3 Code 会话中发送你自己的消息。卡片无法区分你的运行和智能体的运行。它可能显示你的运行状态，取消也可能针对你的运行或你排队的消息。如果卡片跟踪的是你的消息，而 T3 Code 正持有该消息，即使没有人取消，Rakazo 的后台 worker 也会尝试移除它。清空聊天、删除或归档机器人，可能产生与取消相同的效果。执行上述任一操作前，请先在 T3 Code 中打开智能体的会话。如果其中有并非由 Rakazo 发送的消息正在运行或排队，请等消息作者同意后再继续。
 
 工具包括 `cloud_agent_launch`、`cloud_agent_status`、`cloud_agent_reply` 和 `cloud_agent_cancel`。三个变更操作都遵守现有操作审批规则和 auto-review 策略。与其他有后果的工具一样，空规则集和禁用 auto-review 默认允许执行。
 
@@ -183,7 +189,11 @@ Launch 接受 prompt、可选仓库、图片和 `openPr`。有意不支持原始
 
 数据库独立于聊天卡片保存所有权和待处理操作。worker 和 reconciler 会恢复队列失败和被中断的启动。Cursor 创建使用稳定 client agent ID，因此重试已接受的创建不会创建另一个远程智能体。T3 Code 启动同样使用稳定 request key，除非服务器在运行中被重新连接。
 
-每个 follow-up 跟踪自己的远程运行。当 follow-up 响应丢失时，worker 会观察最新运行，而不是重发 prompt。在能区分新运行前，状态保持 pending，不会把旧运行误报为完成 follow-up。取消同样保持 pending，直到远程状态确认。如果请求结果长期未知，请在提供商网站上检查智能体。
+Rakazo 会尝试把每个 follow-up 与它自己的远程运行对应起来，但无法保证。当 follow-up 响应丢失时，后台 worker 会查找新运行；如果约五分钟后仍未看到，可能会再次发送 prompt。在新运行出现前，follow-up 保持 pending，聊天卡片可能仍显示旧运行的状态。取消同样保持 pending，直到远程状态确认；但如果尚未确认的 follow-up 在约五分钟后仍没有对应的新运行，worker 可能会在未经远程确认的情况下将其记录为已取消。如果请求结果长期未知，请在提供商网站上检查智能体。
+
+`cloud_agent_status` 工具只读取 worker 上次保存的状态。它不会联系提供商，也不会把 pending 的 follow-up 报告为已完成。
+
+使用 T3 Code 时，新运行不一定是该 follow-up。T3 Code 持有的 follow-up 不算新运行，因此会话中可能出现两份相同的 follow-up。其他人启动的运行则算新运行，因此卡片可能跟踪那个运行，而 follow-up 在无人跟踪的情况下运行，或从未发送。请在 T3 Code 中打开该会话，查看实际收到的内容。
 
 清空聊天、删除或归档机器人，或移除拥有者的 Space 成员身份，会在下一次对账时取消待处理远程工作。清空聊天不会删除所有权，也不会重建被移除的卡片。终态通知会在持久记录中去重。
 
