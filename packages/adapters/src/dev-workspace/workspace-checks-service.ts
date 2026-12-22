@@ -12,7 +12,7 @@ import {
   DEFAULT_CHECK_TIMEOUT_MS,
   runNamedProjectCheck,
 } from "./workspace-checks.js";
-import { captureWorkspaceSnapshot } from "./workspace-git.js";
+import { captureWorkspaceSnapshot, matchesRecordedPatch } from "./workspace-git.js";
 import { resolveApprovedPlanOperation } from "./workspace-plan-grants.js";
 import {
   resolveAuthorizedRepository,
@@ -257,7 +257,7 @@ export async function runDevTaskCheck(
     });
     if (
       liveSnapshot.treeDigest !== candidate.treeDigest ||
-      liveSnapshot.patchText !== candidate.patchText
+      !matchesRecordedPatch(liveSnapshot, candidate)
     ) {
       await deps.prisma.$transaction(async (tx) => {
         await assertLeaseHeld(tx, lease);
@@ -317,6 +317,7 @@ export async function runDevTaskCheck(
         baseCommit: task.baseCommit,
         patchText: candidate.patchText,
         expectedTreeDigest: candidate.treeDigest,
+        expectedTreeId: candidate.treeId,
         checkCommand,
         checkRunnerImage: deps.config.checkRunnerImage,
         timeoutMs: deps.config.checkTimeoutMs,
@@ -352,7 +353,7 @@ export async function runDevTaskCheck(
     });
     const driftedDuringCheck =
       postSnapshot.treeDigest !== candidate.treeDigest ||
-      postSnapshot.patchText !== candidate.patchText;
+      !matchesRecordedPatch(postSnapshot, candidate);
 
     const settled = await settleCheckOutcome(deps, lease, {
       taskId: task.id,

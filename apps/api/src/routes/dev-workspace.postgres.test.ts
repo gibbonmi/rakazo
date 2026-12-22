@@ -862,6 +862,45 @@ describePostgres(
       expect(sent).toEqual([["projects", "drifted"]]);
     });
 
+    it("checks an unchanged task after a Git display setting rewords its diff", async () => {
+      const { repoPath } = createTempRepo(rootTmp, "display-setting");
+      const image = hasLocalDockerImage(LOCAL_CHECK_IMAGE) ? LOCAL_CHECK_IMAGE : undefined;
+      const { taskId, candidate, check, recordCheck, expectPhase } = await seedChangedTask({
+        workspaceRoots: [repoPath],
+        workspaceCheckImage: image,
+      });
+      execFileSync("git", ["config", "core.abbrev", "12"], { cwd: repoPath, env: gitEnv });
+      if (image) {
+        expect((await check(taskId, candidate.id, "test")).status).toBe("passed");
+      } else {
+        await recordCheck(taskId, candidate.id, "test", "passed");
+      }
+      expect((await check(taskId, candidate.id)).status).toBe("passed");
+      await expectPhase(taskId, "verified");
+    });
+
+    it("finds a new file mode during and before a check, with or without a recorded tree ID", async () => {
+      for (const savedByOlderRelease of [false, true]) {
+        const { taskId, candidate, check, taskRow } = await seedChangedTask();
+        if (savedByOlderRelease) {
+          await runAsSystem("drop the tree ID, which older releases did not record", () =>
+            system.devTaskCandidate.update({ where: { id: candidate.id }, data: { treeId: null } }),
+          );
+        }
+        const changedFile = path.join((await taskRow(taskId)).workspacePath!, "src/formatter.mjs");
+        const changes = vi
+          .spyOn(events, "publishSpaceChange")
+          .mockImplementationOnce(async () => chmodSync(changedFile, 0o755));
+        try {
+          expect((await check(taskId, candidate.id)).status).toBe("passed");
+        } finally {
+          changes.mockRestore();
+        }
+        expect((await taskRow(taskId)).status).toBe("drifted");
+        await expect(check(taskId, candidate.id)).rejects.toThrow(/drift/i);
+      }
+    });
+
     it("tells task lists when reading a task first finds it drifted, and not again", async () => {
       const { taskId, client, editOnDisk, signalsDuring } = await seedChangedTask();
       await editOnDisk(taskId);
