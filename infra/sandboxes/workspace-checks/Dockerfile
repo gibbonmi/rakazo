@@ -1,4 +1,6 @@
-FROM rakazo/computer:local
+# BuildKit finds name:tag@digest in the local store but asks the registry for name@digest.
+ARG COMPUTER_DIGEST
+FROM rakazo/computer:local@${COMPUTER_DIGEST}
 
 USER root
 
