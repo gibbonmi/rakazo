@@ -1,3 +1,4 @@
+import type { ExecFileException } from "node:child_process";
 import { execFile } from "node:child_process";
 import type { Stats } from "node:fs";
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
@@ -133,6 +134,8 @@ const SAFE_GIT_CONFIG_ARGS: readonly string[] = [
   "diff.noprefix=false",
   "-c",
   "diff.mnemonicPrefix=false",
+  "-c",
+  "diff.suppressBlankEmpty=false",
   "-c",
   "diff.external=",
   "-c",
@@ -638,19 +641,46 @@ export async function resolveSavedProjectCheckAtCommit(
   return trustedCheck!;
 }
 
+/** Access was neither confirmed nor refused, so the caller fails without withdrawing an approval. */
+export class RepositoryInspectionTimeoutError extends ClientError {
+  constructor(repositoryKey: string) {
+    super(
+      "SERVICE_UNAVAILABLE",
+      `Git did not answer in time for repository "${repositoryKey}". Try again.`,
+    );
+  }
+}
+
+/**
+ * `killed` alone means Node tried to stop Git, which may already have exited with its own code.
+ * `SIGTERM` alone means another process stopped Git. Only both together are a timeout.
+ */
+function isGitTimeout(error: unknown): boolean {
+  const { killed, signal } = error as ExecFileException;
+  return killed === true && signal === "SIGTERM";
+}
+
 async function inspectGitRepository(
   repositoryKey: string,
   repoPath: string,
   signal?: AbortSignal,
-): Promise<AuthorizedRepository | null> {
+): Promise<AuthorizedRepository | "timed-out" | null> {
   try {
     const env = safeGitEnv();
     signal?.throwIfAborted();
-    const { stdout: headCommitRaw } = await execFileAsync(
-      "git",
-      safeGitArgs(repoPath, ["rev-parse", "HEAD"]),
-      { env, timeout: 5_000, signal },
-    );
+    const headLookup = execFileAsync("git", safeGitArgs(repoPath, ["rev-parse", "HEAD"]), {
+      env,
+      timeout: 5_000,
+      signal,
+    });
+    const { stdout: headCommitRaw } = await headLookup;
+    // If Node stalls past the timeout, it drops output it has not read, even when Git exited 0.
+    // `killed` stays false if Node had already collected that exit, so check the stream too.
+    // A reply read to its end is judged below, so an empty or invalid one is still a refusal.
+    if (headLookup.child.killed || headLookup.child.stdout?.readableAborted) {
+      signal?.throwIfAborted();
+      return "timed-out";
+    }
     const headCommit = headCommitRaw.trim();
     if (!/^[0-9a-f]{40}$/i.test(headCommit)) return null;
     let defaultBaseRef = "HEAD";
@@ -674,17 +704,16 @@ async function inspectGitRepository(
       defaultBaseCommit: headCommit,
       detectedChecks,
     };
-  } catch {
+  } catch (error) {
     if (signal?.aborted) throw signal.reason;
-    return null;
+    return isGitTimeout(error) ? "timed-out" : null;
   }
 }
 
-export async function listAuthorizedRepositories(
+function listWorkspaceCheckouts(
   roots: readonly WorkspaceRoot[],
-  options: { signal?: AbortSignal } = {},
-): Promise<Array<AuthorizedRepository & { canonicalPath: string }>> {
-  const results: Array<AuthorizedRepository & { canonicalPath: string }> = [];
+): Array<{ repositoryKey: string; canonicalPath: string }> {
+  const checkouts: Array<{ repositoryKey: string; canonicalPath: string }> = [];
   const seenPaths = new Set<string>();
   const usedKeys = new Set<string>();
 
@@ -711,9 +740,8 @@ export async function listAuthorizedRepositories(
     if (isCheckout) {
       if (!seenPaths.has(canonicalRoot)) {
         seenPaths.add(canonicalRoot);
-        const key = makeUniqueKey(path.basename(canonicalRoot));
-        const inspected = await inspectGitRepository(key, canonicalRoot, options.signal);
-        if (inspected) results.push({ ...inspected, canonicalPath: canonicalRoot });
+        const repositoryKey = makeUniqueKey(path.basename(canonicalRoot));
+        checkouts.push({ repositoryKey, canonicalPath: canonicalRoot });
       }
       continue;
     }
@@ -732,10 +760,21 @@ export async function listAuthorizedRepositories(
       if (!canonicalChild.startsWith(`${canonicalRoot}${path.sep}`)) continue;
       if (!isGitRepositoryDir(canonicalChild) || seenPaths.has(canonicalChild)) continue;
       seenPaths.add(canonicalChild);
-      const key = makeUniqueKey(`${path.basename(canonicalRoot)}/${entry}`);
-      const inspected = await inspectGitRepository(key, canonicalChild, options.signal);
-      if (inspected) results.push({ ...inspected, canonicalPath: canonicalChild });
+      const repositoryKey = makeUniqueKey(`${path.basename(canonicalRoot)}/${entry}`);
+      checkouts.push({ repositoryKey, canonicalPath: canonicalChild });
     }
+  }
+  return checkouts;
+}
+
+export async function listAuthorizedRepositories(
+  roots: readonly WorkspaceRoot[],
+  options: { signal?: AbortSignal } = {},
+): Promise<Array<AuthorizedRepository & { canonicalPath: string }>> {
+  const results: Array<AuthorizedRepository & { canonicalPath: string }> = [];
+  for (const { repositoryKey, canonicalPath } of listWorkspaceCheckouts(roots)) {
+    const inspected = await inspectGitRepository(repositoryKey, canonicalPath, options.signal);
+    if (inspected && inspected !== "timed-out") results.push({ ...inspected, canonicalPath });
   }
   return results;
 }
@@ -743,21 +782,32 @@ export async function listAuthorizedRepositories(
 export async function resolveAuthorizedRepository(
   roots: readonly WorkspaceRoot[],
   repositoryKey: string,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; savedPath?: string } = {},
 ): Promise<AuthorizedRepository & { canonicalPath: string }> {
   const trimmedKey = repositoryKey.trim();
   if (!trimmedKey || trimmedKey.includes("..") || path.isAbsolute(trimmedKey)) {
     throw new ClientError("FORBIDDEN", "Repository key is not authorized.");
   }
-  const authorized = await listAuthorizedRepositories(roots, options);
-  const match = authorized.find((repo) => repo.repositoryKey === trimmedKey);
-  if (!match) {
+  const checkout = listWorkspaceCheckouts(roots).find(
+    (candidate) => candidate.repositoryKey === trimmedKey,
+  );
+  // Compare paths before asking Git, so a timeout cannot hide that the key names another checkout.
+  if (checkout && options.savedPath !== undefined && checkout.canonicalPath !== options.savedPath) {
+    throw new ClientError(
+      "FORBIDDEN",
+      `Repository "${trimmedKey}" no longer resolves to its authorized path.`,
+    );
+  }
+  const inspected =
+    checkout && (await inspectGitRepository(trimmedKey, checkout.canonicalPath, options.signal));
+  if (inspected === "timed-out") throw new RepositoryInspectionTimeoutError(trimmedKey);
+  if (!checkout || !inspected) {
     throw new ClientError(
       "FORBIDDEN",
       `Repository "${trimmedKey}" is not in the server's authorized workspace roots.`,
     );
   }
-  return match;
+  return { ...inspected, canonicalPath: checkout.canonicalPath };
 }
 
 /** A saved project's repository, refused when its key now names a different checkout. */
@@ -766,12 +816,8 @@ export async function resolveProjectRepository(
   project: { repositoryKey: string; repositoryPath: string },
   options: { signal?: AbortSignal } = {},
 ): Promise<AuthorizedRepository & { canonicalPath: string }> {
-  const repo = await resolveAuthorizedRepository(roots, project.repositoryKey, options);
-  if (repo.canonicalPath !== project.repositoryPath) {
-    throw new ClientError(
-      "FORBIDDEN",
-      `Repository "${project.repositoryKey}" no longer resolves to its authorized path.`,
-    );
-  }
-  return repo;
+  return resolveAuthorizedRepository(roots, project.repositoryKey, {
+    ...options,
+    savedPath: project.repositoryPath,
+  });
 }

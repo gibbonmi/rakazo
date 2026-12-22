@@ -3,7 +3,20 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
 image=${1:-rakazo/projects-checks:local}
-docker image inspect rakazo/computer:local >/dev/null
+
+refuse() {
+  echo "$1 Run pnpm sandbox:build in this checkout, then retry." >&2
+  exit 1
+}
+
+computer_digest=$(cat .computer-image-digest) || refuse "No recorded digest for rakazo/computer:local."
+[[ $computer_digest =~ ^sha256:[0-9a-f]{64}$ ]] || refuse ".computer-image-digest is not an image digest."
+docker image inspect rakazo/computer:local >/dev/null || refuse "Cannot read rakazo/computer:local."
+local_digest=$(docker image inspect --format '{{.Descriptor.Digest}}' rakazo/computer:local) ||
+  refuse "Docker reports no digest for local images. Use Docker Engine and CLI 28 or later (API 1.48) with the containerd image store turned on."
+[[ $local_digest == "$computer_digest" ]] ||
+  refuse "rakazo/computer:local is $local_digest, but this checkout built $computer_digest."
+
 context=$(mktemp -d)
 trap 'rm -rf "$context"' EXIT
 bin="$context/usr-local/bin"
@@ -37,6 +50,7 @@ esac
 chmod -R a+rX "$context/usr-local"
 
 docker build --pull=false --network=none -t "$image" \
+  --build-arg "COMPUTER_DIGEST=$computer_digest" \
   --build-arg "NODE_VERSION=$(node -v)" \
   --build-arg "PNPM_VERSION=$(node -p 'require("./package.json").packageManager.split("@")[1]')" \
   --build-arg "BIOME_VERSION=$(node -p 'require("./package.json").devDependencies["@biomejs/biome"]')" \

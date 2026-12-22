@@ -18,6 +18,7 @@ export type RailTask = {
   turn: RowTurn;
   phase: TaskPhase | undefined;
   bot: Pick<DevTaskSummary["bot"], "id" | "name">;
+  answered: boolean;
   stats: { additions: number; deletions: number } | null;
   checks: "passed" | "failed" | null;
   accepted: RailAcceptedState | null;
@@ -48,6 +49,7 @@ function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask
     title: summary.title,
     phase,
     bot: summary.bot,
+    answered: phase === "new" && summary.hasAnswer === true,
     turn: phase ? TASK_PHASE_TURN[phase] : "unknown",
     stats: files
       ? {

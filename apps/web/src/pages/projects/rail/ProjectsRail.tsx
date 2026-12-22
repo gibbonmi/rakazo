@@ -34,7 +34,7 @@ function TaskRow({
           selected ? "bg-sidebar-accent text-sidebar-accent-foreground" : "hover:bg-accent",
         )}
       >
-        <TurnMark turn={task.turn} />
+        {task.answered ? <span className="size-4 shrink-0" /> : <TurnMark turn={task.turn} />}
         <span className="min-w-0 flex-1 py-1">
           <span className="block truncate" title={task.title}>
             {task.title}
@@ -48,6 +48,11 @@ function TaskRow({
             </span>
           ) : null}
         </span>
+        {task.answered && !subtitle ? (
+          <span className="shrink-0 text-caption text-muted-foreground">
+            <Trans>Answered</Trans>
+          </span>
+        ) : null}
         {task.stats ? <LineCounts {...task.stats} /> : null}
         {task.accepted ? (
           <GitBranch
@@ -113,6 +118,9 @@ function SetupCard({ line }: { line: Exclude<SetupLine, { kind: "eligibility" }>
   );
 }
 
+/** An answer is worth reading but asks nothing, so it stays out of "Needs you". */
+type RailGroup = RowTurn | "answered";
+
 function TaskList({
   tasks,
   selectedTaskId,
@@ -126,21 +134,28 @@ function TaskList({
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const filter = query.trim().toLowerCase();
-  const rowsByTurn: Record<RowTurn, RailTask[]> = { you: [], agent: [], unknown: [], closed: [] };
+  const rowsByGroup: Record<RailGroup, RailTask[]> = {
+    you: [],
+    agent: [],
+    answered: [],
+    unknown: [],
+    closed: [],
+  };
   let hidden = 0;
   for (const task of tasks) {
+    const group = task.answered ? "answered" : task.turn;
     if (
       !filter ||
       task.title.toLowerCase().includes(filter) ||
       task.bot.name.toLowerCase().includes(filter)
     ) {
-      rowsByTurn[task.turn].push(task);
-    } else if (task.turn === "you") {
+      rowsByGroup[group].push(task);
+    } else if (group === "you") {
       hidden++;
     }
   }
   const bots = new Set(
-    rowsByTurn.agent.filter((task) => task.phase !== "checking").map((task) => task.bot.id),
+    rowsByGroup.agent.filter((task) => task.phase !== "checking").map((task) => task.bot.id),
   ).size;
   const phases: Record<TaskPhase, string> = {
     new: t`New`,
@@ -160,12 +175,15 @@ function TaskList({
     drifted: t`Workspace changed`,
     archived: t`Archived`,
   };
-  const labels: Record<RowTurn, string> = {
+  const labels: Record<RailGroup, string> = {
     you: t`Needs you`,
     agent: t`In progress`,
+    answered: t`Answered`,
     unknown: t`Status unavailable`,
     closed: t`Closed`,
   };
+  const statusOf = (task: RailTask) =>
+    task.answered ? labels.answered : task.phase ? phases[task.phase] : labels.unknown;
   const grouped = tasks.length > 1 || query !== "";
   return (
     <>
@@ -194,20 +212,20 @@ function TaskList({
           )}
         </div>
       )}
-      {Object.values(rowsByTurn).every((rows) => rows.length === 0) && (
+      {Object.values(rowsByGroup).every((rows) => rows.length === 0) && (
         <p className="p-2 text-body-sm text-muted-foreground">
           <Trans>No matching tasks</Trans>
         </p>
       )}
-      {(["you", "agent", "unknown", "closed"] as const).map((turn) => {
-        const rows = rowsByTurn[turn];
+      {(["you", "agent", "answered", "unknown", "closed"] as const).map((group) => {
+        const rows = rowsByGroup[group];
         if (!rows.length) return null;
         return (
-          <div key={turn}>
+          <div key={group}>
             {grouped && (
               <SectionHeading variant="label" className="flex items-center gap-1.5 px-2 pt-2 pb-1">
-                {labels[turn]} <span>{rows.length}</span>
-                {turn === "agent" && bots > 0 && (
+                {labels[group]} <span>{rows.length}</span>
+                {group === "agent" && bots > 0 && (
                   <span className="ms-auto">{t`${plural(bots, { one: "# bot", other: "# bots" })}`}</span>
                 )}
               </SectionHeading>
@@ -217,9 +235,7 @@ function TaskList({
                 <TaskRow
                   key={task.id}
                   task={task}
-                  subtitle={
-                    grouped ? (task.phase ? phases[task.phase] : labels.unknown) : undefined
-                  }
+                  subtitle={grouped ? statusOf(task) : undefined}
                   selected={task.id === selectedTaskId}
                   onSelect={() => onSelect(task.id)}
                 />

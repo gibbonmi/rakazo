@@ -1,3 +1,4 @@
+import type { PromiseWithChild } from "node:child_process";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
@@ -19,7 +20,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import type { DevCandidateFile, DevFeedbackSide } from "@rakazo/contracts";
 import { parseDevDiffLines } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
@@ -99,6 +100,18 @@ function writeRegularFileBytesNoFollow(
   }
 }
 
+/**
+ * If this process stalls past the timeout, Node drops the output it has not read yet, but still
+ * reports success when Git had already exited 0. `child.killed` can stay false in that case.
+ */
+async function withCompleteOutput<T>(running: PromiseWithChild<T>): Promise<T> {
+  const result = await running;
+  if (running.child.stdout?.readableAborted) {
+    throw new Error("Git timed out before Rakazo read all of its output.");
+  }
+  return result;
+}
+
 export async function gitEnvWithoutConfigHooks(
   repoOrWorktreePath: string,
   extraEnv: Record<string, string> | undefined,
@@ -108,11 +121,13 @@ export async function gitEnvWithoutConfigHooks(
   const env = safeGitEnv(extraEnv);
   const pattern = "^hook\\..*\\.(command|event)$";
   signal?.throwIfAborted();
-  const listed = await execFileAsync(
-    "git",
-    safeGitArgs(repoOrWorktreePath, ["config", "-z", "--name-only", "--get-regexp", pattern]),
-    // Under C.UTF-8, glibc's regex engine skips non-UTF-8 bytes in `.`, hiding Latin-1 hook names.
-    { env: { ...env, LC_ALL: "C", LANG: "C" }, timeout, signal, encoding: "buffer" },
+  const listed = await withCompleteOutput(
+    execFileAsync(
+      "git",
+      safeGitArgs(repoOrWorktreePath, ["config", "-z", "--name-only", "--get-regexp", pattern]),
+      // Under C.UTF-8, glibc's regex engine skips non-UTF-8 bytes in `.`, hiding Latin-1 hook names.
+      { env: { ...env, LC_ALL: "C", LANG: "C" }, timeout, signal, encoding: "buffer" },
+    ),
   ).catch((error: { code?: unknown }) => {
     if (error.code === 1) return { stdout: Buffer.alloc(0) }; // Nothing matched.
     throw error;
@@ -147,6 +162,8 @@ export async function execGit(
     extraEnv?: Record<string, string>;
     literalPathspecs?: boolean;
     signal?: AbortSignal;
+    /** Set when the output is the answer. A write that exited 0 is done even if output was lost. */
+    requireCompleteOutput?: boolean;
   } = {},
 ): Promise<{ stdout: string; stderr: string }> {
   const { signal } = options;
@@ -154,11 +171,14 @@ export async function execGit(
   const env = await gitEnvWithoutConfigHooks(repoOrWorktreePath, options.extraEnv, timeout, signal);
   // Node would still start the child for a signal that has already aborted, and only then kill it.
   signal?.throwIfAborted();
-  const { stdout, stderr } = await execFileAsync(
+  const running = execFileAsync(
     "git",
     safeGitArgs(repoOrWorktreePath, args, { literalPathspecs: options.literalPathspecs }),
     { env, timeout, maxBuffer: 8 * 1024 * 1024, signal },
   );
+  const { stdout, stderr } = await (options.requireCompleteOutput
+    ? withCompleteOutput(running)
+    : running);
   return { stdout, stderr };
 }
 
@@ -572,18 +592,45 @@ export async function applyWorkspaceFileEdit(input: {
   return { normalizedPath, action: "written", rollback };
 }
 
+/** Git writes a path holding `"`, `\` or a control character as a C string, even with quotePath off. */
+function unquoteGitPath(written: string): string {
+  if (!written.startsWith('"')) return written;
+  return written.slice(1, -1).replace(/\\([0-7]{3}|.)/g, (_escape, code: string) => {
+    // Characters 7 to 13 are written \a \b \t \n \v \f \r.
+    const control = "abtnvfr".indexOf(code);
+    if (control !== -1) return String.fromCharCode(7 + control);
+    return code.length === 3 ? String.fromCharCode(Number.parseInt(code, 8)) : code;
+  });
+}
+
+/** A rename or copy has a line for each path. Any other header holds one path twice: `a/x b/x`. */
+function patchSectionPaths(lines: readonly string[]): { oldPath: string; newPath: string } | null {
+  const textAfter = (label: string) =>
+    lines.find((line) => line.startsWith(label))?.slice(label.length);
+  const from = textAfter("rename from ") ?? textAfter("copy from ");
+  const to = textAfter("rename to ") ?? textAfter("copy to ");
+  if (from && to) return { oldPath: unquoteGitPath(from), newPath: unquoteGitPath(to) };
+
+  const header = (lines[0] ?? "").slice("diff --git ".length);
+  const middle = (header.length - 1) / 2;
+  const oldName = unquoteGitPath(header.slice(0, middle));
+  const newName = unquoteGitPath(header.slice(middle + 1));
+  const samePath = newName.slice("b/".length);
+  if (oldName !== `a/${samePath}` || newName !== `b/${samePath}`) return null;
+  return { oldPath: samePath, newPath: samePath };
+}
+
 function parseUnifiedPatchFiles(patchText: string): DevCandidateFile[] {
   if (!patchText.trim()) return [];
-  const sections = patchText.split(/^diff --git /m).filter(Boolean);
+  // With the m flag, ^ would also match after a carriage return inside a file's text.
+  const sections = patchText.split(/(?<=^|\n)diff --git /).filter(Boolean);
   const files: DevCandidateFile[] = [];
   for (const section of sections) {
     const fullPatch = `diff --git ${section}`;
     const lines = fullPatch.split("\n");
-    const header = lines[0] ?? "";
-    const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(header);
-    if (!match) continue;
-    const oldPath = match[1]!;
-    const newPath = match[2]!;
+    const paths = patchSectionPaths(lines);
+    if (!paths) continue;
+    const { oldPath, newPath } = paths;
     let status: DevCandidateFile["status"] = "modified";
     if (lines.some((line) => line.startsWith("new file mode "))) status = "added";
     else if (lines.some((line) => line.startsWith("deleted file mode "))) status = "deleted";
@@ -604,6 +651,28 @@ function parseUnifiedPatchFiles(patchText: string): DevCandidateFile[] {
     });
   }
   return files;
+}
+
+/** Whether a saved review shows the whole change, with each file under its real name. */
+export function reviewShowsWholePatch(
+  changedFiles: readonly DevCandidateFile[],
+  patchText: string,
+): boolean {
+  const names = (files: readonly DevCandidateFile[]) =>
+    files.map((file) => [file.oldPath, file.path]);
+  return (
+    // Git leaves copied lines out after a copy header. A line of file text has a prefix, so never matches.
+    !patchText.includes("\ncopy from ") &&
+    changedFiles.map((file) => file.patch).join("") === patchText &&
+    isDeepStrictEqual(names(changedFiles), names(parseUnifiedPatchFiles(patchText)))
+  );
+}
+
+function patchTooLarge() {
+  return new ClientError(
+    "BAD_REQUEST",
+    "Workspace diff exceeds the maximum supported candidate patch size.",
+  );
 }
 
 interface BuiltTempIndexSnapshot {
@@ -628,7 +697,7 @@ async function buildTempIndexSnapshot(input: {
     const { stdout: statusOutput } = await execGit(
       input.worktreePath,
       ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-      { extraEnv },
+      { extraEnv, requireCompleteOutput: true },
     );
     const changedPaths = new Set<string>();
     const rawEntries = statusOutput.split("\0").filter(Boolean);
@@ -659,15 +728,21 @@ async function buildTempIndexSnapshot(input: {
     }
     const { stdout: diffStdout } = await execGit(
       input.worktreePath,
-      ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--unified=3", input.baseCommit],
-      { extraEnv },
+      [
+        "diff",
+        "--cached",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--find-renames",
+        "--unified=3",
+        input.baseCommit,
+      ],
+      { extraEnv, requireCompleteOutput: true },
     );
-    if (Buffer.byteLength(diffStdout, "utf8") > MAX_PATCH_BYTES) {
-      throw new ClientError(
-        "BAD_REQUEST",
-        "Workspace diff exceeds the maximum supported candidate patch size.",
-      );
-    }
+    if (Buffer.byteLength(diffStdout, "utf8") > MAX_PATCH_BYTES) throw patchTooLarge();
     assertNoCredentialsInText(diffStdout, input.extraSecrets);
 
     const hash = createHash("sha256");
@@ -688,7 +763,10 @@ async function buildTempIndexSnapshot(input: {
       }
     }
     const treeDigest = hash.digest("hex");
-    const { stdout: treeId } = await execGit(input.worktreePath, ["write-tree"], { extraEnv });
+    const { stdout: treeId } = await execGit(input.worktreePath, ["write-tree"], {
+      extraEnv,
+      requireCompleteOutput: true,
+    });
     const changedFiles = parseUnifiedPatchFiles(diffStdout);
     return {
       tempDir,
@@ -700,7 +778,9 @@ async function buildTempIndexSnapshot(input: {
     };
   } catch (error) {
     rmSync(tempDir, { recursive: true, force: true });
-    throw error;
+    // Node stops Git at execGit's `maxBuffer`, before the size check above can run.
+    const { code } = error as NodeJS.ErrnoException;
+    throw code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? patchTooLarge() : error;
   }
 }
 
@@ -731,6 +811,7 @@ export async function prepareCleanCandidateArchiveEntries(input: {
   worktreePath: string;
   baseCommit: string;
   expectedTreeDigest?: string;
+  expectedTreeId?: string | null;
   expectedPatchText?: string;
   extraSecrets?: readonly string[];
 }): Promise<{
@@ -751,7 +832,12 @@ export async function prepareCleanCandidateArchiveEntries(input: {
         "Workspace drift detected; cannot run checks against a drifted working tree.",
       );
     }
-    if (input.expectedPatchText !== undefined && built.patchText !== input.expectedPatchText) {
+    if (
+      !matchesRecordedPatch(built, {
+        treeId: input.expectedTreeId,
+        patchText: input.expectedPatchText,
+      })
+    ) {
       throw new ClientError(
         "CONFLICT",
         "Workspace contents no longer match the recorded candidate export patch.",
@@ -759,6 +845,7 @@ export async function prepareCleanCandidateArchiveEntries(input: {
     }
     const { stdout } = await execGit(input.worktreePath, ["ls-files", "-s", "-z"], {
       extraEnv: { GIT_INDEX_FILE: built.tempIndex },
+      requireCompleteOutput: true,
     });
     const entries: CleanArchiveEntry[] = [];
     for (const record of stdout.split("\0")) {
@@ -792,6 +879,26 @@ export async function prepareCleanCandidateArchiveEntries(input: {
 
 export function cleanBaseTreeDigest(baseCommit: string): string {
   return createHash("sha256").update(`base:${baseCommit}\n`).digest("hex");
+}
+
+/** The digest covers neither file modes nor submodule commits. Older candidates have no tree ID. */
+export function matchesRecordedTree(
+  current: { treeDigest: string; treeId: string },
+  recorded: { treeDigest: string; treeId: string | null },
+): boolean {
+  return (
+    current.treeDigest === recorded.treeDigest &&
+    (recorded.treeId === null || current.treeId === recorded.treeId)
+  );
+}
+
+/** Git display settings can reword an unchanged tree's patch, so a recorded tree ID decides. */
+export function matchesRecordedPatch(
+  current: { treeId: string; patchText: string },
+  recorded: { treeId?: string | null; patchText?: string },
+): boolean {
+  if (recorded.treeId) return current.treeId === recorded.treeId;
+  return recorded.patchText === undefined || current.patchText === recorded.patchText;
 }
 
 export function verifyLineFeedbackAnchor(input: {

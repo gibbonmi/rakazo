@@ -495,6 +495,16 @@ describe("The Projects frame", () => {
     expect(address).toBe("/app/projects/proj-1/tasks/task-3");
   });
 
+  it("groups an answered task apart from the decisions that need you", async () => {
+    const answered = { ...formatTask, phase: "new" as const, hasAnswer: true };
+    serveTasks({ ...sampleTaskDetail, phase: "check_failed" }, answered);
+    await open();
+    expect(rail().textContent).toContain("Needs you 1");
+    expect(rail().textContent).toContain("Answered 1");
+    await enterText('input[aria-label="Find a task or bot"]', "no such task");
+    expect(rail().textContent).toContain("Show 1 hidden decision");
+  });
+
   it("keeps a task the agent is working on marked as the agent's after you leave it", async () => {
     serveTasks({ ...sampleTaskDetail, phase: "planning" }, formatTask);
     await open();
@@ -1506,6 +1516,7 @@ describe("The open task", () => {
     expect(sentTo("devWorkspace/plans/save")).toEqual([
       {
         taskId: "task-1",
+        expectedPlanVersion: 1,
         summary: plan!.summary,
         planSteps: plan!.planSteps,
         writeScope: plan!.writeScope,
@@ -2098,16 +2109,79 @@ describe("Approving a plan", () => {
     expect(sentTo("threads/send")).toHaveLength(1);
   });
 
-  it("keeps one key for the go-ahead until it lands", async () => {
+  const userMessage = (seq: number, text = `Message ${seq}`) => ({
+    id: `msg-${seq}`,
+    threadId: "thread-1",
+    seq,
+    role: "user",
+    blocks: [{ kind: "text", text }],
+    createdAt: now,
+  });
+  const goAheadKeys = () => sentTo("threads/send").map((input) => input.clientNonce);
+
+  it("approves under the approval's own key and continues after the newest message shown", async () => {
     servePlanned();
+    answer("threads/get", { ...sampleSnapshot, messages: [userMessage(4), userMessage(7)] });
+    dropNext("threads/send");
     dropNext("threads/send");
     await open();
 
     await click("Approve");
     await click("Continue");
+    answer("threads/get", { ...sampleSnapshot, messages: [userMessage(7), userMessage(9)] });
+    await click("Continue");
+    await click("Continue");
 
-    const [first, retried] = sentTo("threads/send");
-    expect(retried?.clientNonce).toBe(first?.clientNonce);
+    expect(goAheadKeys()).toEqual([
+      "continue:approve:v1:g1:write",
+      "continue:approve:v1:g1:write:after:7",
+      "continue:approve:v1:g1:write:after:7",
+      "continue:approve:v1:g1:write:after:9",
+    ]);
+  });
+
+  it("holds Continue until the chat has loaded", async () => {
+    const chat = deferred<ThreadSnapshot>();
+    serveTasks({ ...plannedTask, phase: "stopped" });
+    answer("threads/get", () => chat.promise);
+    await open();
+    const button = () => control("Continue") as HTMLButtonElement;
+    expect(button().disabled).toBe(true);
+
+    chat.resolve(sampleSnapshot);
+    await settle();
+    expect(button().disabled).toBe(false);
+  });
+
+  it("drops a lost go-ahead's error once a later read finds the agent working", async () => {
+    const server = servePlanned();
+    dropNext("threads/send");
+    await open();
+
+    await click("Approve");
+    expect(control("Continue")).toBeTruthy();
+    expect(host.textContent).toContain("offline");
+
+    server.task = { ...server.task, phase: "working" };
+    await signal("runs");
+    expect(control("Stop", composerForm())).toBeTruthy();
+    expect(host.textContent).not.toContain("offline");
+  });
+
+  it("drops a lost go-ahead's error when the chat shows it, even if its run already ended", async () => {
+    servePlanned();
+    const goAhead = userMessage(40, "Plan v1 is approved.");
+    answer("threads/send", () => {
+      answer("threads/get", { ...sampleSnapshot, messages: [...sampleSnapshot.messages, goAhead] });
+      throw new TypeError("offline");
+    });
+    await open();
+
+    await click("Approve");
+
+    expect(host.textContent).toContain("Plan v1 is approved.");
+    expect(control("Continue")).toBeTruthy();
+    expect(host.textContent).not.toContain("offline");
   });
 
   it("sends nothing more when the plan changed, and shows the plan there is now", async () => {
@@ -2331,6 +2405,128 @@ describe("Approving a plan", () => {
     });
   });
 
+  const firstPlan = {
+    ...sampleTaskDetail.plans[0]!,
+    status: "approved" as const,
+    namedChecks: [],
+  };
+
+  const writeGrant = (version: number): DevTaskDetail["grants"][number] => ({
+    id: `grant-${version}`,
+    taskId: "task-1",
+    planRevisionId: `plan-${version}`,
+    planVersion: version,
+    workspaceGeneration: version,
+    operation: "workspace.write",
+    operationKey: `approve:v${version}:g${version}:write`,
+    status: "consumed",
+    grantedAt: now,
+    consumedAt: now,
+    invalidatedAt: null,
+    invalidationReason: null,
+  });
+
+  /** What the server leaves of a task once its worktree is reset. */
+  const reset = (task: DevTaskDetail): DevTaskDetail => ({
+    ...task,
+    phase: "new",
+    status: "planning",
+    version: task.version + 1,
+    workspaceGeneration: task.workspaceGeneration + 1,
+    approvedPlanVersion: null,
+    approvedWorkspaceGeneration: null,
+    activeCandidateId: null,
+    activeCandidate: null,
+    changedFileCount: 0,
+    grants: task.grants.map((grant) => ({ ...grant, status: "invalidated", invalidatedAt: now })),
+  });
+
+  const firstChange: DevTaskDetail = {
+    ...sampleTaskDetail,
+    phase: "changed",
+    approvedPlanVersion: 1,
+    approvedWorkspaceGeneration: 1,
+    latestCheckStatus: null,
+    plans: [firstPlan],
+    grants: [writeGrant(1)],
+    checks: [],
+  };
+
+  const secondCandidate = {
+    ...sampleTaskDetail.candidates[0]!,
+    id: "cand-2",
+    sequence: 2,
+    workspaceGeneration: 2,
+    planVersion: 2,
+  };
+
+  /** The same task after a tab started it over, approved it and the agent changed a file. */
+  const secondChange: DevTaskDetail = {
+    ...reset(firstChange),
+    phase: "changed",
+    status: "review",
+    activePlanVersion: 2,
+    approvedPlanVersion: 2,
+    approvedWorkspaceGeneration: 2,
+    activeCandidateId: secondCandidate.id,
+    activeCandidate: secondCandidate,
+    changedFileCount: 1,
+    candidates: [secondCandidate, ...firstChange.candidates],
+    plans: [
+      { ...firstPlan, id: "plan-2", version: 2, workspaceGeneration: 2 },
+      { ...firstPlan, status: "superseded" },
+    ],
+    grants: [writeGrant(2), ...reset(firstChange).grants],
+  };
+
+  it("leaves alone a plan that another tab started over, and shows its work", async () => {
+    serveTasks(reset(firstChange));
+    answer("devWorkspace/plans/save", (input: Input) =>
+      input.expectedPlanVersion === undefined
+        ? { ...firstPlan, id: "plan-3", version: 3, workspaceGeneration: 2, status: "draft" }
+        : conflict("Plan v2 has already replaced this one. Review the current plan."),
+    );
+    await open();
+    serveTasks({ ...secondChange, phase: "working" });
+
+    await click("Approve");
+
+    expect(sentTo("devWorkspace/plans/approve")).toEqual([]);
+    expect(sentTo("threads/send")).toEqual([]);
+    expect(host.textContent).toContain("Plan v2 has already replaced this one");
+    expect(control("Stop", composerForm())).toBeTruthy();
+  });
+
+  it("does not reset the worktree that replaced the one a late tab still shows", async () => {
+    let current = firstChange;
+    const receipts = new Set<unknown>();
+    answer("devWorkspace/tasks/list", () => [summaryOf(current)]);
+    answer("devWorkspace/tasks/get", () => current);
+    answer("devWorkspace/workspace/recover", ({ operationKey }: Input) => {
+      if (!receipts.has(operationKey)) current = reset(current);
+      receipts.add(operationKey);
+      return current;
+    });
+    const startOver = async (within: ParentNode) => {
+      await click("Redo", within);
+      await click("Start over");
+      await click("Start over", document.body.querySelector('[role="alertdialog"]')!);
+    };
+    await open();
+    const lateTab = await openTab("/app/projects/proj-1/tasks/task-1");
+
+    await startOver(host);
+    current = secondChange;
+    await rereadEverything();
+    await startOver(host);
+    expect(current.workspaceGeneration).toBe(3);
+
+    await startOver(lateTab.host);
+
+    expect(sentTo("devWorkspace/workspace/recover")).toHaveLength(3);
+    expect(current.workspaceGeneration).toBe(3);
+  });
+
   it("keeps the prior plan above a newer question after resetting to base", async () => {
     const askingAfterReset: DevTaskDetail = {
       ...plannedTask,
@@ -2542,7 +2738,7 @@ describe("Watching a run", () => {
   });
 
   it("keeps words the server refused, and says so until they are sent", async () => {
-    serveTasks(plannedTask);
+    serveTasks(working);
     dropNext("threads/send");
     await open();
 
@@ -2743,6 +2939,49 @@ describe("What the agent did", () => {
     expect(thread().textContent).toContain(
       "Binary files a/assets/logo.png and b/assets/logo.png differ",
     );
+  });
+
+  it("shows an executable bit above the lines of a changed or new file, in the thread and the review", async () => {
+    const candidate = {
+      ...sampleTaskDetail.activeCandidate!,
+      changedFiles: [
+        {
+          path: "build.sh",
+          status: "modified" as const,
+          additions: 1,
+          deletions: 1,
+          patch:
+            "diff --git a/build.sh b/build.sh\nold mode 100644\nnew mode 100755\nindex 1111111..2222222\n--- a/build.sh\n+++ b/build.sh\n@@ -1,2 +1,2 @@\n old mode 100755\n-echo one\n+echo two\n",
+        },
+        {
+          path: "release.sh",
+          status: "added" as const,
+          additions: 1,
+          deletions: 0,
+          patch:
+            "diff --git a/release.sh b/release.sh\nnew file mode 100755\nindex 0000000..3333333\n--- /dev/null\n+++ b/release.sh\n@@ -0,0 +1 @@\n+echo three\n",
+        },
+        {
+          path: "notes.md",
+          status: "added" as const,
+          additions: 1,
+          deletions: 0,
+          patch:
+            "diff --git a/notes.md b/notes.md\nnew file mode 100644\nindex 0000000..4444444\n--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1 @@\n+Notes\n",
+        },
+      ],
+    };
+    serveTasks({ ...ran, activeCandidate: candidate, candidates: [candidate] });
+    await open();
+    for (const file of candidate.changedFiles) await click(file.path, thread());
+
+    for (const pane of [thread(), document.body.querySelector('[aria-label="Review"]')!]) {
+      expect(pane.textContent).toContain(
+        "old mode 100644new mode 1007551 old mode 1007552−echo one2+echo two",
+      );
+      expect(pane.textContent).toContain("new file mode 1007551+echo three");
+      expect(pane.textContent).not.toContain("new file mode 100644");
+    }
   });
 });
 

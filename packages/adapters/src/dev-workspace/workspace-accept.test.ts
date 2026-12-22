@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -21,8 +22,12 @@ import {
   readAcceptedBranch,
   readBranches,
 } from "./workspace-accept-git.js";
-import { captureWorkspaceSnapshot, ensureTaskWorktree } from "./workspace-git.js";
-import { commitFixture } from "./workspace-git.test-support.js";
+import {
+  captureWorkspaceSnapshot,
+  ensureTaskWorktree,
+  matchesRecordedTree,
+} from "./workspace-git.js";
+import { commitFixture, withLostOutput } from "./workspace-git.test-support.js";
 import { safeGitEnv } from "./workspace-security.js";
 
 const tempDirs: string[] = [];
@@ -433,6 +438,8 @@ describe("accepting a task change into the person's repository", () => {
     rmSync(path.join(worktree, "dep"), { recursive: true });
     const removed = await snap();
     expect(moved.treeDigest).toBe(removed.treeDigest);
+    expect(matchesRecordedTree(moved, removed)).toBe(false);
+    expect(matchesRecordedTree(moved, { ...removed, treeId: null })).toBe(true);
 
     await expect(accept({ ...candidate, baseCommit, ...moved })).resolves.toBeDefined();
     await expect(
@@ -548,6 +555,48 @@ describe("accepting a task change into the person's repository", () => {
     expect(real("diff", "--name-only", head, commit).split("\n")).toEqual(
       snapshot.changedFiles.map((file) => file.path).sort(),
     );
+  });
+
+  it("reviews every file it commits under its own name, whatever the repository's diff settings", async () => {
+    const { root, repoPath, candidate } = await setup();
+    mkdirSync(path.join(repoPath, "plan b"));
+    writeFileSync(path.join(repoPath, "plan b/draft.md"), "the draft\n");
+    writeFileSync(path.join(repoPath, "plan b/list.md"), "one\n\nthree\n");
+    const { head: baseCommit } = commitFixture(repoPath, ["plan b"]);
+    const worktree = path.join(root, "task-with-unusual-names");
+    git(repoPath, ["worktree", "add", "-q", "--detach", worktree, baseCommit]);
+
+    renameSync(path.join(worktree, "plan b/draft.md"), path.join(worktree, "final.md"));
+    renameSync(path.join(worktree, "src/old.txt"), path.join(worktree, 'plan b/"café".txt'));
+    writeFileSync(path.join(worktree, "plan b/list.md"), "one\n\n3\n");
+    writeFileSync(path.join(worktree, "plan b/notes.md"), "new\n");
+    writeFileSync(path.join(worktree, "src/a.txt"), "one\rdiff --git a/no.md b/no.md\n");
+    writeFileSync(path.join(worktree, "src/copy.txt"), "one\ntwo\nthree\n");
+    writeFileSync(path.join(worktree, "tab\tback\\slash\x01.md"), "new\n");
+    const plainSnapshot = await captureWorkspaceSnapshot({ worktreePath: worktree, baseCommit });
+    git(repoPath, ["config", "color.ui", "always"]);
+    // Git before 2.45 ignores these two.
+    git(repoPath, ["config", "diff.srcPrefix", "old/"]);
+    git(repoPath, ["config", "diff.dstPrefix", "new/"]);
+    git(repoPath, ["config", "diff.renames", "copies"]);
+    git(repoPath, ["config", "diff.suppressBlankEmpty", "true"]);
+    const snapshot = await captureWorkspaceSnapshot({ worktreePath: worktree, baseCommit });
+    const { commit } = await accept({ ...candidate, ...snapshot, baseCommit });
+
+    expect(snapshot).toEqual(plainSnapshot);
+    const { changedFiles, patchText } = snapshot;
+    expect(changedFiles.map((file) => [file.status, file.oldPath, file.path])).toEqual([
+      ["renamed", "plan b/draft.md", "final.md"],
+      ["renamed", "src/old.txt", 'plan b/"café".txt'],
+      ["modified", undefined, "plan b/list.md"],
+      ["added", undefined, "plan b/notes.md"],
+      ["modified", undefined, "src/a.txt"],
+      ["added", undefined, "src/copy.txt"],
+      ["added", undefined, "tab\tback\\slash\x01.md"],
+    ]);
+    const committed = git(repoPath, ["diff", "--name-only", "-z", baseCommit, commit]);
+    expect(committed.split("\0")).toEqual([...changedFiles.map((file) => file.path), ""]);
+    expect(changedFiles.map((file) => file.patch).join("")).toBe(patchText);
   });
 
   it("leaves no shared index file in the person's .git", async () => {
@@ -725,6 +774,36 @@ describe("accepting a task change into the person's repository", () => {
 
     git(sibling, ["switch", "-q", "--detach", head]);
     await expect(undoRef(repoPath, ref, commit)).resolves.toBe("deleted");
+  });
+
+  it.each<[string, (repoPath: string) => void]>([
+    ["worktree", (repoPath) => git(repoPath, ["switch", "-q", NAME])],
+    [
+      "core.ignorecase",
+      (repoPath) => {
+        git(repoPath, ["config", "core.ignorecase", "true"]);
+        git(repoPath, ["switch", "-q", "--orphan", NAME.replace("rakazo/", "Rakazo/")]);
+      },
+    ],
+    ["--git-common-dir", (repoPath) => git(repoPath, ["bisect", "start"])],
+  ])("keeps a branch that is in use when undo loses Git's %s output", async (argument, occupy) => {
+    const { repoPath, candidate } = await setup();
+    const { commit, ref } = await accept(candidate);
+    occupy(repoPath);
+
+    const undo = withLostOutput(argument, () => undoRef(repoPath, ref, commit));
+    await expect(undo).rejects.toThrow(/timed out/);
+    expect(git(repoPath, ["rev-parse", ref])).toBe(commit);
+  });
+
+  it("does not report an accepted branch as gone when Git's list of branches is lost", async () => {
+    const { repoPath, candidate } = await setup();
+    const { commit } = await accept(candidate);
+
+    expect(await stateOf(repoPath, commit)).toBe("present");
+    await expect(withLostOutput("for-each-ref", () => stateOf(repoPath, commit))).rejects.toThrow(
+      /timed out/,
+    );
   });
 
   it("runs no hook from the person's repository", async () => {

@@ -133,6 +133,8 @@ callbacks.
 
 Projects is an opt-in web and desktop feature. A server operator chooses repositories and enables each trusted Space. Everyone in an enabled Space can open those repositories and send their contents to a connected model. Use a dedicated clone with no private files or credentials in its Git history. Each task has its own thread and detached worktree. Tasks share the project's saved preferences and pinned starting commit.
 
+Projects does not run in the shipped Compose stacks. Their API and worker containers do not receive the `RAKAZO_WORKSPACE_*` settings, and have no Git or access to checkouts on the host. Do not add these settings or host paths to an override file. Instead, run the API and worker on the host from a source checkout, and put the settings in that checkout's root `.env`.
+
 1. Run `pnpm --filter @rakazo/api db:migrate` during the normal upgrade. Install Git on both the API and worker hosts. Point both services at the same repository and persistent worktree storage, using identical absolute paths. Use a single host unless both paths and Git worktree metadata are shared. For example, set these values and restart both services.
 
    ```dotenv

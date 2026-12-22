@@ -18,6 +18,7 @@ Look for `devWorkspace` in the [RPC contract](../../packages/contracts/src/dev-w
   with distinct operations.
 - **Candidate history.** Approved edits and drift capture both
   [publish a snapshot](../../packages/adapters/src/dev-workspace/workspace-candidates.ts).
+  Drift capture publishes nothing when the files already match the task's current change.
 - **Helper permissions.** Compare what [tool selection](../../packages/adapters/src/runs/tools/run-tool-selection.ts)
   offers with what the agent tool handlers allow on direct calls.
 - **Interrupted checks.** [Task reconciliation](../../packages/adapters/src/dev-workspace/workspace-tasks-service.ts)
@@ -27,8 +28,8 @@ Look for `devWorkspace` in the [RPC contract](../../packages/contracts/src/dev-w
   `assertLeaseHeld`.
 - **Task phase.** The task list and the task page carry one `phase` from
   [`taskPhase`](../../packages/adapters/src/dev-workspace/workspace-task-phase.ts).
-  [Settling a check](../../packages/adapters/src/dev-workspace/workspace-checks-service.ts)
-  reads its verdict from the same `latestNamedCheckReceipts`.
+  [Settling a check](../../packages/adapters/src/dev-workspace/workspace-checks-service.ts) and
+  restoring passed checks after a failed read share `everyNamedCheckPassed`.
 - **Stale web or desktop state.** Follow the `projects` signal from
   [the Projects screen's reads](../../apps/web/src/pages/projects/screen/use-projects-data.ts) to
   [query invalidation](../../apps/web/src/lib/query/space-changes.ts).

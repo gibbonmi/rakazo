@@ -12,7 +12,7 @@ import {
   DEFAULT_CHECK_TIMEOUT_MS,
   runNamedProjectCheck,
 } from "./workspace-checks.js";
-import { captureWorkspaceSnapshot } from "./workspace-git.js";
+import { captureWorkspaceSnapshot, matchesRecordedPatch } from "./workspace-git.js";
 import { resolveApprovedPlanOperation } from "./workspace-plan-grants.js";
 import {
   resolveAuthorizedRepository,
@@ -26,7 +26,7 @@ import {
   parseProjectCheckCommands,
   withTaskWriterLease,
 } from "./workspace-service-shared.js";
-import { latestNamedCheckReceipts } from "./workspace-task-phase.js";
+import { everyNamedCheckPassed } from "./workspace-task-phase.js";
 
 function recoveryKey(checkId: string) {
   return `workspace.check-recover:${checkId}`;
@@ -43,8 +43,6 @@ async function settleCheckOutcome(
     candidateId: string;
     workspaceGeneration: number;
     planVersion: number;
-    plannedChecks: string[];
-    planCreatedAt: Date;
     result: CheckRunResult;
     driftedDuringCheck: boolean;
   },
@@ -92,22 +90,7 @@ async function settleCheckOutcome(
         },
       });
     } else {
-      const checks = await tx.devTaskCheck.findMany({
-        where: {
-          taskId: input.taskId,
-          candidateId: input.candidateId,
-          createdAt: { gte: input.planCreatedAt },
-        },
-        orderBy: { createdAt: "desc" },
-        select: { checkName: true, status: true, createdAt: true },
-      });
-      const results = latestNamedCheckReceipts(checks, {
-        namedChecks: input.plannedChecks,
-        createdAt: input.planCreatedAt,
-      });
-      const verified = input.plannedChecks.every((name) =>
-        results.some((check) => check.checkName === name && check.status === "passed"),
-      );
+      const verified = await everyNamedCheckPassed(tx, input);
       await tx.devTask.update({
         where: { id: input.taskId },
         data: {
@@ -257,7 +240,7 @@ export async function runDevTaskCheck(
     });
     if (
       liveSnapshot.treeDigest !== candidate.treeDigest ||
-      liveSnapshot.patchText !== candidate.patchText
+      !matchesRecordedPatch(liveSnapshot, candidate)
     ) {
       await deps.prisma.$transaction(async (tx) => {
         await assertLeaseHeld(tx, lease);
@@ -281,9 +264,10 @@ export async function runDevTaskCheck(
     const checkRow = await deps.prisma.$transaction(async (tx) => {
       await assertLeaseHeld(tx, lease);
       await claimGrant(tx);
+      // The files just matched, so any drift is over, and this run replaces the earlier verdict.
       await tx.devTask.updateMany({
-        where: { id: task.id, status: "verified" },
-        data: { status: "review", version: { increment: 1 } },
+        where: { id: task.id, status: { in: ["verified", "drifted"] } },
+        data: { status: "review", interruptionReason: null, version: { increment: 1 } },
       });
       const check = await tx.devTaskCheck.create({
         data: {
@@ -317,6 +301,7 @@ export async function runDevTaskCheck(
         baseCommit: task.baseCommit,
         patchText: candidate.patchText,
         expectedTreeDigest: candidate.treeDigest,
+        expectedTreeId: candidate.treeId,
         checkCommand,
         checkRunnerImage: deps.config.checkRunnerImage,
         timeoutMs: deps.config.checkTimeoutMs,
@@ -352,7 +337,7 @@ export async function runDevTaskCheck(
     });
     const driftedDuringCheck =
       postSnapshot.treeDigest !== candidate.treeDigest ||
-      postSnapshot.patchText !== candidate.patchText;
+      !matchesRecordedPatch(postSnapshot, candidate);
 
     const settled = await settleCheckOutcome(deps, lease, {
       taskId: task.id,
@@ -360,8 +345,6 @@ export async function runDevTaskCheck(
       candidateId: candidate.id,
       workspaceGeneration: task.workspaceGeneration,
       planVersion: plan.version,
-      plannedChecks,
-      planCreatedAt: plan.createdAt,
       result,
       driftedDuringCheck,
     });

@@ -9,20 +9,25 @@ import { queryClient } from "../../lib/query/query";
 const NO_AGENT_SKILLS: AgentSkillCatalogEntry[] = [];
 const NO_PROVIDERS: string[] = [];
 
-/** What the space has set up that the shell offers around the chat: skills, messaging and voice. */
-export function useShellStatus(queries: SpaceQueries, signedIn: boolean) {
+/**
+ * What the space has set up that the shell offers around the chat: skills, messaging and voice.
+ * `spaceSettled` is false while the first load is still naming the landing Space. Naming it moves
+ * every read here to that Space's keys and aborts those in flight, so messaging waits for it.
+ */
+export function useShellStatus(queries: SpaceQueries, signedIn: boolean, spaceSettled: boolean) {
+  const readMessaging = signedIn && spaceSettled;
   const agentSkills = useQuery(queries.agentSkills.list.queryOptions()).data ?? NO_AGENT_SKILLS;
   const refreshAgentSkills = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: queries.agentSkills.list.queryKey() });
   }, [queries]);
   const messagingStatus = useQuery({
     ...queries.messaging.status.queryOptions(),
-    enabled: signedIn,
+    enabled: readMessaging,
   }).data;
   // Workspaces answer as one of the person's bots too, so their messages can start its routines.
   const installations = useQuery({
     ...queries.messaging.installations.list.queryOptions(),
-    enabled: signedIn && Boolean(messagingStatus?.enabled),
+    enabled: readMessaging && Boolean(messagingStatus?.enabled),
   }).data?.installations;
   const chatConnections = useMemo<BotChatConnection[]>(
     () => chatConnectionsFrom(messagingStatus, installations),
