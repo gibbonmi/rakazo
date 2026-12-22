@@ -29,8 +29,13 @@ function TaskRow({
           selected ? "bg-sidebar-accent text-sidebar-accent-foreground" : "hover:bg-accent",
         )}
       >
-        <TurnMark turn={task.turn} />
+        {task.answered ? <span className="size-4 shrink-0" /> : <TurnMark turn={task.turn} />}
         <span className="min-w-0 flex-1 truncate">{task.title}</span>
+        {task.answered ? (
+          <span className="shrink-0 text-caption text-muted-foreground">
+            <Trans>Answered</Trans>
+          </span>
+        ) : null}
         {task.stats ? <LineCounts {...task.stats} /> : null}
         {task.accepted ? (
           <GitBranch

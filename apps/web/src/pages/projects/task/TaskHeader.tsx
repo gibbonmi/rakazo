@@ -7,7 +7,15 @@ import { PermissionStrip } from "./PermissionStrip";
 import { TurnMark } from "./TurnMark";
 import type { TaskView } from "./task-view";
 
-function PhaseMark({ view, quietSince }: { view: TaskView; quietSince: number | null }) {
+function PhaseMark({
+  view,
+  quietSince,
+  answered,
+}: {
+  view: TaskView;
+  quietSince: number | null;
+  answered: boolean;
+}) {
   const { t } = useLingui();
   if (view.phase === "archived") {
     return <Archive role="img" aria-label={t`Archived`} className="size-3.5 shrink-0" />;
@@ -33,6 +41,7 @@ function PhaseMark({ view, quietSince }: { view: TaskView; quietSince: number | 
     );
   }
   if (quietSince !== null) return <LiveMark since={quietSince} />;
+  if (answered) return <Trans>Answered</Trans>;
   return (
     <span className="flex shrink-0 items-center gap-1">
       <TurnMark turn={view.turn} />
@@ -70,7 +79,11 @@ export function TaskHeader({
             <GitBranch aria-hidden className="size-3 shrink-0" />
             <span className="truncate font-mono">{task.baseRef}</span>
           </span>
-          <PhaseMark view={view} quietSince={quietSince} />
+          <PhaseMark
+            view={view}
+            quietSince={quietSince}
+            answered={view.phase === "new" && task.hasAnswer === true}
+          />
         </div>
       </div>
       <PermissionStrip permission={view.permission} />
