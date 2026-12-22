@@ -31,6 +31,7 @@ import {
   captureWorkspaceSnapshot,
   cleanBaseTreeDigest,
   ensureTaskWorktree,
+  matchesRecordedTree,
   resolveBaseCommit,
   taskStateDirectory,
 } from "./workspace-git.js";
@@ -292,6 +293,14 @@ export async function reconcileTaskWorkspace(
   actor: WorkspaceActor,
   taskId: string,
 ): Promise<DevWorkspaceReconciliation> {
+  return (await reconcileWithCurrentTree(deps, actor, taskId)).reconciliation;
+}
+
+export async function reconcileWithCurrentTree(
+  deps: DevWorkspaceDeps,
+  actor: WorkspaceActor,
+  taskId: string,
+) {
   const task = await assertAuthorizedDevTask(deps, actor, taskId, {
     includeArchived: true,
     authorizedRoots: deps.config.authorizedRoots,
@@ -307,20 +316,22 @@ export async function reconcileTaskWorkspace(
         where: { id: task.activeCandidateId, taskId: task.id },
       })
     : null;
-  const expectedTreeDigest = activeCandidate?.treeDigest ?? cleanBaseTreeDigest(task.baseCommit);
+  const expectedTree = activeCandidate ?? {
+    treeDigest: cleanBaseTreeDigest(task.baseCommit),
+    treeId: null,
+  };
   const workspaceExists = Boolean(
     task.workspacePath && existsSync(path.join(task.workspacePath, ".git")),
   );
-  let currentTreeDigest: string | null = null;
+  let currentTree: { treeDigest: string; treeId: string } | null = null;
   let driftDetected = false;
   if (workspaceExists && task.workspacePath) {
     try {
-      const snapshot = await captureWorkspaceSnapshot({
+      currentTree = await captureWorkspaceSnapshot({
         worktreePath: task.workspacePath,
         baseCommit: task.baseCommit,
       });
-      currentTreeDigest = snapshot.treeDigest;
-      driftDetected = !writerLeaseHeld && currentTreeDigest !== expectedTreeDigest;
+      driftDetected = !writerLeaseHeld && !matchesRecordedTree(currentTree, expectedTree);
     } catch {
       driftDetected = true;
     }
@@ -366,15 +377,16 @@ export async function reconcileTaskWorkspace(
       await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
     }
   }
-  return {
+  const reconciliation = {
     workspaceExists,
     driftDetected,
     interrupted,
-    currentTreeDigest,
-    expectedTreeDigest,
+    currentTreeDigest: currentTree?.treeDigest ?? null,
+    expectedTreeDigest: expectedTree.treeDigest,
     interruptionReason,
     reconciledAt: reconciledAt.toISOString(),
   };
+  return { reconciliation, currentTree };
 }
 
 export async function getDevTaskDetail(

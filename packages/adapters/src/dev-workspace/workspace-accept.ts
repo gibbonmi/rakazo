@@ -26,7 +26,7 @@ import {
   readAcceptedBranch,
   readBranches,
 } from "./workspace-accept-git.js";
-import { taskStateDirectory } from "./workspace-git.js";
+import { matchesRecordedTree, taskStateDirectory } from "./workspace-git.js";
 import type {
   AuthorizedDevTask,
   DevWorkspaceDeps,
@@ -37,7 +37,7 @@ import {
   taskTitleSlug,
   withTaskWriterLease,
 } from "./workspace-service-shared.js";
-import { getDevTaskDetail, reconcileTaskWorkspace } from "./workspace-tasks-service.js";
+import { getDevTaskDetail, reconcileWithCurrentTree } from "./workspace-tasks-service.js";
 
 interface AcceptanceInput {
   taskId: string;
@@ -153,11 +153,7 @@ export async function acceptDevTaskCandidate(
   actor: WorkspaceActor,
   input: AcceptanceInput,
 ): Promise<DevTaskDetail> {
-  const { workspaceExists, currentTreeDigest } = await reconcileTaskWorkspace(
-    deps,
-    actor,
-    input.taskId,
-  );
+  const { reconciliation, currentTree } = await reconcileWithCurrentTree(deps, actor, input.taskId);
   const accepted = await changeAcceptance(deps, actor, input, "accept", async (context) => {
     const { task, candidate, save } = context;
     const { signal } = context.lease;
@@ -193,7 +189,7 @@ export async function acceptDevTaskCandidate(
       );
     }
     // Another writer can keep the reconcile from saving or reporting drift, so judge what it read.
-    if (workspaceExists && currentTreeDigest === null) {
+    if (reconciliation.workspaceExists && !currentTree) {
       throw new ClientError(
         "CONFLICT",
         "Rakazo could not compare the task's files with the change you reviewed, so nothing was accepted.",
@@ -201,7 +197,7 @@ export async function acceptDevTaskCandidate(
     }
     if (
       task.status === "drifted" ||
-      (workspaceExists && currentTreeDigest !== candidate.treeDigest)
+      (currentTree && !matchesRecordedTree(currentTree, candidate))
     ) {
       throw new ClientError(
         "CONFLICT",
