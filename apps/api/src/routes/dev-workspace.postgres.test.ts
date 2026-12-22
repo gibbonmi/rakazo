@@ -31,7 +31,13 @@ import {
   saveDevPlanRevision,
   undoDevTaskAccept,
 } from "@rakazo/adapters";
-import type { Actor, DevRecoveryAction, DevTaskDetail, DevTaskPhase } from "@rakazo/contracts";
+import type {
+  Actor,
+  DevCandidateFile,
+  DevRecoveryAction,
+  DevTaskDetail,
+  DevTaskPhase,
+} from "@rakazo/contracts";
 import { RunStatus } from "@rakazo/contracts";
 import {
   BACKGROUND_HELPER_TRIGGER,
@@ -3874,6 +3880,64 @@ describePostgres(
       expect(again.activeCandidate).toMatchObject({ acceptedRef: null, acceptedAt: null });
       expect((await fixture.undo("undo-3")).undone).toBeNull();
       expect(name).toContain("add-petabyte-formatting");
+    });
+
+    it("refuses an older review that shows the change wrongly, until the agent saves a file again", async () => {
+      const fixture = await acceptFixture("accept-older-review");
+      const { client, git, task, branches } = fixture;
+      const saveFile = (operationKey: string) =>
+        client.devWorkspace.workspace.applyEdit({
+          taskId: task.id,
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operationKey,
+          path: 'src/say "hi".mjs',
+          content: "export {};\n",
+        });
+      const { id, patchText, changedFiles } = await saveFile("edit-2");
+      const [formatter, quoted] = changedFiles as [DevCandidateFile, DevCandidateFile];
+      const saveReview = (data: { patchText?: string; changedFiles: DevCandidateFile[] }) =>
+        runAsSystem("save the review as an older version did", () =>
+          system.devTaskCandidate.update({ where: { id }, data }),
+        );
+      const expectRefusal = async (operationKey: string) => {
+        const saved = await fixture.row(id);
+        await expect(fixture.accept(operationKey, id), operationKey).rejects.toThrow(
+          /no new branch was created/,
+        );
+        expect(branches(), operationKey).toBe("");
+        expect(await fixture.row(id), operationKey).toEqual(saved);
+      };
+
+      const unreadable = patchText.replace(/[ab](?=\/src\/formatter)/g, "c");
+      await saveReview({ patchText: unreadable, changedFiles: [quoted] });
+      await expectRefusal("left out, in a section that cannot be read");
+      await saveReview({ patchText, changedFiles: [formatter] });
+      await expectRefusal("left out");
+      await saveReview({ patchText, changedFiles: [formatter, { ...quoted, path: "src/hi.mjs" }] });
+      await expectRefusal("misnamed");
+      const invented = { ...quoted, path: "src/no.mjs" };
+      await saveReview({ patchText, changedFiles: [formatter, quoted, invented] });
+      await expectRefusal("invented");
+
+      await saveReview({ patchText, changedFiles });
+      const { acceptedRef } = await fixture.accept("shown in full", id);
+      await saveReview({ patchText, changedFiles: [formatter] });
+      expect((await fixture.accept("already accepted", id)).acceptedRef).toBe(acceptedRef);
+      expect(branches()).toBe(acceptedRef);
+      git("update-ref", "-d", acceptedRef!);
+      await expectRefusal("saved, but stopped before its branch");
+      expect((await fixture.undo("undo", id)).undone).toBe("already_gone");
+      await expectRefusal("undone");
+
+      const fresh = await saveFile("edit-3");
+      const { acceptedRef: freshRef } = await fixture.accept("fresh", fresh.id);
+      expect(branches()).toBe(freshRef);
+      expect(git("diff", "--name-only", "-z", "main", freshRef!).split("\0")).toEqual([
+        "src/formatter.mjs",
+        'src/say "hi".mjs',
+        "",
+      ]);
     });
 
     it("refuses files that changed or could not be read when another writer keeps that from being saved", async () => {
