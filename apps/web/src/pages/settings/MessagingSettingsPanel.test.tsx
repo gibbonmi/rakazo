@@ -271,15 +271,41 @@ it("lists a chat app linked from the chat app without reopening the dialog", asy
   expect(container.querySelector('[data-testid="messaging-link-code"]')).toBeNull();
 });
 
-it("stops polling once the link code expires", async () => {
+it("stops polling once the link code expires, keeping typed Linq credentials", async () => {
   messaging.status.mockResolvedValue(statusWith([]));
+  messaging.personal.list.mockResolvedValueOnce({ available: true, connections: [] });
   await startLink();
+  await act(async () => rowButton("iMessage", "Connect").click());
+  const secretInputs = () => [
+    ...container.querySelectorAll<HTMLInputElement>('input[type="password"]'),
+  ];
+  const typed = ["typed-api-key", "typed-signing-secret"];
+  for (const [index, value] of typed.entries()) {
+    const input = secretInputs()[index]!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  expect(secretInputs().map((input) => input.value)).toEqual(typed);
+
   await act(async () => vi.advanceTimersByTimeAsync(20_000));
   expect(container.querySelector('[data-testid="messaging-link-code"]')).toBeNull();
+  expect(secretInputs().map((input) => input.value)).toEqual(typed);
+  // A second URL would replace the one already pasted into Linq.
+  expect(messaging.personal.prepare).toHaveBeenCalledTimes(1);
   const calls = messaging.status.mock.calls.length;
 
   await act(async () => vi.advanceTimersByTimeAsync(30_000));
   expect(messaging.status.mock.calls.length).toBe(calls);
+
+  const cancel = [...container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Cancel",
+  );
+  await act(async () => cancel!.click());
+  await act(async () => rowButton("WhatsApp", "Connect").click());
+  expect(secretInputs().map((input) => input.value)).toEqual(["", ""]);
+  expect(messaging.personal.prepare).toHaveBeenLastCalledWith({ provider: "linq-whatsapp" });
 });
 
 it.each([
