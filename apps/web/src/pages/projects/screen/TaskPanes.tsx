@@ -31,13 +31,13 @@ export function TaskPanes({
   onShowThread: () => void;
 }) {
   const thread = useTaskThread(task, onTaskUpdated);
-  const approval = useApprovePlan(task, thread.moved);
+  const view = taskView(task, thread.snapshot?.run?.status ?? null);
+  const approval = useApprovePlan(task, thread, view.phase);
   const checks = useRunChecks(task);
   const recover = useRecover(task);
   const accept = useAcceptCandidate(task);
   const undo = useUndoAccept(task);
   const composer = useRef<HTMLTextAreaElement>(null);
-  const view = taskView(task, thread.snapshot?.run?.status ?? null);
   const quietSince =
     view.turn === "agent" ? lastEventAt(task, thread.snapshot, thread.heardAt) : null;
   const items = timelineItems(task, thread.snapshot, quietSince);

@@ -2,6 +2,8 @@ import type { JobPublisher } from "@rakazo/adapter-kit";
 import { wakeRun } from "@rakazo/adapters";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import { IsolationError } from "@rakazo/db";
+import type { GoAhead } from "./plan-go-ahead.js";
+import { unseenGoAheadKey } from "./plan-go-ahead.js";
 
 const RUNS_NEEDING_CONTINUE = new Set(["queued", "waiting_takeover"]);
 
@@ -37,10 +39,19 @@ export async function replayExistingSend(
   {
     releaseTakeover,
     transcript,
-  }: { releaseTakeover?: (runId: string) => Promise<void>; transcript: boolean },
+    goAhead,
+  }: {
+    releaseTakeover?: (runId: string) => Promise<void>;
+    transcript: boolean;
+    goAhead: GoAhead | null;
+  },
 ) {
   if (!clientNonce) return null;
-  const message = await findSendReceipt(deps.prisma, threadId, clientNonce);
+  let message = await findSendReceipt(deps.prisma, threadId, clientNonce);
+  if (!message && goAhead) {
+    const unseenKey = await unseenGoAheadKey(deps.prisma, goAhead);
+    if (unseenKey) message = await findSendReceipt(deps.prisma, threadId, unseenKey);
+  }
   if (!message) return null;
   const receiptEvent = await deps.prisma.event.findFirst({
     where: {
