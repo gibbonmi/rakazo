@@ -663,11 +663,17 @@ async function inspectGitRepository(
   try {
     const env = safeGitEnv();
     signal?.throwIfAborted();
-    const { stdout: headCommitRaw } = await execFileAsync(
-      "git",
-      safeGitArgs(repoPath, ["rev-parse", "HEAD"]),
-      { env, timeout: 5_000, signal },
-    );
+    const headLookup = execFileAsync("git", safeGitArgs(repoPath, ["rev-parse", "HEAD"]), {
+      env,
+      timeout: 5_000,
+      signal,
+    });
+    const { stdout: headCommitRaw } = await headLookup;
+    // When Node stalls past the timeout, Git can exit 0 and still have its output cut short.
+    if (headLookup.child.killed) {
+      signal?.throwIfAborted();
+      return "timed-out";
+    }
     const headCommit = headCommitRaw.trim();
     if (!/^[0-9a-f]{40}$/i.test(headCommit)) return null;
     let defaultBaseRef = "HEAD";
