@@ -175,7 +175,7 @@ function SpaceShell({ inbox }: { inbox: ReturnType<typeof useInboxNavigation> })
     messagingProviders,
     chatConnections,
     voiceStatus,
-  } = useShellStatus(queries, Boolean(session.data?.user));
+  } = useShellStatus(queries, Boolean(userId), openSpaceId !== null || bootstrapMe === null);
   const { mobileSidebarOpen, setMobileSidebarOpen, swipeHandlers } = useMobileSidebar();
   const isMobileSidebar = useIsMobile();
   const [panelCoversChat, setPanelCoversChat] = useState(false);
