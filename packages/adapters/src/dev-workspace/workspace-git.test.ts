@@ -1,6 +1,4 @@
-import type { ChildProcess } from "node:child_process";
 import { execFileSync } from "node:child_process";
-import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import {
   chmodSync,
   existsSync,
@@ -30,7 +28,7 @@ import {
   searchWorkspaceFiles,
   verifyLineFeedbackAnchor,
 } from "./workspace-git.js";
-import { commitFixture } from "./workspace-git.test-support.js";
+import { commitFixture, withLostOutput } from "./workspace-git.test-support.js";
 import {
   BUILTIN_PATCH_WHITESPACE_CHECK,
   BUILTIN_PATCH_WHITESPACE_CHECK_NAME,
@@ -94,31 +92,6 @@ function createSampleGitRepo(parentDir: string, name: string): { repoPath: strin
     "CLAUDE.md",
     ".env.example",
   ]);
-}
-
-/**
- * Lets every `git <command>` that `body` starts finish, then drops all but the first character of
- * its output. Node's own timeout does the same to a finished Git when the process stalls past it.
- */
-async function withLostOutput<T>(command: string, body: () => Promise<T>): Promise<T> {
-  const loseOutput = (message: unknown) => {
-    const { process: child } = message as { process: ChildProcess };
-    // Node announces a child just before it spawns it.
-    process.nextTick(() => {
-      if (!child.spawnargs.includes(command)) return;
-      child.stdout!.pause();
-      child.once("exit", () => {
-        child.stdout!.read(1);
-        child.stdout!.destroy();
-      });
-    });
-  };
-  subscribe("child_process", loseOutput);
-  try {
-    return await body();
-  } finally {
-    unsubscribe("child_process", loseOutput);
-  }
 }
 
 afterEach(() => {
