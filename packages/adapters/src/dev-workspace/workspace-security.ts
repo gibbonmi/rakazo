@@ -135,6 +135,8 @@ const SAFE_GIT_CONFIG_ARGS: readonly string[] = [
   "-c",
   "diff.mnemonicPrefix=false",
   "-c",
+  "diff.suppressBlankEmpty=false",
+  "-c",
   "diff.external=",
   "-c",
   "status.submoduleSummary=false",

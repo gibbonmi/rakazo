@@ -205,12 +205,12 @@ export async function acceptDevTaskCandidate(
         "The task's files no longer match the change you reviewed, so nothing was accepted. Capture them to review what is there now.",
       );
     }
-    // Older versions saved some reviews with files left out, misnamed or invented.
+    // Older versions saved some reviews with wrong file names, or with files or copied lines left out.
     const changedFiles = parseCandidateFiles(candidate.id, candidate.changedFiles);
     if (!reviewShowsWholePatch(changedFiles, candidate.patchText)) {
       throw new ClientError(
         "CONFLICT",
-        "The saved review did not match the patch, so no new branch was created. Download the patch to keep a copy, then ask the agent to save one of the changed files again without editing it. Review the new change before accepting it.",
+        "The saved review did not show the change correctly, so no new branch was created. Download the patch to keep a copy, then ask the agent to save one of the changed files again without editing it. Review the new change before accepting it.",
       );
     }
     if (!candidate.acceptedCommit) await assertNameFree(repoPath, branches, ref, signal);

@@ -3892,7 +3892,7 @@ describePostgres(
           workspaceGeneration: 1,
           operationKey,
           path: 'src/say "hi".mjs',
-          content: "export {};\n",
+          content: `${git("show", "main:src/formatter.mjs")}\ncopy from here is file text\n`,
         });
       const { id, patchText, changedFiles } = await saveFile("edit-2");
       const [formatter, quoted] = changedFiles as [DevCandidateFile, DevCandidateFile];
@@ -3919,6 +3919,16 @@ describePostgres(
       const invented = { ...quoted, path: "src/no.mjs" };
       await saveReview({ patchText, changedFiles: [formatter, quoted, invented] });
       await expectRefusal("invented");
+      const { treeId } = await fixture.row(id);
+      const copyPatch = `${git("diff", "--find-copies", "main", treeId!)}\n`;
+      expect(copyPatch).toContain("\ncopy from src/formatter.mjs\n");
+      const copied = {
+        ...quoted,
+        status: "modified" as const,
+        patch: copyPatch.replace(formatter.patch, ""),
+      };
+      await saveReview({ patchText: copyPatch, changedFiles: [formatter, copied] });
+      await expectRefusal("copied lines missing");
 
       await saveReview({ patchText, changedFiles });
       const { acceptedRef } = await fixture.accept("shown in full", id);
