@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -554,6 +555,39 @@ describe("accepting a task change into the person's repository", () => {
     expect(real("diff", "--name-only", head, commit).split("\n")).toEqual(
       snapshot.changedFiles.map((file) => file.path).sort(),
     );
+  });
+
+  it("reviews every file it commits under its own name, whatever the repository's diff settings", async () => {
+    const { root, repoPath, candidate } = await setup();
+    git(repoPath, ["config", "color.ui", "always"]);
+    // Git before 2.45 ignores these two.
+    git(repoPath, ["config", "diff.srcPrefix", "old/"]);
+    git(repoPath, ["config", "diff.dstPrefix", "new/"]);
+    mkdirSync(path.join(repoPath, "plan b"));
+    writeFileSync(path.join(repoPath, "plan b/draft.md"), "the draft\n");
+    const { head: baseCommit } = commitFixture(repoPath, ["plan b"]);
+    const worktree = path.join(root, "task-with-unusual-names");
+    git(repoPath, ["worktree", "add", "-q", "--detach", worktree, baseCommit]);
+
+    renameSync(path.join(worktree, "plan b/draft.md"), path.join(worktree, "final.md"));
+    renameSync(path.join(worktree, "src/old.txt"), path.join(worktree, 'plan b/"café".txt'));
+    writeFileSync(path.join(worktree, "plan b/notes.md"), "new\n");
+    writeFileSync(path.join(worktree, "src/a.txt"), "one\rdiff --git a/no.md b/no.md\n");
+    writeFileSync(path.join(worktree, "tab\tback\\slash\x01.md"), "new\n");
+    const snapshot = await captureWorkspaceSnapshot({ worktreePath: worktree, baseCommit });
+    const { commit } = await accept({ ...candidate, ...snapshot, baseCommit });
+
+    const { changedFiles, patchText } = snapshot;
+    expect(changedFiles.map((file) => [file.status, file.oldPath, file.path])).toEqual([
+      ["renamed", "plan b/draft.md", "final.md"],
+      ["renamed", "src/old.txt", 'plan b/"café".txt'],
+      ["added", undefined, "plan b/notes.md"],
+      ["modified", undefined, "src/a.txt"],
+      ["added", undefined, "tab\tback\\slash\x01.md"],
+    ]);
+    const committed = git(repoPath, ["diff", "--name-only", "-z", baseCommit, commit]);
+    expect(committed.split("\0")).toEqual([...changedFiles.map((file) => file.path), ""]);
+    expect(changedFiles.map((file) => file.patch).join("")).toBe(patchText);
   });
 
   it("leaves no shared index file in the person's .git", async () => {

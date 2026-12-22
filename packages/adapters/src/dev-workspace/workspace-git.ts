@@ -592,18 +592,45 @@ export async function applyWorkspaceFileEdit(input: {
   return { normalizedPath, action: "written", rollback };
 }
 
+/** Git writes a path holding `"`, `\` or a control character as a C string, even with quotePath off. */
+function unquoteGitPath(written: string): string {
+  if (!written.startsWith('"')) return written;
+  return written.slice(1, -1).replace(/\\([0-7]{3}|.)/g, (_escape, code: string) => {
+    // Characters 7 to 13 are written \a \b \t \n \v \f \r.
+    const control = "abtnvfr".indexOf(code);
+    if (control !== -1) return String.fromCharCode(7 + control);
+    return code.length === 3 ? String.fromCharCode(Number.parseInt(code, 8)) : code;
+  });
+}
+
+/** A rename or copy has a line for each path. Any other header holds one path twice: `a/x b/x`. */
+function patchSectionPaths(lines: readonly string[]): { oldPath: string; newPath: string } | null {
+  const textAfter = (label: string) =>
+    lines.find((line) => line.startsWith(label))?.slice(label.length);
+  const from = textAfter("rename from ") ?? textAfter("copy from ");
+  const to = textAfter("rename to ") ?? textAfter("copy to ");
+  if (from && to) return { oldPath: unquoteGitPath(from), newPath: unquoteGitPath(to) };
+
+  const header = (lines[0] ?? "").slice("diff --git ".length);
+  const middle = (header.length - 1) / 2;
+  const oldName = unquoteGitPath(header.slice(0, middle));
+  const newName = unquoteGitPath(header.slice(middle + 1));
+  const samePath = newName.slice("b/".length);
+  if (oldName !== `a/${samePath}` || newName !== `b/${samePath}`) return null;
+  return { oldPath: samePath, newPath: samePath };
+}
+
 function parseUnifiedPatchFiles(patchText: string): DevCandidateFile[] {
   if (!patchText.trim()) return [];
-  const sections = patchText.split(/^diff --git /m).filter(Boolean);
+  // With the m flag, ^ would also match after a carriage return inside a file's text.
+  const sections = patchText.split(/(?<=^|\n)diff --git /).filter(Boolean);
   const files: DevCandidateFile[] = [];
   for (const section of sections) {
     const fullPatch = `diff --git ${section}`;
     const lines = fullPatch.split("\n");
-    const header = lines[0] ?? "";
-    const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(header);
-    if (!match) continue;
-    const oldPath = match[1]!;
-    const newPath = match[2]!;
+    const paths = patchSectionPaths(lines);
+    if (!paths) continue;
+    const { oldPath, newPath } = paths;
     let status: DevCandidateFile["status"] = "modified";
     if (lines.some((line) => line.startsWith("new file mode "))) status = "added";
     else if (lines.some((line) => line.startsWith("deleted file mode "))) status = "deleted";
@@ -679,7 +706,17 @@ async function buildTempIndexSnapshot(input: {
     }
     const { stdout: diffStdout } = await execGit(
       input.worktreePath,
-      ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--unified=3", input.baseCommit],
+      [
+        "diff",
+        "--cached",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--unified=3",
+        input.baseCommit,
+      ],
       { extraEnv, requireCompleteOutput: true },
     );
     if (Buffer.byteLength(diffStdout, "utf8") > MAX_PATCH_BYTES) {
