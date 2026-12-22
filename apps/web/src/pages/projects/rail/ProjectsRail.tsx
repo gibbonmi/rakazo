@@ -201,6 +201,7 @@ function TaskList({
             <Button
               variant="text"
               size="sm"
+              className="ms-2"
               onClick={() => {
                 setQuery("");
                 search.current?.focus();
