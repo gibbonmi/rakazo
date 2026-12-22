@@ -1,5 +1,5 @@
 import { Trans } from "@lingui/react/macro";
-import type { DevPlanRevision, DevTaskDetail } from "@rakazo/contracts";
+import type { DevPlanRevision, DevPlanStep, DevTaskDetail } from "@rakazo/contracts";
 import {
   Button,
   Checkbox,
@@ -21,6 +21,28 @@ const lines = (text: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
+const stepToText = ({ title, detail }: DevPlanStep) =>
+  title.replace(/\s*[\r\n]\s*/g, " ") + (detail ? `\n${detail}`.replaceAll("\n", "\n    ") : "");
+
+/** The first line and every unindented line are titles. The rest is the detail of the step above. */
+function textToSteps(text: string): DevPlanStep[] {
+  const steps: { title: string; detail: string; sharedIndent: number }[] = [];
+  for (const line of text.split("\n")) {
+    const step = steps.at(-1);
+    const indent = line.search(/\S/);
+    if (step && indent !== 0) {
+      if (indent > 0) step.sharedIndent = Math.min(step.sharedIndent, indent);
+      step.detail += `${line.slice(step.sharedIndent)}\n`;
+    } else if (indent >= 0) {
+      steps.push({ title: line.trim(), detail: "", sharedIndent: Number.POSITIVE_INFINITY });
+    }
+  }
+  return steps.map(({ title, detail }, index) => {
+    const step = { id: `step-${index + 1}`, title };
+    return detail.trim() ? { ...step, detail: detail.trim() } : step;
+  });
+}
+
 export function PlanForm({
   task,
   plan,
@@ -34,13 +56,15 @@ export function PlanForm({
   onClose: () => void;
 }) {
   const [summary, setSummary] = useState(plan.summary);
-  const [steps, setSteps] = useState(() => plan.planSteps.map((step) => step.title).join("\n"));
+  const stepsBefore = plan.planSteps.map(stepToText).join("\n\n");
+  const [steps, setSteps] = useState(stepsBefore);
   const [scope, setScope] = useState(() => plan.writeScope.join("\n"));
   const [checks, setChecks] = useState(plan.namedChecks);
   const first = useRef<HTMLTextAreaElement>(null);
   useEffect(() => first.current?.focus(), []);
   const save = useSavePlan(task, onClose);
-  const complete = Boolean(summary.trim()) && lines(steps).length > 0;
+  const planSteps = steps === stepsBefore ? plan.planSteps : textToSteps(steps);
+  const complete = Boolean(summary.trim()) && planSteps.length > 0;
 
   return (
     <form
@@ -51,7 +75,7 @@ export function PlanForm({
         const configured = new Set(task.project.checkCommands.map((check) => check.name));
         save.run({
           summary: summary.trim(),
-          planSteps: lines(steps).map((title, index) => ({ id: `step-${index + 1}`, title })),
+          planSteps,
           writeScope: lines(scope),
           namedChecks: checks.filter((name) => configured.has(name)),
         });
@@ -74,7 +98,7 @@ export function PlanForm({
         </Field>
         <Field>
           <FieldLabel htmlFor="plan-steps">
-            <Trans>Steps (one per line)</Trans>
+            <Trans>Steps (one per line, with details indented below)</Trans>
           </FieldLabel>
           <Textarea
             id="plan-steps"

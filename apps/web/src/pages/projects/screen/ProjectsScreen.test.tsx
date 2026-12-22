@@ -2274,8 +2274,15 @@ describe("Approving a plan", () => {
     },
   );
 
-  it("approves the revision saved from the plan's card", async () => {
-    const server = servePlanned();
+  it("keeps each step's detail in an edit, and approves the revision saved from the plan's card", async () => {
+    const planSteps = [
+      { id: "s1", title: "Add\nunits", detail: "Petabytes first.\n\n  Then exabytes." },
+      { id: "s2", title: "Run the tests", detail: "All of them." },
+    ];
+    const server = servePlanned({
+      ...plannedTask,
+      plans: [{ ...plannedTask.plans[0]!, planSteps }],
+    });
     answer("devWorkspace/plans/save", (input: Input) => {
       const saved = {
         ...plannedTask.plans[0]!,
@@ -2290,24 +2297,37 @@ describe("Approving a plan", () => {
     await open();
 
     await click("Edit plan");
+    await click("Save plan");
+    await click("Edit plan");
     await enterText("#plan-summary", "Label petabytes and exabytes");
-    await enterText("#plan-steps", "Add both units");
+    const steps = field("#plan-steps")!.value.replace("Add units", "Add both units");
+    await enterText("#plan-steps", `Read the formatter\n  Units:\n    - kB\n\n${steps}`);
     await rereadEverything();
     expect(field("#plan-summary")?.value).toBe("Label petabytes and exabytes");
     await click("Save plan");
 
     expect(sentTo("devWorkspace/plans/save")).toEqual([
+      expect.objectContaining({ expectedPlanVersion: 1, planSteps }),
       {
         taskId: "task-1",
-        expectedPlanVersion: 1,
+        expectedPlanVersion: 2,
         expectedPlanApproved: false,
         clientNonce: expect.any(String),
         summary: "Label petabytes and exabytes",
-        planSteps: [{ id: "step-1", title: "Add both units" }],
+        planSteps: [
+          { id: "step-1", title: "Read the formatter", detail: "Units:\n  - kB" },
+          {
+            id: "step-2",
+            title: "Add both units",
+            detail: "Petabytes first.\n\n  Then exabytes.",
+          },
+          { id: "step-3", title: "Run the tests", detail: "All of them." },
+        ],
         writeScope: ["src/format.js"],
         namedChecks: ["test"],
       },
     ]);
+    expect(steps).toContain("Then exabytes.\n\nRun the tests");
     await click("Approve");
     expect(sentTo("devWorkspace/plans/approve")[0]).toMatchObject({ planVersion: 2 });
   });

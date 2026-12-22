@@ -148,7 +148,7 @@ function useRetryKeys() {
 
 type PlanEdit = {
   summary: string;
-  planSteps: { id: string; title: string }[];
+  planSteps: DevPlanRevision["planSteps"];
   writeScope: string[];
   namedChecks: string[];
 };
