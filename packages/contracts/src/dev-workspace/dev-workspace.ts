@@ -285,6 +285,7 @@ export const DevTaskSummarySchema = z.object({
   thinkingLevel: z.string().nullable(),
   interruptionReason: z.string().nullable(),
   hasPendingApproval: z.boolean(),
+  hasAnswer: z.boolean().optional(),
   latestCheckStatus: DevCheckStatusSchema.nullable(),
   phase: DevTaskPhaseSchema,
   changedFileCount: z.number().int().nonnegative(),

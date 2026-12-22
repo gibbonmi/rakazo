@@ -16,6 +16,7 @@ export type RailTask = {
   id: string;
   title: string;
   turn: RowTurn;
+  answered: boolean;
   stats: { additions: number; deletions: number } | null;
   checks: "passed" | "failed" | null;
   accepted: RailAcceptedState | null;
@@ -44,6 +45,7 @@ function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask
   return {
     id: summary.id,
     title: summary.title,
+    answered: phase === "new" && summary.hasAnswer === true,
     turn: phase ? TASK_PHASE_TURN[phase] : "unknown",
     stats: files
       ? {

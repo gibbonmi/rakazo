@@ -14,7 +14,14 @@ import {
   resolveBotAvatarSet,
 } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
-import { assertLeaseHeld, canViewBot, IsolationError, isUniqueViolation } from "@rakazo/db";
+import {
+  assertLeaseHeld,
+  canViewBot,
+  IsolationError,
+  isUniqueViolation,
+  safeIsSpaceOwner,
+  visibleBotWhere,
+} from "@rakazo/db";
 import * as z from "zod";
 import { readBranches } from "./workspace-accept-git.js";
 import { readCandidateAcceptance } from "./workspace-accept-records.js";
@@ -50,6 +57,7 @@ import {
 import {
   isUnfinishedCheck,
   liveCheckStatus,
+  readAnsweredThreads,
   readThreadTurns,
   taskPhase,
   taskPhaseGrantRead,
@@ -141,6 +149,11 @@ export async function listDevTasks(
     where: {
       spaceId: actor.spaceId,
       ownerUserId: actor.userId,
+      bot: {
+        spaceId: actor.spaceId,
+        ...visibleBotWhere(actor.userId, await safeIsSpaceOwner(deps.prisma, actor)),
+        ...(input.includeArchived ? {} : { archivedAt: null }),
+      },
       ...(input.projectId ? { projectId: input.projectId } : {}),
       ...(input.botId ? { botId: input.botId } : {}),
       ...(input.includeArchived ? {} : { archivedAt: null, project: { archivedAt: null } }),
@@ -155,7 +168,6 @@ export async function listDevTasks(
           avatarSet: true,
           modelProvider: true,
           modelId: true,
-          archivedAt: true,
         },
       },
       plans: taskPhasePlanRead,
@@ -211,8 +223,6 @@ export async function listDevTasks(
 
   const summaries: DevTaskSummary[] = [];
   for (const row of rows) {
-    if (!input.includeArchived && row.bot.archivedAt) continue;
-    if (!(await canViewBot(deps.prisma, actor, row.botId))) continue;
     const activeCandidate = row.activeCandidateId
       ? (candidateById.get(row.activeCandidateId) ?? null)
       : null;
@@ -273,7 +283,8 @@ export async function listDevTasks(
       updatedAt: row.updatedAt.toISOString(),
     });
   }
-  return summaries;
+  const answers = await readAnsweredThreads(deps.prisma, actor, summaries, turns);
+  return summaries.map((summary) => ({ ...summary, hasAnswer: answers.has(summary.threadId) }));
 }
 
 export async function reconcileTaskWorkspace(
@@ -429,6 +440,12 @@ export async function getDevTaskDetail(
     writerActive,
     turn,
   });
+  const answers = await readAnsweredThreads(
+    deps.prisma,
+    actor,
+    [{ threadId: task.threadId, botId: task.botId, phase }],
+    turns,
+  );
   const repoPath = task.project.repositoryPath;
   const branches = candidates.some((row) => row.acceptedRef) ? await readBranches(repoPath) : [];
   const mappedCandidates = candidates.map((row) => ({
@@ -476,6 +493,7 @@ export async function getDevTaskDetail(
     thinkingLevel: freshTask.thinkingLevel,
     interruptionReason: freshTask.interruptionReason,
     hasPendingApproval: turn.kind === "asking",
+    hasAnswer: answers.has(task.threadId),
     latestCheckStatus: latestActiveCheck?.status ?? null,
     phase,
     changedFileCount: activeCandidate?.changedFiles.length ?? 0,
