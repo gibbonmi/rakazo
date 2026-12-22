@@ -20,6 +20,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parent
+WORKSPACE_CHECKS = ROOT.parent / "sandboxes/workspace-checks"
 spec = importlib.util.spec_from_file_location("host_alert", ROOT / "host-alert.py")
 alerts = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(alerts)
@@ -66,6 +67,52 @@ class BaseImageTests(unittest.TestCase):
                         self.assertRegex(image, r"@sha256:[0-9a-f]{64}$")
                 if len(parts) >= 4 and parts[-2].upper() == "AS":
                     stages.add(parts[-1].lower())
+
+    def test_workspace_checks_base_is_the_local_computer_image_by_digest(self):
+        lines = [line.split() for line in (WORKSPACE_CHECKS / "Dockerfile").read_text().splitlines()]
+        bases = [line[1:] for line in lines if line and line[0].upper() == "FROM"]
+        self.assertEqual(bases, [["rakazo/computer:local@${COMPUTER_DIGEST}"]])
+        self.assertIn(["ARG", "COMPUTER_DIGEST"], lines)
+
+    def test_workspace_checks_refuse_a_computer_image_this_checkout_did_not_build(self):
+        built, other = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        cases = {
+            "missing record": (None, built, "No recorded digest"),
+            "empty record": ("", built, "not an image digest"),
+            "truncated record": (built[:-1], built, "not an image digest"),
+            "two digests": (built + "\n" + built, built, "not an image digest"),
+            "missing image": (built, "no-image", "Cannot read"),
+            "engine without digests": (built, "no-digest", "containerd image store"),
+            "replaced tag": (built, other, "but this checkout built " + built),
+        }
+        for name, (record, engine, refusal) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                checkout = Path(directory)
+                script = checkout / "infra/sandboxes/workspace-checks/build.sh"
+                script.parent.mkdir(parents=True)
+                script.write_text((WORKSPACE_CHECKS / "build.sh").read_text())
+                if record is not None:
+                    (checkout / ".computer-image-digest").write_text(record)
+                docker = checkout / "bin/docker"
+                docker.parent.mkdir()
+                docker.write_text(
+                    """#!/bin/sh
+echo "$*" >>"$DOCKER_CALLS"
+case "$ENGINE $*" in
+  no-image*|no-digest*--format*) exit 1 ;;
+  *--format*) echo "$ENGINE" ;;
+esac
+"""
+                )
+                docker.chmod(0o755)
+                calls = checkout / "calls"
+                calls.touch()
+                env = {"PATH": f"{docker.parent}:{os.environ['PATH']}", "ENGINE": engine, "DOCKER_CALLS": str(calls)}
+                result = subprocess.run(["bash", script], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(refusal, result.stderr)
+                self.assertIn("Run pnpm sandbox:build", result.stderr)
+                self.assertNotRegex(calls.read_text(), r"(?m)^(build|pull|tag)")
 
 
 class AuditShipTests(unittest.TestCase):
