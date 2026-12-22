@@ -5,18 +5,17 @@ cd "$(dirname "$0")/../../.."
 image=${1:-rakazo/projects-checks:local}
 
 refuse() {
-  echo "$1 $2" >&2
+  echo "$1 Run pnpm sandbox:build in this checkout, then retry." >&2
   exit 1
 }
-rebuild="Run pnpm sandbox:build in this checkout, then retry."
 
-computer_digest=$(cat .computer-image-digest) || refuse "No recorded digest for rakazo/computer:local." "$rebuild"
-[[ $computer_digest =~ ^sha256:[0-9a-f]{64}$ ]] || refuse ".computer-image-digest is not an image digest." "$rebuild"
-docker image inspect rakazo/computer:local >/dev/null || refuse "Cannot read rakazo/computer:local." "$rebuild"
+computer_digest=$(cat .computer-image-digest) || refuse "No recorded digest for rakazo/computer:local."
+[[ $computer_digest =~ ^sha256:[0-9a-f]{64}$ ]] || refuse ".computer-image-digest is not an image digest."
+docker image inspect rakazo/computer:local >/dev/null || refuse "Cannot read rakazo/computer:local."
 local_digest=$(docker image inspect --format '{{.Descriptor.Digest}}' rakazo/computer:local) ||
-  refuse "Docker reports no digest for local images." "Turn on its containerd image store. $rebuild"
+  refuse "Docker reports no digest for local images. Use Docker Engine and CLI 28 or later (API 1.48) with the containerd image store turned on."
 [[ $local_digest == "$computer_digest" ]] ||
-  refuse "rakazo/computer:local is $local_digest, but this checkout built $computer_digest." "$rebuild"
+  refuse "rakazo/computer:local is $local_digest, but this checkout built $computer_digest."
 
 context=$(mktemp -d)
 trap 'rm -rf "$context"' EXIT

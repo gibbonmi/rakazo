@@ -82,7 +82,7 @@ class BaseImageTests(unittest.TestCase):
             "truncated record": (built[:-1], built, "not an image digest"),
             "two digests": (built + "\n" + built, built, "not an image digest"),
             "missing image": (built, "no-image", "Cannot read"),
-            "engine without digests": (built, "no-digest", "containerd image store"),
+            "engine without digests": (built, "no-digest", "28 or later (API 1.48) with the containerd image store"),
             "replaced tag": (built, other, "but this checkout built " + built),
         }
         for name, (record, engine, refusal) in cases.items():
