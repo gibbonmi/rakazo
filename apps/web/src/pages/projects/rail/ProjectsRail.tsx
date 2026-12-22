@@ -1,19 +1,24 @@
+import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { cn, Spinner } from "@rakazo/ui-web";
+import { Button, cn, ListSearchInput, SectionHeading, Spinner } from "@rakazo/ui-web";
 import { Check, FolderGit2, GitBranch, Plus, Sparkles, X } from "lucide-react";
+import { useRef, useState } from "react";
 import { CopyButton } from "../../../components/CopyButton";
 import { IconTooltip } from "../../../components/IconTooltip";
 import { IconAction } from "../IconAction";
 import { LineCounts } from "../task/LineCounts";
 import { TurnMark } from "../task/TurnMark";
-import type { RailRepository, RailTask, SetupLine } from "./rail-model";
+import type { TaskPhase } from "../task-phase";
+import type { RailRepository, RailTask, RowTurn, SetupLine } from "./rail-model";
 
 function TaskRow({
   task,
+  subtitle,
   selected,
   onSelect,
 }: {
   task: RailTask;
+  subtitle?: string;
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -30,7 +35,19 @@ function TaskRow({
         )}
       >
         <TurnMark turn={task.turn} />
-        <span className="min-w-0 flex-1 truncate">{task.title}</span>
+        <span className="min-w-0 flex-1 py-1">
+          <span className="block truncate" title={task.title}>
+            {task.title}
+          </span>
+          {subtitle ? (
+            <span className="flex gap-2 text-caption text-muted-foreground">
+              <span className="shrink-0">{subtitle}</span>
+              <span className="ms-auto truncate" title={task.bot.name}>
+                {task.bot.name}
+              </span>
+            </span>
+          ) : null}
+        </span>
         {task.stats ? <LineCounts {...task.stats} /> : null}
         {task.accepted ? (
           <GitBranch
@@ -96,6 +113,125 @@ function SetupCard({ line }: { line: Exclude<SetupLine, { kind: "eligibility" }>
   );
 }
 
+function TaskList({
+  tasks,
+  selectedTaskId,
+  onSelect,
+}: {
+  tasks: RailTask[];
+  selectedTaskId: string | null;
+  onSelect: (taskId: string) => void;
+}) {
+  const { t } = useLingui();
+  const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  const filter = query.trim().toLowerCase();
+  const rowsByTurn: Record<RowTurn, RailTask[]> = { you: [], agent: [], unknown: [], closed: [] };
+  let hidden = 0;
+  for (const task of tasks) {
+    if (
+      !filter ||
+      task.title.toLowerCase().includes(filter) ||
+      task.bot.name.toLowerCase().includes(filter)
+    ) {
+      rowsByTurn[task.turn].push(task);
+    } else if (task.turn === "you") {
+      hidden++;
+    }
+  }
+  const bots = new Set(
+    rowsByTurn.agent.filter((task) => task.phase !== "checking").map((task) => task.bot.id),
+  ).size;
+  const phases: Record<TaskPhase, string> = {
+    new: t`New`,
+    planning: t`Planning`,
+    plan_ready: t`Plan ready`,
+    working: t`Working`,
+    asking: t`Waiting for input`,
+    stopped: t`Stopped`,
+    changed: t`Changes ready`,
+    checking: t`Checking`,
+    check_failed: t`Check failed`,
+    check_interrupted: t`Check interrupted`,
+    verified: t`Checks passed`,
+    accepted: t`Accepted`,
+    failed: t`Failed`,
+    interrupted: t`Interrupted`,
+    drifted: t`Workspace changed`,
+    archived: t`Archived`,
+  };
+  const labels: Record<RowTurn, string> = {
+    you: t`Needs you`,
+    agent: t`In progress`,
+    unknown: t`Status unavailable`,
+    closed: t`Closed`,
+  };
+  const grouped = tasks.length > 1 || query !== "";
+  return (
+    <>
+      {grouped && (
+        <div className="sticky top-0 z-10 bg-sidebar py-1">
+          <ListSearchInput
+            inputRef={search}
+            query={query}
+            setQuery={setQuery}
+            type="search"
+            label={t`Find a task or bot`}
+            placeholder={t`Find a task or bot`}
+          />
+          {hidden > 0 && (
+            <Button
+              variant="text"
+              size="sm"
+              onClick={() => {
+                setQuery("");
+                search.current?.focus();
+                search.current?.closest("section")?.scrollIntoView?.({ block: "start" });
+              }}
+            >
+              {t`${plural(hidden, { one: "Show # hidden decision", other: "Show # hidden decisions" })}`}
+            </Button>
+          )}
+        </div>
+      )}
+      {Object.values(rowsByTurn).every((rows) => rows.length === 0) && (
+        <p className="p-2 text-body-sm text-muted-foreground">
+          <Trans>No matching tasks</Trans>
+        </p>
+      )}
+      {(["you", "agent", "unknown", "closed"] as const).map((turn) => {
+        const rows = rowsByTurn[turn];
+        if (!rows.length) return null;
+        return (
+          <div key={turn}>
+            {grouped && (
+              <SectionHeading variant="label" className="flex items-center gap-1.5 px-2 pt-2 pb-1">
+                {labels[turn]} <span>{rows.length}</span>
+                {turn === "agent" && bots > 0 && (
+                  <span className="ms-auto">{t`${plural(bots, { one: "# bot", other: "# bots" })}`}</span>
+                )}
+              </SectionHeading>
+            )}
+            <ul className="mt-0.5 space-y-0.5">
+              {rows.map((task) => (
+                <TaskRow
+                  key={task.id}
+                  task={task}
+                  subtitle={
+                    grouped ? (task.phase ? phases[task.phase] : labels.unknown) : undefined
+                  }
+                  selected={task.id === selectedTaskId}
+                  onSelect={() => onSelect(task.id)}
+                />
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 function RepositoryGroup({
   repository,
   opening,
@@ -149,16 +285,11 @@ function RepositoryGroup({
         <IconAction icon={Plus} name={t`New task`} onClick={onCompose} />
       </div>
       {projectId && tasks.length > 0 ? (
-        <ul className="mt-0.5 space-y-0.5">
-          {tasks.map((task) => (
-            <TaskRow
-              key={task.id}
-              task={task}
-              selected={task.id === selectedTaskId}
-              onSelect={() => onSelectTask(repository, task.id)}
-            />
-          ))}
-        </ul>
+        <TaskList
+          tasks={tasks}
+          selectedTaskId={selectedTaskId}
+          onSelect={(taskId) => onSelectTask(repository, taskId)}
+        />
       ) : null}
     </section>
   );

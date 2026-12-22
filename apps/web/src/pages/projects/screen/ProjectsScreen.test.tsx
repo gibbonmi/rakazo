@@ -456,6 +456,45 @@ describe("The Projects frame", () => {
   const taskRow = (title: string) =>
     all("li button", rail()).find((item) => item.textContent?.includes(title))!;
 
+  it("finds work by bot without losing the open draft or a newly waiting decision", async () => {
+    const running = { ...sampleTaskDetail, phase: "working" as const };
+    const other = {
+      ...formatTask,
+      phase: "planning" as const,
+      botId: "bot-2",
+      bot: { ...formatTask.bot, id: "bot-2", name: "Orbit" },
+    };
+    const checking = {
+      ...formatTask,
+      id: "task-3",
+      title: "Verify import",
+      botId: "bot-3",
+      bot: { ...formatTask.bot, id: "bot-3", name: "Iris" },
+      phase: "checking" as const,
+    };
+    const sameBot = { ...running, title: "More work", id: "task-4" };
+    serveTasks(running, other, checking, sameBot);
+    await open();
+    const box = await typeInto(composer(), "Leave this here", "draft");
+    expect(rail().textContent).toContain("2 bots");
+    const input = await enterText('input[aria-label="Find a task or bot"]', "oRBit");
+    expect(all("li button", rail())).toEqual([taskRow(other.title)]);
+    serveTasks(other, checking, { ...running, phase: "check_failed" });
+    await signal("runs");
+    expect(input.value).toBe("oRBit");
+    await click("Show 1 hidden decision", rail());
+    expect(document.activeElement).toBe(input);
+    expect(all("li button", rail())[0]).toBe(taskRow(running.title));
+    expect(taskRow(running.title).getAttribute("aria-current")).toBe("page");
+    expect(taskRow(running.title).textContent).toContain("Check failed");
+    expect(composer()).toBe(box);
+    expect(box.value).toBe("Leave this here");
+    await typeInto(input, "IMPORT", "task search");
+    expect(all("li button", rail())).toEqual([taskRow(checking.title)]);
+    await openTask(checking.title);
+    expect(address).toBe("/app/projects/proj-1/tasks/task-3");
+  });
+
   it("keeps a task the agent is working on marked as the agent's after you leave it", async () => {
     serveTasks({ ...sampleTaskDetail, phase: "planning" }, formatTask);
     await open();
