@@ -2705,6 +2705,49 @@ describe("What the agent did", () => {
       "Binary files a/assets/logo.png and b/assets/logo.png differ",
     );
   });
+
+  it("shows an executable bit above the lines of a changed or new file, in the thread and the review", async () => {
+    const candidate = {
+      ...sampleTaskDetail.activeCandidate!,
+      changedFiles: [
+        {
+          path: "build.sh",
+          status: "modified" as const,
+          additions: 1,
+          deletions: 1,
+          patch:
+            "diff --git a/build.sh b/build.sh\nold mode 100644\nnew mode 100755\nindex 1111111..2222222\n--- a/build.sh\n+++ b/build.sh\n@@ -1,2 +1,2 @@\n old mode 100755\n-echo one\n+echo two\n",
+        },
+        {
+          path: "release.sh",
+          status: "added" as const,
+          additions: 1,
+          deletions: 0,
+          patch:
+            "diff --git a/release.sh b/release.sh\nnew file mode 100755\nindex 0000000..3333333\n--- /dev/null\n+++ b/release.sh\n@@ -0,0 +1 @@\n+echo three\n",
+        },
+        {
+          path: "notes.md",
+          status: "added" as const,
+          additions: 1,
+          deletions: 0,
+          patch:
+            "diff --git a/notes.md b/notes.md\nnew file mode 100644\nindex 0000000..4444444\n--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1 @@\n+Notes\n",
+        },
+      ],
+    };
+    serveTasks({ ...ran, activeCandidate: candidate, candidates: [candidate] });
+    await open();
+    for (const file of candidate.changedFiles) await click(file.path, thread());
+
+    for (const pane of [thread(), document.body.querySelector('[aria-label="Review"]')!]) {
+      expect(pane.textContent).toContain(
+        "old mode 100644new mode 1007551 old mode 1007552−echo one2+echo two",
+      );
+      expect(pane.textContent).toContain("new file mode 1007551+echo three");
+      expect(pane.textContent).not.toContain("new file mode 100644");
+    }
+  });
 });
 
 describe("Accepting, redoing, and undoing a change", () => {
