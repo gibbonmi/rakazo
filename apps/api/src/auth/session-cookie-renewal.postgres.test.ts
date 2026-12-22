@@ -50,7 +50,7 @@ it.skipIf(!databaseUrl)(
       expect(fresh.status).toBe(200);
       expect(sessionCookies(fresh)).toEqual([]);
 
-      // Three days on, the next request renews the session.
+      // 26 idle days on, the next request renews the session for another 30.
       const user = await system.user.findUniqueOrThrow({ where: { email } });
       const aged = new Date(Date.now() + 4 * DAY_MS);
       await system.session.updateMany({
@@ -61,9 +61,9 @@ it.skipIf(!databaseUrl)(
       expect(renewed.status).toBe(200);
       const [sent] = sessionCookies(renewed);
       expect(sent).toContain(cookie.split("; ").find((part) => part.includes("session_token="))!);
-      expect(Number(/max-age=(\d+)/i.exec(sent ?? "")?.[1])).toBeGreaterThan(6 * 24 * 60 * 60);
+      expect(Number(/max-age=(\d+)/i.exec(sent ?? "")?.[1])).toBeGreaterThan(29 * 24 * 60 * 60);
       const stored = await system.session.findFirstOrThrow({ where: { userId: user.id } });
-      expect(stored.expiresAt.getTime()).toBeGreaterThan(aged.getTime() + DAY_MS);
+      expect(stored.expiresAt.getTime()).toBeGreaterThan(Date.now() + 29 * DAY_MS);
 
       // The desktop app sends its device token beside the window's cookie.
       await system.session.updateMany({
