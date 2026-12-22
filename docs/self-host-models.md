@@ -390,6 +390,9 @@ control. Private endpoints require `MCP_ALLOW_PRIVATE_ENDPOINT=true` for the dep
 To let one account in one Space use one model server on the API's own computer while that flag
 stays off, set `RAKAZO_MODEL_ENDPOINT_GRANTS` to the same value on the API and worker:
 `[{"userId":"replace-with-user-id","spaceId":"replace-with-space-id","baseUrl":"http://127.0.0.1:8080/v1"}]`.
+The shipped Compose files do not pass `RAKAZO_MODEL_ENDPOINT_GRANTS` to the API or worker, and
+container loopback is not the host. To use this option, run the API and worker outside containers
+on the same host as the model server.
 Each `baseUrl` must be exactly `http://127.0.0.1:<port>/v1`; `localhost`, other paths, a missing port,
 or HTTPS make the whole value invalid, and an invalid value grants nothing. The person connects the
 server as a personal **OpenAI-compatible** model with that base URL. Discovery, save and every run

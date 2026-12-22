@@ -85,7 +85,7 @@ const NOT_PASSED: Record<string, string> = {
   RAKAZO_WORKSPACE_STATE_DIR: LOCAL_PROJECTS,
   RAKAZO_WORKSPACE_CHECK_IMAGE: LOCAL_PROJECTS,
   RAKAZO_MODEL_ENDPOINT_GRANTS:
-    "grants only 127.0.0.1 model servers, which a container cannot reach on its host",
+    "per-account grants for model servers on the API and worker host, outside the shipped stacks",
   LOCAL_VM_CLI: LOCAL_VM,
   LOCAL_VM_COMPUTER_IMAGE: LOCAL_VM,
   LOCAL_VM_CPUS: LOCAL_VM,
