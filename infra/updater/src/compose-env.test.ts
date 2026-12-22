@@ -44,6 +44,8 @@ const KUBERNETES_SANDBOX =
 const LOCAL_VM = "Mac VM computers, which only the desktop app's native stack runs";
 const PROTECTED_BROWSER_HOST =
   "the protected sign-in launcher uses host paths and runs on the container engine host";
+const LOCAL_PROJECTS =
+  "Projects needs host repositories, Git and Docker, which the api and worker containers lack";
 const NOT_PASSED: Record<string, string> = {
   VITEST: "set by the test runner",
   OWNER_EMAIL: "bootstrap-owner CLI input, passed on its own command line",
@@ -64,6 +66,7 @@ const NOT_PASSED: Record<string, string> = {
     "Node's own switch, read so a hostname CONNECT stays off while verification is disabled",
   AWS_KMS_PROFILE: "for maintainer laptops; servers use AWS_KMS_ACCESS_KEY_ID and its secret",
   GIT_SHA: "baked into the image at build time; a pass-through entry would unset it",
+  PATH: "set by the image; a pass-through entry would replace it with the host's",
   SHELL: "host shell for the desktop computer, which only the Electron app runs",
   CLOUDFLARE_ACCOUNT_ID: "written into Pi's environment from stored gateway settings",
   CLOUDFLARE_GATEWAY_ID: "written into Pi's environment from stored gateway settings",
@@ -77,6 +80,9 @@ const NOT_PASSED: Record<string, string> = {
   RAKAZO_ENV_FILE: "set by the desktop app's native stack so no stray .env is read",
   PROTECTED_BROWSER_IMAGE: PROTECTED_BROWSER_HOST,
   PROTECTED_BROWSER_SECCOMP_PROFILE: PROTECTED_BROWSER_HOST,
+  RAKAZO_WORKSPACE_ROOTS: LOCAL_PROJECTS,
+  RAKAZO_WORKSPACE_STATE_DIR: LOCAL_PROJECTS,
+  RAKAZO_WORKSPACE_CHECK_IMAGE: LOCAL_PROJECTS,
   LOCAL_VM_CLI: LOCAL_VM,
   LOCAL_VM_COMPUTER_IMAGE: LOCAL_VM,
   LOCAL_VM_CPUS: LOCAL_VM,
@@ -139,8 +145,11 @@ const INDIRECT = {
 
 const ENV_NAME = "[A-Z][A-Z0-9_]+";
 const READ_PATTERNS = [
-  // process.env.NAME, env.NAME, source?.NAME, environment.NAME
-  new RegExp(`(?:process\\.env|\\benv|\\bsource|\\benvironment)\\??\\.(${ENV_NAME})\\b`, "g"),
+  // process.env.NAME, env.NAME, source?.NAME, environment.NAME, but not `env.NAME = value`
+  new RegExp(
+    `(?:process\\.env|\\benv|\\bsource|\\benvironment)\\??\\.(${ENV_NAME})\\b(?!\\s*=(?!=))`,
+    "g",
+  ),
   // process.env["NAME"]
   new RegExp(`(?:process\\.env|\\benv|\\bsource)\\[\\s*["'\`](${ENV_NAME})["'\`]\\s*\\]`, "g"),
   // required("NAME") / required(source, "NAME")
