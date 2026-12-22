@@ -5,9 +5,11 @@ import type {
   DevRecoveryAction,
   DevTaskDetail,
 } from "@rakazo/contracts";
+import { DEV_PLAN_CHANGED } from "@rakazo/contracts";
 import { errorStatus, newClientId, newestSeq, planGoAheadNonce } from "@rakazo/core";
+import { toast } from "@rakazo/ui-web";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   beginComposerDraftSubmission,
   keepComposerRetryNonce,
@@ -16,8 +18,8 @@ import {
 } from "../../../lib/composer/composer-draft";
 import { useSave, useSpaceQueries } from "../../../lib/query/query";
 import { spaceChanged } from "../../../lib/query/space-changes";
-import { errorText } from "../../../lib/query/user-error";
-import { planBeforeStartOver } from "../plan-state";
+import { errorCode, errorText } from "../../../lib/query/user-error";
+import { planAsSeen, planBeforeStartOver } from "../plan-state";
 import { approvalGrants, grantKey } from "../task/plan-approval";
 import type { TaskPhase } from "../task-phase";
 import {
@@ -247,15 +249,53 @@ export function useApprovePlan(task: DevTaskDetail, thread: TaskThread, phase: T
   };
 }
 
-export function useSavePlan(taskId: string, onSaved: () => void) {
+/** Call it when the form opens: the task keeps refreshing behind the person's words. */
+export function useSavePlan(task: DevTaskDetail, onSaved: () => void) {
   const { t } = useLingui();
   const queries = useSpaceQueries();
-  return useSave({
-    save: (plan: PlanEdit, client) => client.devWorkspace.plans.save({ taskId, ...plan }),
-    stale: [queries.devWorkspace.tasks.get.key(), queries.devWorkspace.tasks.list.key()],
+  const queryClient = useQueryClient();
+  const keys = useRetryKeys();
+  const [planSeen, setPlanSeen] = useState(() => planAsSeen(task));
+  const [refusal, setShownRefusal] = useState<string | null>(null);
+  const save = useSave({
+    save: async (input: ReturnType<typeof submission>, client) => {
+      try {
+        return await client.devWorkspace.plans.save(input);
+      } finally {
+        await spaceChanged("projects", queryClient);
+      }
+    },
     onSaved,
-    failed: t`Could not save plan`,
+    onFailed: (error) => {
+      const reason = errorText(error, t`Could not save plan`);
+      const refreshed = queryClient.getQueryData<DevTaskDetail>(
+        queries.devWorkspace.tasks.get.queryKey({ input: { taskId: task.id } }),
+      );
+      const planNow = refreshed ? planAsSeen(refreshed) : planSeen;
+      const planMoved =
+        planNow.expectedPlanVersion !== planSeen.expectedPlanVersion ||
+        planNow.expectedPlanApproved !== planSeen.expectedPlanApproved;
+      // Only a plan that is shown with its refusal counts as seen.
+      if (errorCode(error) !== DEV_PLAN_CHANGED || !planMoved) {
+        setShownRefusal(null);
+        toast.error(reason);
+        return;
+      }
+      setPlanSeen(planNow);
+      setShownRefusal(reason);
+    },
   });
+
+  function submission(edit: PlanEdit) {
+    const request = { taskId: task.id, ...planSeen, ...edit };
+    return { ...request, clientNonce: keys.obtain(JSON.stringify(request), "plan") };
+  }
+
+  return {
+    pending: save.pending,
+    refusal,
+    run: (edit: PlanEdit) => save.run(submission(edit)),
+  };
 }
 
 export function useRunChecks(task: DevTaskDetail) {

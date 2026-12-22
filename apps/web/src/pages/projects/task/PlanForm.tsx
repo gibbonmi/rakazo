@@ -9,7 +9,9 @@ import {
   FormActions,
   Textarea,
 } from "@rakazo/ui-web";
+import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
+import { Notice } from "../../../components/Notice";
 import { useSavePlan } from "../screen/task-actions";
 import { commandLine } from "./task-view";
 
@@ -22,10 +24,13 @@ const lines = (text: string) =>
 export function PlanForm({
   task,
   plan,
+  currentPlan,
   onClose,
 }: {
   task: DevTaskDetail;
   plan: DevPlanRevision;
+  /** What a refused save shows below the person's words. */
+  currentPlan: ReactNode;
   onClose: () => void;
 }) {
   const [summary, setSummary] = useState(plan.summary);
@@ -34,7 +39,7 @@ export function PlanForm({
   const [checks, setChecks] = useState(plan.namedChecks);
   const first = useRef<HTMLTextAreaElement>(null);
   useEffect(() => first.current?.focus(), []);
-  const save = useSavePlan(task.id, onClose);
+  const save = useSavePlan(task, onClose);
   const complete = Boolean(summary.trim()) && lines(steps).length > 0;
 
   return (
@@ -63,6 +68,7 @@ export function PlanForm({
             rows={2}
             value={summary}
             onChange={(event) => setSummary(event.target.value)}
+            readOnly={save.pending}
             required
           />
         </Field>
@@ -75,6 +81,7 @@ export function PlanForm({
             rows={3}
             value={steps}
             onChange={(event) => setSteps(event.target.value)}
+            readOnly={save.pending}
             required
           />
         </Field>
@@ -87,6 +94,7 @@ export function PlanForm({
             rows={2}
             value={scope}
             onChange={(event) => setScope(event.target.value)}
+            readOnly={save.pending}
             className="font-mono"
           />
         </Field>
@@ -97,6 +105,7 @@ export function PlanForm({
               <Checkbox
                 id={id}
                 checked={checks.includes(check.name)}
+                readOnly={save.pending}
                 onCheckedChange={(checked) =>
                   setChecks((current) => {
                     const others = current.filter((name) => name !== check.name);
@@ -111,6 +120,12 @@ export function PlanForm({
           );
         })}
       </FieldGroup>
+      {save.refusal ? (
+        <>
+          <Notice tone="error">{save.refusal}</Notice>
+          {currentPlan}
+        </>
+      ) : null}
       <FormActions>
         <Button type="button" variant="secondary" onClick={onClose}>
           <Trans>Cancel</Trans>

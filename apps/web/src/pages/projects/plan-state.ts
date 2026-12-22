@@ -46,6 +46,17 @@ export function hasActiveGrant(
   );
 }
 
+/** The plan as the person sees it now, which is all a save may replace. */
+export function planAsSeen(task: DevTaskDetail) {
+  const plan = latestPlanRevision(task);
+  return {
+    expectedPlanVersion: task.activePlanVersion,
+    expectedPlanApproved:
+      hasActiveGrant(task, plan, "workspace.write") ||
+      hasActiveGrant(task, plan, "workspace.check"),
+  };
+}
+
 export function planApprovalKey(
   planVersion: number,
   workspaceGeneration: number,

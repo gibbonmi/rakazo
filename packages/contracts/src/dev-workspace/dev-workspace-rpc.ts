@@ -21,6 +21,9 @@ import {
 
 const OperationKeySchema = z.string().trim().min(1).max(200);
 
+/** A plan save was refused because that plan has since been replaced or approved. */
+export const DEV_PLAN_CHANGED = "DEV_PLAN_CHANGED";
+
 export const devWorkspaceRpc = {
   devWorkspace: {
     capabilities: oc.output(DevWorkspaceCapabilitiesSchema),
@@ -128,6 +131,10 @@ export const devWorkspaceRpc = {
             namedChecks: z.array(z.string().trim().min(1).max(80)).max(24),
             /** The plan this save replaces. Refused once a newer plan is in place. */
             expectedPlanVersion: z.number().int().positive().optional(),
+            /** Whether that plan was approved when last seen. False is refused if it now is. */
+            expectedPlanApproved: z.boolean().optional(),
+            /** Names this save. Sent again, it answers with the plan it already made. */
+            clientNonce: OperationKeySchema.optional(),
           }),
         )
         .output(DevPlanRevisionSchema),

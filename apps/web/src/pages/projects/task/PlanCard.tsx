@@ -23,6 +23,14 @@ function ChipRow({ label, children }: { label: ReactNode; children: ReactNode })
   );
 }
 
+function PlanTitle({ item: { revision } }: { item: PlanItem }) {
+  return (
+    <span className="text-body-sm font-medium">
+      {revision === null ? <Trans>Plan</Trans> : <Trans>Plan v{revision}</Trans>}
+    </span>
+  );
+}
+
 function matchesScopeHint(rule: string, path: string): boolean {
   const base = rule.replace(/^\.\//, "").replace(/\/?\**$/, "");
   return base === "" || base === "." || path === base || path.startsWith(`${base}/`);
@@ -99,38 +107,49 @@ export function PlanCard({
   editable: boolean;
 }) {
   const { t } = useLingui();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<PlanItem | null>(null);
   const [open, setOpen] = useState(false);
   const pencil = useRef<HTMLButtonElement>(null);
   const wasEditing = useRef(false);
   useEffect(() => {
     if (wasEditing.current && !editing) pencil.current?.focus();
-    wasEditing.current = editing;
+    wasEditing.current = editing !== null;
   }, [editing]);
-  const { plan, revision, standing } = item;
-  const title = (
-    <span className="text-body-sm font-medium">
-      {revision === null ? <Trans>Plan</Trans> : <Trans>Plan v{revision}</Trans>}
-    </span>
+  const { plan, standing } = item;
+  const approvedMark = (
+    <Check role="img" aria-label={t`Approved`} className="size-3.5 text-success" />
   );
 
   if (editing) {
     return (
       <section aria-label={t`Plan`} className="space-y-3 rounded-xl border border-border p-3">
-        {title}
-        <PlanForm task={task} plan={plan} onClose={() => setEditing(false)} />
+        <PlanTitle item={editing} />
+        <PlanForm
+          task={task}
+          plan={editing.plan}
+          currentPlan={
+            <>
+              <div className="flex items-center gap-2">
+                {standing === "approved" ? approvedMark : null}
+                <PlanTitle item={item} />
+              </div>
+              <PlanBody task={task} plan={plan} approved={standing === "approved"} />
+            </>
+          }
+          onClose={() => setEditing(null)}
+        />
       </section>
     );
   }
 
   const edit = editable ? (
-    <IconAction ref={pencil} icon={Pencil} name={t`Edit plan`} onClick={() => setEditing(true)} />
+    <IconAction ref={pencil} icon={Pencil} name={t`Edit plan`} onClick={() => setEditing(item)} />
   ) : null;
 
   if (standing === "draft") {
     return (
       <section aria-label={t`Plan`} className="space-y-3 rounded-xl border border-border p-3">
-        {title}
+        <PlanTitle item={item} />
         <PlanBody task={task} plan={plan} approved={false} />
         <div className="flex justify-end gap-2">
           {edit}
@@ -165,8 +184,8 @@ export function PlanCard({
             />
           }
         >
-          <Check role="img" aria-label={t`Approved`} className="size-3.5 text-success" />
-          {title}
+          {approvedMark}
+          <PlanTitle item={item} />
           <span className="flex items-center gap-2 font-mono text-caption">
             <span
               role="img"
