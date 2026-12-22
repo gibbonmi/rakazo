@@ -27,7 +27,7 @@ import {
 
 const LOCAL_CHECK_IMAGE = "rakazo/computer:local";
 
-const LINT_IMAGE = process.env.RAKAZO_WORKSPACE_CHECK_IMAGE || "rakazo/projects-checks:local";
+const LINT_IMAGE = process.env.RAKAZO_WORKSPACE_CHECK_TEST_IMAGE || "rakazo/projects-checks:local";
 
 function hasLocalDockerImage(image: string): boolean {
   try {

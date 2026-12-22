@@ -20,7 +20,7 @@ bash infra/sandboxes/workspace-checks/build.sh
 REQUIRE_WORKSPACE_CHECK_DOCKER=1 pnpm exec vitest run packages/adapters/src/dev-workspace/workspace-checks.test.ts
 ```
 
-The build uses the computer image with the recorded digest and copies the installed tools into a temporary build directory. It checks the Node, pnpm and Biome versions inside the image. The default tag is `rakazo/projects-checks:local`. Pass another tag as the first argument to leave an existing image untouched, and set `RAKAZO_WORKSPACE_CHECK_IMAGE` to that tag to test it.
+The build uses the computer image with the recorded digest and copies the installed tools into a temporary build directory. It checks the Node, pnpm and Biome versions inside the image. The default tag is `rakazo/projects-checks:local`. Pass another tag as the first argument to leave an existing image untouched, and set `RAKAZO_WORKSPACE_CHECK_TEST_IMAGE` to that tag to test it.
 
 The build stops if the digest is missing or invalid, or if `rakazo/computer:local` is now a different image. A Compose build or another checkout can replace that tag. To continue, run `pnpm sandbox:build` again in this checkout.
 
