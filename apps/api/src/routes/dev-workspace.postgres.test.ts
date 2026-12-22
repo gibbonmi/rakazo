@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -3901,6 +3902,42 @@ describePostgres(
         reconciliation: { workspaceExists: false },
         activeCandidate: { acceptedRef: branch, acceptedRefState: "present" },
       });
+    });
+
+    it("treats a changed file's new mode as drift, even when another writer keeps that from being saved", async (test) => {
+      const { taskId, candidate, client, check, expectPhase, recordCheck, taskRow } =
+        await seedChangedTask();
+      const worktree = (await taskRow(taskId)).workspacePath!;
+      const recordsModes = execFileSync("git", ["config", "core.fileMode"], {
+        cwd: worktree,
+        env: gitEnv,
+        encoding: "utf8",
+      });
+      if (recordsModes.trim() !== "true") test.skip();
+      await recordCheck(taskId, candidate.id, "test", "passed");
+      await check(taskId, candidate.id);
+      await expectPhase(taskId, "verified");
+
+      chmodSync(path.join(worktree, "src/formatter.mjs"), 0o755);
+      const gate = gateGit(" status --porcelain=v1 ", "pause");
+      try {
+        let accepting = Promise.resolve("not started");
+        await withLease(db.prisma, `dev-task-writer:${taskId}`, { ttlMs: 30_000 }, async () => {
+          accepting = client.devWorkspace.candidates
+            .accept({ taskId, candidateId: candidate.id, operationKey: "accept" })
+            .then(() => "accepted", firstLine);
+          await waitFor("accept's snapshot", gate.reached);
+        });
+        gate.release();
+        expect(await accepting).toMatch(/no longer match the change you reviewed/);
+      } finally {
+        gate.close();
+      }
+      expect((await taskRow(taskId)).status).toBe("verified");
+
+      await expectPhase(taskId, "drifted");
+      await expect(check(taskId, candidate.id)).rejects.toThrow(/drift/i);
+      await expectPhase(taskId, "drifted");
     });
 
     it("stops a stalled accept that wakes after another holder accepted and undid the change", async () => {

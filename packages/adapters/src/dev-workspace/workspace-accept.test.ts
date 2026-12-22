@@ -21,7 +21,11 @@ import {
   readAcceptedBranch,
   readBranches,
 } from "./workspace-accept-git.js";
-import { captureWorkspaceSnapshot, ensureTaskWorktree } from "./workspace-git.js";
+import {
+  captureWorkspaceSnapshot,
+  ensureTaskWorktree,
+  matchesRecordedTree,
+} from "./workspace-git.js";
 import { commitFixture, withLostOutput } from "./workspace-git.test-support.js";
 import { safeGitEnv } from "./workspace-security.js";
 
@@ -433,6 +437,8 @@ describe("accepting a task change into the person's repository", () => {
     rmSync(path.join(worktree, "dep"), { recursive: true });
     const removed = await snap();
     expect(moved.treeDigest).toBe(removed.treeDigest);
+    expect(matchesRecordedTree(moved, removed)).toBe(false);
+    expect(matchesRecordedTree(moved, { ...removed, treeId: null })).toBe(true);
 
     await expect(accept({ ...candidate, baseCommit, ...moved })).resolves.toBeDefined();
     await expect(

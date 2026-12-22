@@ -818,6 +818,17 @@ export function cleanBaseTreeDigest(baseCommit: string): string {
   return createHash("sha256").update(`base:${baseCommit}\n`).digest("hex");
 }
 
+/** The digest covers neither file modes nor submodule commits. Older candidates have no tree ID. */
+export function matchesRecordedTree(
+  current: { treeDigest: string; treeId: string },
+  recorded: { treeDigest: string; treeId: string | null },
+): boolean {
+  return (
+    current.treeDigest === recorded.treeDigest &&
+    (recorded.treeId === null || current.treeId === recorded.treeId)
+  );
+}
+
 export function verifyLineFeedbackAnchor(input: {
   changedFiles: readonly DevCandidateFile[];
   path: string;
