@@ -957,6 +957,62 @@ describePostgres(
       await expectPhase(taskId, "plan_ready");
     });
 
+    it("keeps an approval only when Git times out on the task's own repository", async () => {
+      const {
+        client,
+        createTask,
+        savePlan,
+        approve,
+        edit,
+        signalsDuring,
+        ownerActor,
+        expectPhase,
+      } = await seedTaskList();
+      const taskId = await createTask("Approved, then Git stops answering");
+      await savePlan(taskId);
+      await approve(taskId, "workspace.write");
+      await expectPhase(taskId, "stopped");
+      const fakeGit = path.join(mkdtempSync(path.join(rootTmp, "fake-git-")), "git");
+      const whileGitRuns = async (script: string, work: () => Promise<unknown>) => {
+        writeFileSync(fakeGit, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+        vi.stubEnv("PATH", `${path.dirname(fakeGit)}${path.delimiter}${gitEnv.PATH}`);
+        const signals = await signalsDuring(taskId, work);
+        vi.stubEnv("PATH", gitEnv.PATH);
+        return signals;
+      };
+      const refused = (work: Promise<unknown>, code: string) =>
+        expect(work).rejects.toMatchObject({ code });
+
+      const timedOut = await whileGitRuns("exec sleep 60", () =>
+        Promise.all([
+          refused(client.devWorkspace.tasks.get({ taskId }), "SERVICE_UNAVAILABLE"),
+          refused(edit(taskId, 1, cleanEdit), "SERVICE_UNAVAILABLE"),
+        ]),
+      );
+      expect(timedOut).toEqual([]);
+      await expectPhase(taskId, "stopped");
+
+      const otherRoots = path.join(mkdtempSync(path.join(rootTmp, "remapped-")), "roots");
+      createTempRepo(otherRoots, "rakazo-sample");
+      const remapped = makeClient(ownerActor, { workspaceRoots: [otherRoots] });
+      const withdrawn = [["projects", "ready"]];
+      expect(
+        await whileGitRuns("exec sleep 60", () =>
+          refused(remapped.devWorkspace.tasks.get({ taskId }), "FORBIDDEN"),
+        ),
+      ).toEqual(withdrawn);
+      await expectPhase(taskId, "plan_ready");
+
+      await approve(taskId, "workspace.write");
+      await expectPhase(taskId, "stopped");
+      expect(
+        await whileGitRuns("exit 128", () =>
+          refused(client.devWorkspace.tasks.get({ taskId }), "FORBIDDEN"),
+        ),
+      ).toEqual(withdrawn);
+      await expectPhase(taskId, "plan_ready");
+    });
+
     it("answers a restore with the phase the task's workspace is in, before anyone opens it", async () => {
       const ctx = await seedTaskList();
       const { client, createTask, savePlan, approve, edit, listed } = ctx;

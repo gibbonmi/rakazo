@@ -42,7 +42,10 @@ import {
 import * as z from "zod";
 import { interruptChecksLeftByEarlierWriter } from "./workspace-check-recovery.js";
 import type { WorkspaceRoot } from "./workspace-security.js";
-import { resolveProjectRepository } from "./workspace-security.js";
+import {
+  RepositoryInspectionTimeoutError,
+  resolveProjectRepository,
+} from "./workspace-security.js";
 import { taskWriterLeaseKey } from "./workspace-task-writer.js";
 
 export type WorkspaceActor = Pick<Actor, "spaceId" | "userId">;
@@ -497,7 +500,7 @@ export async function assertAuthorizedDevTask(
       signal: options.signal,
     });
   } catch (error) {
-    if (options.signal?.aborted) throw error;
+    if (options.signal?.aborted || error instanceof RepositoryInspectionTimeoutError) throw error;
     await withdrawGrantsOnRefusal(
       deps,
       actor,
