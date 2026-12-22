@@ -45,7 +45,7 @@ const LOCAL_VM = "Mac VM computers, which only the desktop app's native stack ru
 const PROTECTED_BROWSER_HOST =
   "the protected sign-in launcher uses host paths and runs on the container engine host";
 const LOCAL_PROJECTS =
-  "Projects needs Git and local repositories. Only container checks need Docker.";
+  "Projects needs Git and host checkouts, which the shipped api and worker containers lack";
 const NOT_PASSED: Record<string, string> = {
   VITEST: "set by the test runner",
   OWNER_EMAIL: "bootstrap-owner CLI input, passed on its own command line",
