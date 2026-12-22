@@ -11,6 +11,7 @@ import type {
 } from "@rakazo/adapter-kit";
 import { ConnectionSetupError } from "@rakazo/contracts";
 import { STEERING_CONTINUATION_PROMPT } from "@rakazo/core";
+import { deferred } from "@rakazo/core/test-async";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   approvalPausedToolResult,
@@ -454,28 +455,42 @@ describe("acpAgentRuntime", () => {
     expect(text).toBe(toolCallBudgetExceededMessage(1));
   });
 
-  it("counts a result as read only by calls the agent sent after it", async () => {
+  it("reads results with each later call and numbers calls by the responses that made them", async () => {
     const runtime = acpAgentRuntime(fallback, descriptor(), { accessCheck: allowed });
+    let clock = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const secondArrived = deferred();
+    let arrived = 0;
     let returned = 0;
     let read = 0;
     const readBefore: number[] = [];
 
-    await collect(
+    const { events } = await collect(
       runtime,
       request({
         prompt: "together",
         onToolResultsRead: () => {
+          arrived += 1;
+          if (arrived === 2) secondArrived.resolve();
+          // The third call comes with the last answer, each later one half a second after it.
+          if (arrived > 3) clock += 500;
           read = returned;
         },
         executeTool: async () => {
           readBefore.push(read);
+          await secondArrived.promise;
+          clock += 1_000;
           returned += 1;
           return { forecast: "sunny" };
         },
       }),
     );
 
-    expect(readBefore).toEqual([0, 0, 2]);
+    expect(readBefore).toEqual([0, 0, 2, 3, 4]);
+    // The third is too soon after an answer to have read it, and the fifth too soon after the
+    // response the fourth started.
+    const responses = events.flatMap((event) => (event.type === "tool" ? [event.response!] : []));
+    expect(responses.map((response) => response - responses[0]!)).toEqual([0, 0, 0, 1, 1]);
   });
 
   it("tells the agent when a tool returned an error", async () => {

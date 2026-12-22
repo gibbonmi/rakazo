@@ -41,6 +41,7 @@ import {
   findAcpConfigOption,
   flattenAcpOptionValues,
 } from "./acp-probe.js";
+import { responseCounter } from "./acp-response-counter.js";
 import type { AgentSession } from "./acp-sessions.js";
 import {
   claimSession,
@@ -246,7 +247,12 @@ async function runAcpTurn(
   // have, is not one this runtime switches to.
   const seesImages = agentCliModelSeesImages(descriptor, request.model.id);
   try {
-    const host = toolHost(request, context, signal, push, cancelTurn, toolBudget);
+    const responses = responseCounter();
+    // For the loop guard only. The limit on calls per turn keeps `host.modelResponses`, which goes
+    // up only once the agent writes text, so time never ends a turn early.
+    const pushNumbered = (event: AgentRuntimeEvent) =>
+      push(event.type === "tool" ? { ...event, response: responses.current } : event);
+    const host = toolHost(request, context, signal, pushNumbered, cancelTurn, toolBudget);
     const agentTools = toAgentTools(
       request.tools.filter(
         (tool) => !(seesImages ? MODE_SWITCH_TOOLS : SCREEN_TOOLS).has(tool.name),
@@ -270,6 +276,7 @@ async function runAcpTurn(
       // Said as the call arrives, not as it runs: the model wrote it without the results of the
       // calls still ahead of it.
       request.onToolResultsRead?.();
+      if (toolsRunning === 0) responses.callAfterAnswer(quietSince);
       const call = toolsDone.then(() => runTool(name, args));
       toolsDone = call;
       return call;
