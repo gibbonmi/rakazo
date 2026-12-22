@@ -653,7 +653,7 @@ function parseUnifiedPatchFiles(patchText: string): DevCandidateFile[] {
   return files;
 }
 
-/** Whether a saved review shows every part of its patch, with each file under its real name. */
+/** Whether a saved review shows the whole change, with each file under its real name. */
 export function reviewShowsWholePatch(
   changedFiles: readonly DevCandidateFile[],
   patchText: string,
@@ -661,6 +661,8 @@ export function reviewShowsWholePatch(
   const names = (files: readonly DevCandidateFile[]) =>
     files.map((file) => [file.oldPath, file.path]);
   return (
+    // Git leaves copied lines out after a copy header. A line of file text has a prefix, so never matches.
+    !patchText.includes("\ncopy from ") &&
     changedFiles.map((file) => file.patch).join("") === patchText &&
     isDeepStrictEqual(names(changedFiles), names(parseUnifiedPatchFiles(patchText)))
   );
@@ -727,6 +729,7 @@ async function buildTempIndexSnapshot(input: {
         "--no-color",
         "--src-prefix=a/",
         "--dst-prefix=b/",
+        "--find-renames",
         "--unified=3",
         input.baseCommit,
       ],

@@ -559,30 +559,39 @@ describe("accepting a task change into the person's repository", () => {
 
   it("reviews every file it commits under its own name, whatever the repository's diff settings", async () => {
     const { root, repoPath, candidate } = await setup();
-    git(repoPath, ["config", "color.ui", "always"]);
-    // Git before 2.45 ignores these two.
-    git(repoPath, ["config", "diff.srcPrefix", "old/"]);
-    git(repoPath, ["config", "diff.dstPrefix", "new/"]);
     mkdirSync(path.join(repoPath, "plan b"));
     writeFileSync(path.join(repoPath, "plan b/draft.md"), "the draft\n");
+    writeFileSync(path.join(repoPath, "plan b/list.md"), "one\n\nthree\n");
     const { head: baseCommit } = commitFixture(repoPath, ["plan b"]);
     const worktree = path.join(root, "task-with-unusual-names");
     git(repoPath, ["worktree", "add", "-q", "--detach", worktree, baseCommit]);
 
     renameSync(path.join(worktree, "plan b/draft.md"), path.join(worktree, "final.md"));
     renameSync(path.join(worktree, "src/old.txt"), path.join(worktree, 'plan b/"café".txt'));
+    writeFileSync(path.join(worktree, "plan b/list.md"), "one\n\n3\n");
     writeFileSync(path.join(worktree, "plan b/notes.md"), "new\n");
     writeFileSync(path.join(worktree, "src/a.txt"), "one\rdiff --git a/no.md b/no.md\n");
+    writeFileSync(path.join(worktree, "src/copy.txt"), "one\ntwo\nthree\n");
     writeFileSync(path.join(worktree, "tab\tback\\slash\x01.md"), "new\n");
+    const plainSnapshot = await captureWorkspaceSnapshot({ worktreePath: worktree, baseCommit });
+    git(repoPath, ["config", "color.ui", "always"]);
+    // Git before 2.45 ignores these two.
+    git(repoPath, ["config", "diff.srcPrefix", "old/"]);
+    git(repoPath, ["config", "diff.dstPrefix", "new/"]);
+    git(repoPath, ["config", "diff.renames", "copies"]);
+    git(repoPath, ["config", "diff.suppressBlankEmpty", "true"]);
     const snapshot = await captureWorkspaceSnapshot({ worktreePath: worktree, baseCommit });
     const { commit } = await accept({ ...candidate, ...snapshot, baseCommit });
 
+    expect(snapshot).toEqual(plainSnapshot);
     const { changedFiles, patchText } = snapshot;
     expect(changedFiles.map((file) => [file.status, file.oldPath, file.path])).toEqual([
       ["renamed", "plan b/draft.md", "final.md"],
       ["renamed", "src/old.txt", 'plan b/"café".txt'],
+      ["modified", undefined, "plan b/list.md"],
       ["added", undefined, "plan b/notes.md"],
       ["modified", undefined, "src/a.txt"],
+      ["added", undefined, "src/copy.txt"],
       ["added", undefined, "tab\tback\\slash\x01.md"],
     ]);
     const committed = git(repoPath, ["diff", "--name-only", "-z", baseCommit, commit]);
