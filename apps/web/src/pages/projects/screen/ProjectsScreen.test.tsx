@@ -2059,16 +2059,79 @@ describe("Approving a plan", () => {
     expect(sentTo("threads/send")).toHaveLength(1);
   });
 
-  it("keeps one key for the go-ahead until it lands", async () => {
+  const userMessage = (seq: number, text = `Message ${seq}`) => ({
+    id: `msg-${seq}`,
+    threadId: "thread-1",
+    seq,
+    role: "user",
+    blocks: [{ kind: "text", text }],
+    createdAt: now,
+  });
+  const goAheadKeys = () => sentTo("threads/send").map((input) => input.clientNonce);
+
+  it("approves under the approval's own key and continues after the newest message shown", async () => {
     servePlanned();
+    answer("threads/get", { ...sampleSnapshot, messages: [userMessage(4), userMessage(7)] });
+    dropNext("threads/send");
     dropNext("threads/send");
     await open();
 
     await click("Approve");
     await click("Continue");
+    answer("threads/get", { ...sampleSnapshot, messages: [userMessage(7), userMessage(9)] });
+    await click("Continue");
+    await click("Continue");
 
-    const [first, retried] = sentTo("threads/send");
-    expect(retried?.clientNonce).toBe(first?.clientNonce);
+    expect(goAheadKeys()).toEqual([
+      "continue:approve:v1:g1:write",
+      "continue:approve:v1:g1:write:after:7",
+      "continue:approve:v1:g1:write:after:7",
+      "continue:approve:v1:g1:write:after:9",
+    ]);
+  });
+
+  it("holds Continue until the chat has loaded", async () => {
+    const chat = deferred<ThreadSnapshot>();
+    serveTasks({ ...plannedTask, phase: "stopped" });
+    answer("threads/get", () => chat.promise);
+    await open();
+    const button = () => control("Continue") as HTMLButtonElement;
+    expect(button().disabled).toBe(true);
+
+    chat.resolve(sampleSnapshot);
+    await settle();
+    expect(button().disabled).toBe(false);
+  });
+
+  it("drops a lost go-ahead's error once a later read finds the agent working", async () => {
+    const server = servePlanned();
+    dropNext("threads/send");
+    await open();
+
+    await click("Approve");
+    expect(control("Continue")).toBeTruthy();
+    expect(host.textContent).toContain("offline");
+
+    server.task = { ...server.task, phase: "working" };
+    await signal("runs");
+    expect(control("Stop", composerForm())).toBeTruthy();
+    expect(host.textContent).not.toContain("offline");
+  });
+
+  it("drops a lost go-ahead's error when the chat shows it, even if its run already ended", async () => {
+    servePlanned();
+    const goAhead = userMessage(40, "Plan v1 is approved.");
+    answer("threads/send", () => {
+      answer("threads/get", { ...sampleSnapshot, messages: [...sampleSnapshot.messages, goAhead] });
+      throw new TypeError("offline");
+    });
+    await open();
+
+    await click("Approve");
+
+    expect(host.textContent).toContain("Plan v1 is approved.");
+    expect(control("Continue")).toBeTruthy();
+    expect(host.textContent).not.toContain("offline");
   });
 
   it("sends nothing more when the plan changed, and shows the plan there is now", async () => {
@@ -2503,7 +2566,7 @@ describe("Watching a run", () => {
   });
 
   it("keeps words the server refused, and says so until they are sent", async () => {
-    serveTasks(plannedTask);
+    serveTasks(working);
     dropNext("threads/send");
     await open();
 

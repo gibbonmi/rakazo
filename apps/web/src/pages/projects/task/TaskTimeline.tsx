@@ -20,6 +20,7 @@ import { Notice } from "../../../components/Notice";
 import { toolStepCount } from "../../../lib/chat/tool-activity-view";
 import { useQueryUserId } from "../../../lib/query/query";
 import { threadRunError } from "../../../lib/query/thread-events";
+import type { PlanDecision, useApprovePlan } from "../screen/task-actions";
 import { useRefusal } from "../screen/task-refusals";
 import type { TaskThread } from "../screen/use-task-thread";
 import { CheckRow } from "./CheckRow";
@@ -202,7 +203,7 @@ export function TaskTimeline({
   view: TaskView;
   items: readonly TimelineItem[];
   thread: TaskThread;
-  approval: Approval;
+  approval: ReturnType<typeof useApprovePlan>;
   activeOnNarrow: boolean;
   composer: RefObject<HTMLTextAreaElement | null>;
 }) {
@@ -213,8 +214,8 @@ export function TaskTimeline({
     end.current?.scrollIntoView({ block: "end" });
   }, [items.length]);
 
-  const approve = () => {
-    approval.run();
+  const decide = (decision: PlanDecision) => {
+    approval.run(decision);
     composer.current?.focus();
   };
   const stoppedEmpty = view.phase === "stopped" && task.activeCandidate === null;
@@ -240,7 +241,7 @@ export function TaskTimeline({
               item={item}
               thread={thread}
               view={view}
-              approval={{ run: approve, pending: approval.pending }}
+              approval={{ run: () => decide("approve"), pending: approval.pending }}
             />
           ))}
           {view.next === "continue" ? (
@@ -251,7 +252,11 @@ export function TaskTimeline({
                   <Trans>No changes</Trans>
                 </span>
               ) : null}
-              <Button type="button" disabled={approval.pending} onClick={approve}>
+              <Button
+                type="button"
+                disabled={approval.pending || !thread.snapshot}
+                onClick={() => decide("continue")}
+              >
                 <StepForward data-icon="inline-start" aria-hidden />
                 <Trans>Continue</Trans>
               </Button>

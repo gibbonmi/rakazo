@@ -47,6 +47,7 @@ import {
   isTerminal,
   pollUntil,
 } from "@rakazo/core";
+import { deferred } from "@rakazo/core/test-async";
 import {
   asSystem,
   createDb,
@@ -1379,6 +1380,227 @@ describePostgres(
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         }),
       );
+
+    /** An approved plan with no go-ahead sent, as when the last approval's reply is lost. */
+    async function seedApprovedPlan() {
+      const ctx = await seedTaskList();
+      const { client, createTask, send, savePlan, settleRun, taskRow, expectPhase } = ctx;
+      const taskId = await createTask("Label petabyte sizes");
+      await send(taskId, "Label petabyte sizes.");
+      await send(taskId, "Exabytes too.");
+      await savePlan(taskId, []);
+      await settleRun(taskId, "completed");
+      const { threadId } = await taskRow(taskId);
+      /** Approves with the key every client uses, and returns the key of the first go-ahead. */
+      const approveWrite = async (
+        planVersion: number,
+        workspaceGeneration: number,
+        approvedTaskId = taskId,
+      ) => {
+        const operationKey = `approve:v${planVersion}:g${workspaceGeneration}:write`;
+        await client.devWorkspace.plans.approve({
+          taskId: approvedTaskId,
+          planVersion,
+          workspaceGeneration,
+          operation: "workspace.write",
+          operationKey,
+        });
+        return `continue:${operationKey}`;
+      };
+      const firstKey = await approveWrite(1, 1);
+      await expectPhase(taskId, "stopped");
+      const messages = async () => (await client.threads.get({ devTaskId: taskId })).messages;
+      return {
+        ...ctx,
+        taskId,
+        threadId,
+        approveWrite,
+        firstKey,
+        /** The key of a Continue pressed on a page whose newest message is `seenSeq`. */
+        laterKey: (seenSeq: number) => `${firstKey}:after:${seenSeq}`,
+        newestSeq: async () => Math.max(...(await messages()).map(({ seq }) => seq)),
+        question: async () =>
+          (await messages()).flatMap(({ blocks }) => blocks).find(({ kind }) => kind === "ask"),
+        goAhead: (clientNonce: string) =>
+          client.threads.send({
+            devTaskId: taskId,
+            expectedThreadId: threadId,
+            text: "Continue implementing the approved plan.",
+            clientNonce,
+          }),
+        saved: () =>
+          runAsSystem("count what the task chat holds", async () => ({
+            messages: await system.message.count({ where: { threadId } }),
+            runs: await system.run.count({ where: { threadId } }),
+          })),
+      };
+    }
+
+    const refusedGoAhead = (goAhead: Promise<unknown>) =>
+      expect(goAhead).rejects.toMatchObject({ code: "CONFLICT" });
+
+    /** Starts each write once the one before it waits for the task chat, then lets them run. */
+    async function inLockOrder<Reply>(threadId: string, writes: Array<() => Promise<Reply>>) {
+      const locked = deferred<number>();
+      const release = deferred();
+      const holding = runAsSystem("hold the task chat", () =>
+        system.$transaction(
+          async (tx) => {
+            await tx.$queryRaw`SELECT id FROM threads WHERE id = ${threadId} FOR UPDATE`;
+            const [holder] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+            locked.resolve(holder!.pid);
+            await release.promise;
+          },
+          { timeout: 20_000 },
+        ),
+      );
+      holding.catch(locked.reject);
+      const holderPid = await locked.promise;
+      // The first write waits for the holder and the next one waits for that write.
+      const untilQueued = (count: number) =>
+        pollUntil(
+          async () => {
+            const [queue] = await runAsSystem(
+              "count the writes waiting for the task chat",
+              () => system.$queryRaw<Array<{ waiting: number }>>`
+                WITH RECURSIVE queued(pid) AS (
+                  SELECT pid FROM pg_stat_activity
+                  WHERE datname = current_database()
+                    AND ${holderPid}::int = ANY(pg_blocking_pids(pid))
+                  UNION
+                  SELECT a.pid FROM pg_stat_activity a
+                  JOIN queued q ON q.pid = ANY(pg_blocking_pids(a.pid))
+                  WHERE a.datname = current_database()
+                )
+                SELECT count(*)::int AS waiting FROM queued`,
+            );
+            return queue?.waiting === count;
+          },
+          { intervalMs: 20, timeoutMs: 10_000, waitingFor: `${count} writes behind the held chat` },
+        );
+      const replies: Promise<Reply>[] = [];
+      try {
+        for (const write of writes) {
+          const reply = write();
+          replies.push(reply);
+          const settledEarly = reply.then(() => {
+            throw new Error("a write finished without waiting for the task chat");
+          });
+          await Promise.race([untilQueued(replies.length), settledEarly]);
+        }
+      } finally {
+        release.resolve();
+        await holding;
+      }
+      return Promise.all(replies);
+    }
+
+    it.each(["Continue", "Approve plan"])(
+      "starts an approved plan once when %s comes first, and again only for a later Continue",
+      async (firstClick) => {
+        const ctx = await seedApprovedPlan();
+        const { taskId, firstKey, laterKey, newestSeq, goAhead, saved, settleRun, edit } = ctx;
+        const before = await saved();
+        const seenBefore = await newestSeq();
+        const clicks = [laterKey(seenBefore), firstKey];
+        const [sent, repeated] = firstClick === "Continue" ? clicks : clicks.reverse();
+        const started = await goAhead(sent!);
+        expect(await goAhead(repeated!)).toEqual(started);
+        const startedOnce = { messages: before.messages + 1, runs: before.runs + 1 };
+        expect(await saved()).toEqual(startedOnce);
+
+        // Every task's first plan has the same key, so another task must still get its own run.
+        const otherTaskId = await ctx.createTask("Label zettabyte sizes");
+        await ctx.savePlan(otherTaskId, []);
+        await ctx.approveWrite(1, 1, otherTaskId);
+        const otherStarted = await ctx.client.threads.send({
+          devTaskId: otherTaskId,
+          text: "Continue implementing the approved plan.",
+          clientNonce: firstKey,
+        });
+        const { threadId: otherThreadId } = await ctx.taskRow(otherTaskId);
+        expect((await newestRun(otherThreadId)).id).toBe(otherStarted.runId);
+        expect(await saved()).toEqual(startedOnce);
+
+        await settleRun(taskId, "running");
+        const seenAfter = await newestSeq();
+        await refusedGoAhead(goAhead(laterKey(seenAfter)));
+        // An edit marks the approval used, and it still covers a later Continue.
+        await edit(taskId, 1, cleanEdit);
+        await settleRun(taskId, "completed");
+        // This tab loaded before the page above did, so it has not shown the go-ahead either.
+        expect(await goAhead(laterKey(seenBefore - 1))).toEqual(started);
+        expect(await saved()).toEqual(startedOnce);
+
+        const continued = await goAhead(laterKey(seenAfter));
+        expect(await goAhead(laterKey(seenAfter))).toEqual(continued);
+        expect(await saved()).toEqual({ messages: before.messages + 2, runs: before.runs + 2 });
+      },
+    );
+
+    it.each(["Continue", "Approve plan"])(
+      "starts an approved plan once when two clicks wait for the chat, %s first",
+      async (firstClick) => {
+        const { threadId, firstKey, laterKey, newestSeq, goAhead, saved } =
+          await seedApprovedPlan();
+        const before = await saved();
+        const clicks = [laterKey(await newestSeq()), firstKey];
+        const ordered = firstClick === "Continue" ? clicks : clicks.reverse();
+        const [started, repeated] = await inLockOrder(
+          threadId,
+          ordered.map((key) => () => goAhead(key)),
+        );
+        expect(repeated).toEqual(started);
+        expect(await saved()).toEqual({ messages: before.messages + 1, runs: before.runs + 1 });
+      },
+    );
+
+    it("never answers an open question with a go-ahead, but replays a saved one", async () => {
+      const { taskId, threadId, firstKey, laterKey, newestSeq, goAhead, saved, question, send } =
+        await seedApprovedPlan();
+      const continueKey = laterKey(await newestSeq());
+      const started = await goAhead(continueKey);
+      await askPerson(await newestRun(threadId));
+      const asked = await saved();
+      expect(await goAhead(continueKey)).toEqual(started);
+      expect(await goAhead(firstKey)).toEqual(started);
+      await refusedGoAhead(goAhead(laterKey(await newestSeq())));
+      expect(await saved()).toEqual(asked);
+      expect(await question()).toMatchObject({ status: "pending" });
+      await send(taskId, "The formatter.");
+      expect(await question()).toMatchObject({ status: "answered", answer: "The formatter." });
+
+      const unsent = await seedApprovedPlan();
+      await unsent.send(unsent.taskId, "Which sizes are left?");
+      await askPerson(await newestRun(unsent.threadId));
+      const askedFirst = await unsent.saved();
+      await refusedGoAhead(unsent.goAhead(unsent.firstKey));
+      expect(await unsent.saved()).toEqual(askedFirst);
+      expect(await unsent.question()).toMatchObject({ status: "pending" });
+    });
+
+    it.each([
+      { change: "a new plan", workspaceGeneration: 1 },
+      { change: "a workspace reset", workspaceGeneration: 2 },
+    ])("needs a new approval to continue after $change", async ({ workspaceGeneration }) => {
+      const ctx = await seedApprovedPlan();
+      const { client, taskId, firstKey, laterKey, newestSeq, goAhead, saved, settleRun } = ctx;
+      await goAhead(firstKey);
+      await settleRun(taskId, "completed");
+      if (workspaceGeneration === 2)
+        await client.devWorkspace.workspace.recover({
+          taskId,
+          action: "reset_to_base",
+          operationKey: "reset-approved-plan",
+        });
+      await ctx.savePlan(taskId, []);
+      const before = await saved();
+      await refusedGoAhead(goAhead(laterKey(await newestSeq())));
+      expect(await saved()).toEqual(before);
+
+      await goAhead(await ctx.approveWrite(2, workspaceGeneration));
+      expect(await saved()).toEqual({ messages: before.messages + 1, runs: before.runs + 1 });
+    });
 
     it("keeps the turn with an answered run while a newer helper result has finished", async () => {
       const ctx = await seedChangedTask();

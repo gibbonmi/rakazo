@@ -5,7 +5,7 @@ import type {
   DevRecoveryAction,
   DevTaskDetail,
 } from "@rakazo/contracts";
-import { errorStatus, newClientId } from "@rakazo/core";
+import { errorStatus, newClientId, newestSeq, planGoAheadNonce } from "@rakazo/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import {
@@ -18,14 +18,17 @@ import { useSave, useSpaceQueries } from "../../../lib/query/query";
 import { spaceChanged } from "../../../lib/query/space-changes";
 import { errorText } from "../../../lib/query/user-error";
 import { planBeforeStartOver } from "../plan-state";
-import { approvalGrants } from "../task/plan-approval";
+import { approvalGrants, grantKey } from "../task/plan-approval";
+import type { TaskPhase } from "../task-phase";
 import {
   clearRefusalIfCurrent,
   refusalRevision,
   reviewRefusal,
   setRefusal,
   setRefusalIfCurrent,
+  useRefusal,
 } from "./task-refusals";
+import type { TaskThread } from "./use-task-thread";
 
 type AcceptanceAction = "accept" | "undo";
 
@@ -43,7 +46,8 @@ type PendingAcceptanceKey = {
   errorRevision: number | null;
 };
 
-const pendingContinueNonces = new Map<string, string>();
+/** Go-aheads whose send failed: the error each left, and the newest message its sender had seen. */
+const failedGoAheads = new Map<string, { errorRevision: number; seenSeq: number | null }>();
 const pendingAcceptanceKeys = new Map<string, PendingAcceptanceKey>();
 
 const UNCERTAIN_DELIVERY_STATUSES = new Set([408, 429, 502, 503, 504]);
@@ -119,7 +123,7 @@ function reconcileTaskAcceptanceKeys(task: DevTaskDetail): void {
 }
 
 export function clearTaskActionKeys(): void {
-  pendingContinueNonces.clear();
+  failedGoAheads.clear();
   pendingAcceptanceKeys.clear();
 }
 
@@ -156,11 +160,29 @@ function withPlan(task: DevTaskDetail, plan: DevPlanRevision): DevTaskDetail {
   };
 }
 
-export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unknown>) {
+export type PlanDecision = "approve" | "continue";
+
+export function useApprovePlan(task: DevTaskDetail, thread: TaskThread, phase: TaskPhase) {
   const { t } = useLingui();
   const queryClient = useQueryClient();
+  const { snapshot } = thread;
+  const refusal = useRefusal(task.id);
+
+  // A lost reply leaves an error for a go-ahead that arrived. Clear only that error: the same
+  // notice also holds typed messages and approvals that were refused.
+  useEffect(() => {
+    const failed = failedGoAheads.get(task.id);
+    if (!refusal || !failed) return;
+    const { errorRevision, seenSeq } = failed;
+    const agentHasTurn = phase === "planning" || phase === "working" || phase === "asking";
+    const arrived =
+      seenSeq !== null &&
+      snapshot?.messages.some((message) => message.role === "user" && message.seq > seenSeq);
+    if (agentHasTurn || arrived) clearRefusalIfCurrent(task.id, errorRevision);
+  }, [phase, refusal, snapshot, task.id]);
+
   const approve = useSave({
-    save: async ({ clicked, resave }: ReturnType<typeof submission>, client) => {
+    save: async ({ clicked, resave, decision, seenSeq }: ReturnType<typeof submission>, client) => {
       const taskId = clicked.id;
       let sending = false;
       setRefusal(taskId, null);
@@ -179,29 +201,31 @@ export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unk
           });
         }
         sending = true;
-        const slot = `${taskId}:${planVersion}:${workspaceGeneration}`;
-        const clientNonce = pendingContinueNonces.get(slot) ?? `continue:${newClientId()}`;
-        pendingContinueNonces.set(slot, clientNonce);
         const input = { planVersion };
         await client.threads.send({
           devTaskId: taskId,
           expectedThreadId: active.threadId,
           text: t`Plan v${input.planVersion} is approved. Continue implementing the approved plan.`,
-          clientNonce,
+          clientNonce: planGoAheadNonce(
+            grantKey(active, "workspace.write"),
+            decision === "continue" ? seenSeq : null,
+          ),
         });
-        pendingContinueNonces.delete(slot);
       } catch (error) {
         const failed = sending ? t`Could not start implementation` : t`Could not approve plan`;
         setRefusal(taskId, errorText(error, failed));
+        if (sending) {
+          failedGoAheads.set(taskId, { errorRevision: refusalRevision(taskId), seenSeq });
+        }
         throw error;
       } finally {
         await spaceChanged("projects", queryClient);
+        if (sending) await thread.reload();
       }
-      await afterSend();
     },
   });
 
-  function submission() {
+  function submission(decision: PlanDecision) {
     const plan = planBeforeStartOver(task);
     const configured = new Set(task.project.checkCommands.map((check) => check.name));
     const resave = plan && {
@@ -211,10 +235,15 @@ export function useApprovePlan(task: DevTaskDetail, afterSend: () => Promise<unk
       writeScope: plan.writeScope,
       namedChecks: plan.namedChecks.filter((name) => configured.has(name)),
     };
-    return { clicked: task, resave };
+    // -1 is an empty chat; null is a chat that has not loaded.
+    const seenSeq = snapshot && (newestSeq(snapshot.messages) ?? -1);
+    return { clicked: task, resave, decision, seenSeq };
   }
 
-  return { pending: approve.pending, run: () => approve.run(submission()) };
+  return {
+    pending: approve.pending,
+    run: (decision: PlanDecision) => approve.run(submission(decision)),
+  };
 }
 
 export function useSavePlan(taskId: string, onSaved: () => void) {

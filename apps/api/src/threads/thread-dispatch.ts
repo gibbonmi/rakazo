@@ -56,6 +56,7 @@ import {
   resolveGroupSendAttachments,
   resolveSendAttachments,
 } from "../content/artifacts.js";
+import { assertGoAhead, readGoAhead } from "./plan-go-ahead.js";
 import { assertPointChat, PointSourcesNeedPrivateChatError } from "./point-chat.js";
 import { pickReplyQuotes, verifiedQuote } from "./reply-quotes.js";
 import {
@@ -280,11 +281,13 @@ export async function sendThreadMessage(
       throw new ClientError("BAD_REQUEST", "The transcript is too long for one message.");
     input = { ...input, text };
   }
+  const goAhead = readGoAhead(target, input.clientNonce);
   // A transcript is reference material, including when a retry replays an earlier send.
   const replay = () =>
     replayExistingSend(deps, target.threadId, input.clientNonce, {
       releaseTakeover,
       transcript: Boolean(input.meetingTranscript),
+      goAhead,
     });
   const existing = await replay();
   if (existing) return existing;
@@ -452,6 +455,7 @@ export async function sendThreadMessage(
             routine: { select: { inChat: true } },
           },
         });
+        if (goAhead) await assertGoAhead(tx, goAhead, activeRuns);
         if (input.imageHandling === "confirm") {
           await assertImageRecipients(tx, actor, target, text, attachmentBlocks, {
             botId: target.botId,
