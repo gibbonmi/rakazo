@@ -3780,6 +3780,73 @@ describePostgres(
       expect(name).toContain("add-petabyte-formatting");
     });
 
+    it("refuses files that changed or could not be read when another writer keeps that from being saved", async () => {
+      const fixture = await acceptFixture("accept-unsaved-drift");
+      const { client, task, branch, branches } = fixture;
+      const readTask = () =>
+        runAsSystem("read the task", () =>
+          system.devTask.findUniqueOrThrow({ where: { id: task.id } }),
+        );
+      const worktree = (await readTask()).workspacePath!;
+      const formatter = path.join(worktree, "src/formatter.mjs");
+      const reviewed = readFileSync(formatter, "utf8");
+      const approve = (operationKey: string) =>
+        client.devWorkspace.plans.approve({
+          taskId: task.id,
+          planVersion: 1,
+          workspaceGeneration: 1,
+          operation: "workspace.check",
+          operationKey,
+        });
+      const acceptDuring = async (
+        key: string,
+        otherWriter: (startAccept: () => Promise<void>) => Promise<unknown>,
+      ) => {
+        const gate = gateGit(" status --porcelain=v1 ", "pause");
+        try {
+          let accepting = Promise.resolve("not started");
+          await otherWriter(async () => {
+            accepting = fixture.accept(key).then(() => "accepted", firstLine);
+            await waitFor("accept's snapshot", gate.reached);
+          });
+          gate.release();
+          return await accepting;
+        } finally {
+          gate.close();
+        }
+      };
+
+      writeFileSync(formatter, "// changed outside the task\n");
+      expect(
+        await acceptDuring("accept-1", async (startAccept) => {
+          await startAccept();
+          await approve("approve-1");
+        }),
+      ).toMatch(/no longer match the change you reviewed/);
+      expect(
+        await acceptDuring("accept-2", (startAccept) =>
+          withLease(db.prisma, `dev-task-writer:${task.id}`, { ttlMs: 30_000 }, startAccept),
+        ),
+      ).toMatch(/no longer match the change you reviewed/);
+
+      writeFileSync(formatter, reviewed);
+      expect(
+        await acceptDuring("accept-3", async (startAccept) => {
+          await startAccept();
+          await approve("approve-2");
+          rmSync(path.join(worktree, ".git"));
+        }),
+      ).toMatch(/could not compare the task's files/);
+
+      expect((await readTask()).status).not.toBe("drifted");
+      expect(await fixture.row()).toMatchObject({ acceptedRef: null, acceptedAt: null });
+      expect(branches()).toBe("");
+      expect(await fixture.accept("accept-4")).toMatchObject({
+        reconciliation: { workspaceExists: false },
+        activeCandidate: { acceptedRef: branch, acceptedRefState: "present" },
+      });
+    });
+
     it("stops a stalled accept that wakes after another holder accepted and undid the change", async () => {
       const fixture = await acceptFixture("accept-stalled-create");
       const { task, candidate, observe } = fixture;

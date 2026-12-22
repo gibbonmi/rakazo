@@ -153,7 +153,11 @@ export async function acceptDevTaskCandidate(
   actor: WorkspaceActor,
   input: AcceptanceInput,
 ): Promise<DevTaskDetail> {
-  await reconcileTaskWorkspace(deps, actor, input.taskId);
+  const { workspaceExists, currentTreeDigest } = await reconcileTaskWorkspace(
+    deps,
+    actor,
+    input.taskId,
+  );
   const accepted = await changeAcceptance(deps, actor, input, "accept", async (context) => {
     const { task, candidate, save } = context;
     const { signal } = context.lease;
@@ -188,7 +192,17 @@ export async function acceptDevTaskCandidate(
         "The last operation on this task did not finish. Clear the interruption, then accept.",
       );
     }
-    if (task.status === "drifted") {
+    // Another writer can keep the reconcile from saving or reporting drift, so judge what it read.
+    if (workspaceExists && currentTreeDigest === null) {
+      throw new ClientError(
+        "CONFLICT",
+        "Rakazo could not compare the task's files with the change you reviewed, so nothing was accepted.",
+      );
+    }
+    if (
+      task.status === "drifted" ||
+      (workspaceExists && currentTreeDigest !== candidate.treeDigest)
+    ) {
       throw new ClientError(
         "CONFLICT",
         "The task's files no longer match the change you reviewed, so nothing was accepted. Capture them to review what is there now.",
