@@ -648,6 +648,38 @@ describe("dev-workspace security and real git operations", () => {
     await removeTaskWorktree(repoPath, wtB);
   });
 
+  it.each(["config", "status", "diff", "write-tree", "ls-files"])(
+    "refuses a snapshot when Git succeeds but its %s output is lost",
+    async (command) => {
+      const { repoPath, head } = createSampleGitRepo(makeTempDir("rakazo-roots-"), "lost-repo");
+      execFileSync("git", ["config", "hook.planted.command", "true"], {
+        cwd: repoPath,
+        env: safeGitEnv(),
+      });
+      writeFileSync(path.join(repoPath, "src/format.mjs"), "export const changed = 1;\n", "utf8");
+      const prepare = () =>
+        prepareCleanCandidateArchiveEntries({ worktreePath: repoPath, baseCommit: head });
+
+      (await prepare()).cleanup();
+      await expect(withLostOutput(command, prepare)).rejects.toThrow(/timed out/);
+    },
+  );
+
+  it("keeps a worktree Git finished adding when only the command's output is lost", async () => {
+    const { repoPath, head } = createSampleGitRepo(makeTempDir("rakazo-roots-"), "written-repo");
+    const worktreePath = await withLostOutput("worktree", () =>
+      ensureTaskWorktree({
+        stateDir: makeTempDir("rakazo-state-"),
+        spaceId: "space-1",
+        taskId: "task-written",
+        generation: 1,
+        repoPath,
+        baseCommit: head,
+      }),
+    );
+    expect(existsSync(path.join(worktreePath, "src/format.mjs"))).toBe(true);
+  });
+
   it("supports the real Rakazo repository including tracked symlinks", async () => {
     const rakazoRoot = path.resolve(import.meta.dirname, "../../../..");
     if (!existsSync(path.join(rakazoRoot, ".git"))) return;

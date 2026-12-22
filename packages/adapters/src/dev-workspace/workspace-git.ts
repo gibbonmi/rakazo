@@ -1,3 +1,4 @@
+import type { PromiseWithChild } from "node:child_process";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
@@ -99,6 +100,18 @@ function writeRegularFileBytesNoFollow(
   }
 }
 
+/**
+ * If this process stalls past the timeout, Node drops the output it has not read yet, but still
+ * reports success when Git had already exited 0. `child.killed` can stay false in that case.
+ */
+async function withCompleteOutput<T>(running: PromiseWithChild<T>): Promise<T> {
+  const result = await running;
+  if (running.child.stdout?.readableAborted) {
+    throw new Error("Git timed out before Rakazo read all of its output.");
+  }
+  return result;
+}
+
 export async function gitEnvWithoutConfigHooks(
   repoOrWorktreePath: string,
   extraEnv: Record<string, string> | undefined,
@@ -108,11 +121,13 @@ export async function gitEnvWithoutConfigHooks(
   const env = safeGitEnv(extraEnv);
   const pattern = "^hook\\..*\\.(command|event)$";
   signal?.throwIfAborted();
-  const listed = await execFileAsync(
-    "git",
-    safeGitArgs(repoOrWorktreePath, ["config", "-z", "--name-only", "--get-regexp", pattern]),
-    // Under C.UTF-8, glibc's regex engine skips non-UTF-8 bytes in `.`, hiding Latin-1 hook names.
-    { env: { ...env, LC_ALL: "C", LANG: "C" }, timeout, signal, encoding: "buffer" },
+  const listed = await withCompleteOutput(
+    execFileAsync(
+      "git",
+      safeGitArgs(repoOrWorktreePath, ["config", "-z", "--name-only", "--get-regexp", pattern]),
+      // Under C.UTF-8, glibc's regex engine skips non-UTF-8 bytes in `.`, hiding Latin-1 hook names.
+      { env: { ...env, LC_ALL: "C", LANG: "C" }, timeout, signal, encoding: "buffer" },
+    ),
   ).catch((error: { code?: unknown }) => {
     if (error.code === 1) return { stdout: Buffer.alloc(0) }; // Nothing matched.
     throw error;
@@ -147,6 +162,8 @@ export async function execGit(
     extraEnv?: Record<string, string>;
     literalPathspecs?: boolean;
     signal?: AbortSignal;
+    /** Set when the output is the answer. A write that exited 0 is done even if output was lost. */
+    requireCompleteOutput?: boolean;
   } = {},
 ): Promise<{ stdout: string; stderr: string }> {
   const { signal } = options;
@@ -154,11 +171,14 @@ export async function execGit(
   const env = await gitEnvWithoutConfigHooks(repoOrWorktreePath, options.extraEnv, timeout, signal);
   // Node would still start the child for a signal that has already aborted, and only then kill it.
   signal?.throwIfAborted();
-  const { stdout, stderr } = await execFileAsync(
+  const running = execFileAsync(
     "git",
     safeGitArgs(repoOrWorktreePath, args, { literalPathspecs: options.literalPathspecs }),
     { env, timeout, maxBuffer: 8 * 1024 * 1024, signal },
   );
+  const { stdout, stderr } = await (options.requireCompleteOutput
+    ? withCompleteOutput(running)
+    : running);
   return { stdout, stderr };
 }
 
@@ -628,7 +648,7 @@ async function buildTempIndexSnapshot(input: {
     const { stdout: statusOutput } = await execGit(
       input.worktreePath,
       ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-      { extraEnv },
+      { extraEnv, requireCompleteOutput: true },
     );
     const changedPaths = new Set<string>();
     const rawEntries = statusOutput.split("\0").filter(Boolean);
@@ -660,7 +680,7 @@ async function buildTempIndexSnapshot(input: {
     const { stdout: diffStdout } = await execGit(
       input.worktreePath,
       ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--unified=3", input.baseCommit],
-      { extraEnv },
+      { extraEnv, requireCompleteOutput: true },
     );
     if (Buffer.byteLength(diffStdout, "utf8") > MAX_PATCH_BYTES) {
       throw new ClientError(
@@ -688,7 +708,10 @@ async function buildTempIndexSnapshot(input: {
       }
     }
     const treeDigest = hash.digest("hex");
-    const { stdout: treeId } = await execGit(input.worktreePath, ["write-tree"], { extraEnv });
+    const { stdout: treeId } = await execGit(input.worktreePath, ["write-tree"], {
+      extraEnv,
+      requireCompleteOutput: true,
+    });
     const changedFiles = parseUnifiedPatchFiles(diffStdout);
     return {
       tempDir,
@@ -759,6 +782,7 @@ export async function prepareCleanCandidateArchiveEntries(input: {
     }
     const { stdout } = await execGit(input.worktreePath, ["ls-files", "-s", "-z"], {
       extraEnv: { GIT_INDEX_FILE: built.tempIndex },
+      requireCompleteOutput: true,
     });
     const entries: CleanArchiveEntry[] = [];
     for (const record of stdout.split("\0")) {
