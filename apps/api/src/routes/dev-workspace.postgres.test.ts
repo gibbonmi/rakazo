@@ -4790,7 +4790,14 @@ describePostgres(
       expect(await recover("capture_drift")).toMatchObject({ phase: "new", activeCandidate: null });
     });
 
-    it("keeps a stopped run's edit out of the task's files", async () => {
+    it.each([
+      { stopped: "before its write", pauseAt: " check-ignore ", saveFails: false },
+      {
+        stopped: "after its write, when the save then fails",
+        pauseAt: " add -f -- src/stopped.mjs ",
+        saveFails: true,
+      },
+    ])("keeps a run's edit out of the task's files when stopped $stopped", async (stop) => {
       const { ownerActor, client, createTask, savePlan, approve, edit, send, taskRow } =
         await seedTaskList();
       const taskId = await createTask("Label petabyte sizes");
@@ -4834,7 +4841,7 @@ describePostgres(
         deploymentModelConfigured: true,
         deploymentLabs: ["projects"],
       });
-      const gate = gateGit(" check-ignore ", "pause");
+      const gate = gateGit(stop.pauseAt, "pause");
       try {
         const turn = runAsTenant(ownerActor, () => executor.continueRun(run.id, "test-worker"));
         await waitFor("the run's edit", gate.reached);
@@ -4844,6 +4851,7 @@ describePostgres(
             data: { status: "cancelled", completedAt: new Date() },
           }),
         );
+        if (stop.saveFails) gateGit(" diff --cached ", "fail");
         gate.release();
         await turn;
       } finally {
@@ -4856,6 +4864,43 @@ describePostgres(
       const saved = await edit(taskId, 1, "// next\n", "next.mjs");
       expect(saved).toMatchObject({ sequence: 1, changedFiles: [{ path: "src/next.mjs" }] });
       expect((await client.devWorkspace.tasks.get({ taskId })).phase).toBe("changed");
+    });
+
+    it("puts the file back when the database fails as an edit writes it", async () => {
+      const { ownerActor, taskId, edit, taskRow } = await seedChangedTask();
+      const { workspacePath } = await taskRow(taskId);
+      const file = path.join(workspacePath!, "src/unsaved.mjs");
+      let failed = false;
+      const prisma = new Proxy(db.prisma, {
+        get(target, prop, receiver) {
+          const value = Reflect.get(target, prop, receiver);
+          if (prop !== "$transaction") return value;
+          return async (...args: unknown[]) => {
+            const result = await value.apply(target, args);
+            if (failed || !existsSync(file)) return result;
+            failed = true;
+            throw new Error("Commit failed");
+          };
+        },
+      });
+      await expect(
+        runAsTenant(ownerActor, () =>
+          applyApprovedTaskEdit(
+            { prisma, events, config: { authorizedRoots: [rootsDir], stateDir } },
+            ownerActor,
+            {
+              taskId,
+              planVersion: 1,
+              workspaceGeneration: 1,
+              operationKey: "unsaved-edit",
+              path: "src/unsaved.mjs",
+              content: "// unsaved\n",
+            },
+          ),
+        ),
+      ).rejects.toThrow("Commit failed");
+      expect(existsSync(file)).toBe(false);
+      await edit(taskId, 1, "// next\n", "next.mjs");
     });
 
     it("keeps a stalled edit out of the files of the writer that took over", async () => {
