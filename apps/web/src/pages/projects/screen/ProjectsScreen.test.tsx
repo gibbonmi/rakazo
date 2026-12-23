@@ -2390,7 +2390,16 @@ describe("Approving a plan", () => {
     expect(form.textContent).toContain("Use binary units");
     expect(form.querySelector('[aria-label="Approved"]')).toBeTruthy();
 
-    control("Save plan", form)!.focus();
+    const sentBeforeRepeat = saves().length;
+    const savePlan = control("Save plan", form)!;
+    const heldEnter = { key: "Enter", repeat: true, bubbles: true, cancelable: true };
+    // A browser clicks the button unless the keydown is cancelled. jsdom never does.
+    const browserClicks = await act(async () =>
+      savePlan.dispatchEvent(new KeyboardEvent("keydown", heldEnter)),
+    );
+    if (browserClicks) await click("Save plan", form);
+    expect(saves()).toHaveLength(sentBeforeRepeat);
+    savePlan.focus();
     server.task = {
       ...server.task,
       activePlanVersion: 3,

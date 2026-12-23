@@ -659,9 +659,13 @@ function isGitTimeout(error: unknown): boolean {
   return killed === true && signal === "SIGTERM";
 }
 
+interface WorkspaceCheckout {
+  repositoryKey: string;
+  canonicalPath: string;
+}
+
 async function inspectGitRepository(
-  repositoryKey: string,
-  repoPath: string,
+  { repositoryKey, canonicalPath: repoPath }: WorkspaceCheckout,
   signal?: AbortSignal,
 ): Promise<AuthorizedRepository | "timed-out" | null> {
   try {
@@ -708,10 +712,8 @@ async function inspectGitRepository(
   }
 }
 
-function listWorkspaceCheckouts(
-  roots: readonly WorkspaceRoot[],
-): Array<{ repositoryKey: string; canonicalPath: string }> {
-  const checkouts: Array<{ repositoryKey: string; canonicalPath: string }> = [];
+function listWorkspaceCheckouts(roots: readonly WorkspaceRoot[]): WorkspaceCheckout[] {
+  const checkouts: WorkspaceCheckout[] = [];
   const seenPaths = new Set<string>();
   const usedKeys = new Set<string>();
 
@@ -770,11 +772,30 @@ export async function listAuthorizedRepositories(
   options: { signal?: AbortSignal } = {},
 ): Promise<Array<AuthorizedRepository & { canonicalPath: string }>> {
   const results: Array<AuthorizedRepository & { canonicalPath: string }> = [];
-  for (const { repositoryKey, canonicalPath } of listWorkspaceCheckouts(roots)) {
-    const inspected = await inspectGitRepository(repositoryKey, canonicalPath, options.signal);
-    if (inspected && inspected !== "timed-out") results.push({ ...inspected, canonicalPath });
+  for (const checkout of listWorkspaceCheckouts(roots)) {
+    const inspected = await inspectGitRepository(checkout, options.signal);
+    if (inspected && inspected !== "timed-out") {
+      results.push({ ...inspected, canonicalPath: checkout.canonicalPath });
+    }
   }
   return results;
+}
+
+function findCheckout(
+  roots: readonly WorkspaceRoot[],
+  repositoryKey: string,
+  savedPath: string | undefined,
+): WorkspaceCheckout | undefined {
+  const checkout = listWorkspaceCheckouts(roots).find(
+    (candidate) => candidate.repositoryKey === repositoryKey,
+  );
+  if (checkout && savedPath !== undefined && checkout.canonicalPath !== savedPath) {
+    throw new ClientError(
+      "FORBIDDEN",
+      `Repository "${repositoryKey}" no longer resolves to its authorized path.`,
+    );
+  }
+  return checkout;
 }
 
 export async function resolveAuthorizedRepository(
@@ -786,17 +807,8 @@ export async function resolveAuthorizedRepository(
   if (!trimmedKey || trimmedKey.includes("..") || path.isAbsolute(trimmedKey)) {
     throw new ClientError("FORBIDDEN", "Repository key is not authorized.");
   }
-  const checkout = listWorkspaceCheckouts(roots).find(
-    (candidate) => candidate.repositoryKey === trimmedKey,
-  );
-  if (checkout && options.savedPath !== undefined && checkout.canonicalPath !== options.savedPath) {
-    throw new ClientError(
-      "FORBIDDEN",
-      `Repository "${trimmedKey}" no longer resolves to its authorized path.`,
-    );
-  }
-  const inspected =
-    checkout && (await inspectGitRepository(trimmedKey, checkout.canonicalPath, options.signal));
+  const checkout = findCheckout(roots, trimmedKey, options.savedPath);
+  const inspected = checkout && (await inspectGitRepository(checkout, options.signal));
   if (inspected === "timed-out") throw new RepositoryInspectionTimeoutError(trimmedKey);
   if (!checkout || !inspected) {
     throw new ClientError(

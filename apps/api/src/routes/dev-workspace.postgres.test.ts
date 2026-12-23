@@ -4520,6 +4520,7 @@ describePostgres(
         phase: "drifted",
         approvedPlanVersion: 1,
         grants,
+        interruptionReason: expect.stringContaining("could not read"),
         reconciliation: {
           driftDetected: true,
           currentTreeDigest: null,
@@ -4536,6 +4537,18 @@ describePostgres(
         ["projects", "review"],
         ["projects", "verified"],
       ]);
+
+      await readThatFails();
+      await runAsSystem("save the reason as older releases did", () =>
+        system.devTask.update({
+          where: { id: taskId },
+          data: {
+            interruptionReason:
+              "Rakazo could not read the workspace files, so it cannot tell whether they changed. The next read compares them again. If they still match, the passed checks count again.",
+          },
+        }),
+      );
+      await ctx.expectPhase(taskId, "verified");
     });
 
     it("keeps passed checks withdrawn once a read finds changed files, even after the change is undone", async () => {

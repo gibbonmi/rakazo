@@ -154,17 +154,14 @@ export async function gitEnvWithoutConfigHooks(
   return env;
 }
 
-export async function execGit(
-  repoOrWorktreePath: string,
-  args: readonly string[],
-  options: {
-    timeoutMs?: number;
-    extraEnv?: Record<string, string>;
-    literalPathspecs?: boolean;
-    signal?: AbortSignal;
-    requireCompleteOutput?: boolean;
-  } = {},
-): Promise<{ stdout: string; stderr: string }> {
+interface GitOptions {
+  timeoutMs?: number;
+  extraEnv?: Record<string, string>;
+  literalPathspecs?: boolean;
+  signal?: AbortSignal;
+}
+
+async function startGit(repoOrWorktreePath: string, args: readonly string[], options: GitOptions) {
   const { signal } = options;
   const timeout = options.timeoutMs ?? 20_000;
   const env = await gitEnvWithoutConfigHooks(repoOrWorktreePath, options.extraEnv, timeout, signal);
@@ -175,10 +172,26 @@ export async function execGit(
     safeGitArgs(repoOrWorktreePath, args, { literalPathspecs: options.literalPathspecs }),
     { env, timeout, maxBuffer: 8 * 1024 * 1024, signal },
   );
-  const { stdout, stderr } = await (options.requireCompleteOutput
-    ? withCompleteOutput(running)
-    : running);
+  return { running };
+}
+
+export async function execGit(
+  repoOrWorktreePath: string,
+  args: readonly string[],
+  options: GitOptions = {},
+): Promise<{ stdout: string; stderr: string }> {
+  const { running } = await startGit(repoOrWorktreePath, args, options);
+  const { stdout, stderr } = await withCompleteOutput(running);
   return { stdout, stderr };
+}
+
+export async function execGitWithoutOutput(
+  repoOrWorktreePath: string,
+  args: readonly string[],
+  options: GitOptions = {},
+): Promise<void> {
+  const { running } = await startGit(repoOrWorktreePath, args, options);
+  await running;
 }
 
 async function execGitWithStdin(
@@ -284,17 +297,23 @@ export async function ensureTaskWorktree(input: {
     );
   }
   mkdirSync(path.dirname(worktreePath), { recursive: true });
-  await execGit(input.repoPath, ["worktree", "add", "--detach", worktreePath, input.baseCommit]);
+  await execGitWithoutOutput(input.repoPath, [
+    "worktree",
+    "add",
+    "--detach",
+    worktreePath,
+    input.baseCommit,
+  ]);
   return worktreePath;
 }
 
 export async function removeTaskWorktree(repoPath: string, worktreePath: string): Promise<void> {
   if (!worktreePath || !lstatIfPresent(worktreePath)) return;
   try {
-    await execGit(repoPath, ["worktree", "remove", "--force", worktreePath]);
+    await execGitWithoutOutput(repoPath, ["worktree", "remove", "--force", worktreePath]);
   } catch {
     rmSync(worktreePath, { recursive: true, force: true });
-    await bestEffort("prune git worktrees", execGit(repoPath, ["worktree", "prune"]));
+    await bestEffort("prune git worktrees", execGitWithoutOutput(repoPath, ["worktree", "prune"]));
   }
 }
 
@@ -691,11 +710,11 @@ async function buildTempIndexSnapshot(input: {
   const tempIndex = path.join(tempDir, "index");
   try {
     const extraEnv = { GIT_INDEX_FILE: tempIndex };
-    await execGit(input.worktreePath, ["read-tree", input.baseCommit], { extraEnv });
+    await execGitWithoutOutput(input.worktreePath, ["read-tree", input.baseCommit], { extraEnv });
     const { stdout: statusOutput } = await execGit(
       input.worktreePath,
       ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-      { extraEnv, requireCompleteOutput: true },
+      { extraEnv },
     );
     const changedPaths = new Set<string>();
     const rawEntries = statusOutput.split("\0").filter(Boolean);
@@ -713,15 +732,19 @@ async function buildTempIndexSnapshot(input: {
       const fullPath = path.join(input.worktreePath, relPath);
       const entryStat = lstatIfPresent(fullPath);
       if (entryStat) {
-        await execGit(input.worktreePath, ["add", "-f", "--", relPath], {
+        await execGitWithoutOutput(input.worktreePath, ["add", "-f", "--", relPath], {
           extraEnv,
           literalPathspecs: true,
         });
       } else {
-        await execGit(input.worktreePath, ["rm", "--cached", "--ignore-unmatch", "--", relPath], {
-          extraEnv,
-          literalPathspecs: true,
-        });
+        await execGitWithoutOutput(
+          input.worktreePath,
+          ["rm", "--cached", "--ignore-unmatch", "--", relPath],
+          {
+            extraEnv,
+            literalPathspecs: true,
+          },
+        );
       }
     }
     const { stdout: diffStdout } = await execGit(
@@ -738,7 +761,7 @@ async function buildTempIndexSnapshot(input: {
         "--unified=3",
         input.baseCommit,
       ],
-      { extraEnv, requireCompleteOutput: true },
+      { extraEnv },
     );
     if (Buffer.byteLength(diffStdout, "utf8") > MAX_PATCH_BYTES) throw patchTooLarge();
     assertNoCredentialsInText(diffStdout, input.extraSecrets);
@@ -763,7 +786,6 @@ async function buildTempIndexSnapshot(input: {
     const treeDigest = hash.digest("hex");
     const { stdout: treeId } = await execGit(input.worktreePath, ["write-tree"], {
       extraEnv,
-      requireCompleteOutput: true,
     });
     const changedFiles = parseUnifiedPatchFiles(diffStdout);
     return {
@@ -843,7 +865,6 @@ export async function prepareCleanCandidateArchiveEntries(input: {
     }
     const { stdout } = await execGit(input.worktreePath, ["ls-files", "-s", "-z"], {
       extraEnv: { GIT_INDEX_FILE: built.tempIndex },
-      requireCompleteOutput: true,
     });
     const entries: CleanArchiveEntry[] = [];
     for (const record of stdout.split("\0")) {
