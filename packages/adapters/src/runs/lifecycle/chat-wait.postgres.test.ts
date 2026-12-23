@@ -64,19 +64,23 @@ describePostgres("queued turns share a chat one at a time (PostgreSQL)", () => {
   async function createRun(data: {
     trigger: string;
     status: string;
+    threadId?: string;
     prompt?: string;
     routinePromptPluginFree?: boolean;
     routinePromptSnapshot?: boolean;
     userId?: string;
     startedAt?: Date;
+    leaseExpiresAt?: Date;
     createdAt?: Date;
     routineId?: string;
     clientNonce?: string;
   }) {
     const userId = data.userId ?? identity.userId;
+    const threadId = data.threadId ?? identity.threadId;
     const task = await system.task.create({
       data: {
         ...identity,
+        threadId,
         userId,
         prompt: data.prompt ?? "work",
         routinePromptPluginFree: data.routinePromptPluginFree,
@@ -88,19 +92,23 @@ describePostgres("queued turns share a chat one at a time (PostgreSQL)", () => {
       data: {
         spaceId: identity.spaceId,
         botId: identity.botId,
-        threadId: identity.threadId,
+        threadId,
         taskId: task.id,
         userId,
         trigger: data.trigger,
         status: data.status,
         startedAt: data.startedAt,
+        leaseExpiresAt: data.leaseExpiresAt,
         createdAt: data.createdAt,
         routineId: data.routineId,
         clientNonce: data.clientNonce,
         leaseOwner: data.status === "running" ? "worker" : null,
         leaseFence: data.status === "running" ? 1 : 0,
       },
-      include: { routine: { select: { name: true, inChat: true } } },
+      include: {
+        routine: { select: { name: true, inChat: true } },
+        thread: { select: { devTaskBotId: true } },
+      },
     });
   }
 
@@ -416,6 +424,100 @@ describePostgres("queued turns share a chat one at a time (PostgreSQL)", () => {
     expect(await claimRun(deps, earlier, "worker-2")).toBeDefined();
     await system.run.update({ where: { id: earlier.id }, data: { status: "completed" } });
     expect(await claimRun(deps, later, "worker-3")).toBeDefined();
+  });
+
+  async function answerBehindDeadWorker(threadId?: string) {
+    const answered = await createRun({
+      trigger: "user",
+      status: "queued",
+      threadId,
+      startedAt: new Date(),
+    });
+    const helperResult = await createRun({
+      trigger: "helper_result",
+      status: "leased",
+      threadId,
+      leaseExpiresAt: new Date(Date.now() - 1_000),
+    });
+    return { answered, helperResult };
+  }
+
+  it("keeps a helper's result from a dead worker behind an answered run outside a task's chat", async () => {
+    const { answered, helperResult } = await answerBehindDeadWorker();
+
+    const claims = [
+      await claimRun(deps, helperResult, "worker-2"),
+      await claimRun(deps, answered, "worker-3"),
+    ];
+    expect(claims.map(Boolean)).toEqual([false, true]);
+
+    await system.run.update({ where: { id: answered.id }, data: { status: "completed" } });
+    expect(await claimRun(deps, helperResult, "worker-2")).toBeDefined();
+  });
+
+  const taskChat = () =>
+    system.thread.create({
+      data: {
+        spaceId: identity.spaceId,
+        userId: identity.userId,
+        memberUserId: identity.userId,
+        devTaskBotId: identity.botId,
+      },
+    });
+
+  it("resumes a task's answered run once the helper's result turn in its chat has ended", async () => {
+    const { id: threadId } = await taskChat();
+    const answered = await createRun({
+      trigger: "user",
+      status: "queued",
+      threadId,
+      startedAt: new Date(),
+    });
+    await system.attempt.create({
+      data: { runId: answered.id, fence: 1, status: "waiting_input" },
+    });
+    const working = await createRun({ trigger: "helper_result", status: "running", threadId });
+
+    expect(await claimRun(deps, answered, "worker-2")).toBeUndefined();
+    await holdRunForChat(deps, answered);
+    await system.run.update({ where: { id: answered.id }, data: { wakeAt: jobs[0]!.availableAt } });
+    await system.run.update({ where: { id: working.id }, data: { status: "completed" } });
+    await startRunsWaitingOnChat(deps, working);
+
+    expect(jobs.at(-1)).toMatchObject({ payload: { runId: answered.id } });
+    expect(jobs.at(-1)?.availableAt).toBeUndefined();
+    await system.run.update({ where: { id: answered.id }, data: { wakeAt: null } });
+    expect(await claimRun(deps, answered, "worker-2")).toBeDefined();
+  });
+
+  it("starts a task's helper result from a dead worker, then the answered run that waits for it", async () => {
+    const { id: threadId } = await taskChat();
+    const { answered, helperResult } = await answerBehindDeadWorker(threadId);
+
+    expect(await claimRun(deps, answered, "worker-2")).toBeUndefined();
+    expect(await claimRun(deps, helperResult, "worker-3")).toBeDefined();
+    expect(await claimRun(deps, answered, "worker-2")).toBeUndefined();
+
+    await system.run.update({ where: { id: helperResult.id }, data: { status: "completed" } });
+    expect(await claimRun(deps, answered, "worker-2")).toBeDefined();
+  });
+
+  it("starts one of a task's answered run and a reaction's run when both are claimed at once", async () => {
+    const { id: threadId } = await taskChat();
+    const answered = await createRun({
+      trigger: "user",
+      status: "queued",
+      threadId,
+      startedAt: new Date(),
+    });
+    const reaction = await createRun({ trigger: "reaction", status: "queued", threadId });
+
+    const claims = await Promise.all([
+      claimRun(deps, answered, "worker-1"),
+      claimRun(deps, reaction, "worker-2"),
+    ]);
+
+    expect(claims.filter(Boolean)).toHaveLength(1);
   });
 
   it("wakes a due app follow-up when the chat frees before its wait is recorded", async () => {
