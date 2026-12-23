@@ -181,7 +181,7 @@ export const threadsRpc = {
     stop: oc
       .input(
         chatTarget.safeExtend({
-          /** The run the person saw. Refused if it ended and other work is going on. */
+          /** The run the person saw. Refused if it ended and work it did not start is going on. */
           expectedRunId: Id.optional(),
         }),
       )

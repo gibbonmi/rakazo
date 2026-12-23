@@ -85,7 +85,8 @@ export async function stopThreadRuns(
  * Stop's database half, run in the caller's transaction: cancels the thread's active runs, and
  * the background helpers it started, and clears its pending steering under the thread lock.
  * `note` says so in the chat when anything was cancelled. A scope limits Stop to the named
- * helper or routine run. Refused when `expectedRunId` has ended and other work would be cancelled.
+ * helper or routine run. Refused when `expectedRunId` has ended and work other than the helpers it
+ * started would be cancelled.
  * Call finishThreadStop after commit.
  */
 export function cancelThreadRuns(
@@ -116,8 +117,12 @@ export function cancelThreadRuns(
     await tx.$queryRaw`SELECT id FROM threads WHERE id = ${target.threadId} FOR UPDATE`;
     const where = { ...work, status: runStatusSources("cancelled") };
     if (expectedRunId) {
-      const active = await tx.run.findMany({ where, select: { id: true } });
-      if (active.length > 0 && !active.some((run) => run.id === expectedRunId)) {
+      const active = await tx.run.findMany({
+        where,
+        select: { id: true, delegatedFromRunId: true },
+      });
+      const stillGoing = active.some((run) => run.id === expectedRunId);
+      if (!stillGoing && active.some((run) => run.delegatedFromRunId !== expectedRunId)) {
         throw new ClientError(
           "CONFLICT",
           "The run you chose to stop has already ended and other work is going on, so nothing was stopped.",

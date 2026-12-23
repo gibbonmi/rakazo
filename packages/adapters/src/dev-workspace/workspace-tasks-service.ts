@@ -15,6 +15,7 @@ import {
   resolveBotAvatarSet,
 } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
+import type { Prisma } from "@rakazo/db";
 import {
   assertLeaseHeld,
   canViewBot,
@@ -764,13 +765,23 @@ export async function recoverTaskWorkspace(
       );
     }
     const { activeCandidate, expectedTree } = await readExpectedTree(deps, task);
-    const assertTaskAsSeen = () => {
-      if (input.expectedVersion !== undefined && input.expectedVersion !== task.version) {
+    const assertTaskAsSeen = ({ version }: { version: number }) => {
+      if (input.expectedVersion !== undefined && input.expectedVersion !== version) {
         throw new ClientError(
           "CONFLICT",
           "This task has changed since you looked at it, so nothing was recovered. Check it, then choose again.",
         );
       }
+    };
+    const lockTaskAsSeen = async (tx: Prisma.TransactionClient) => {
+      await assertLeaseHeld(tx, lease);
+      await tx.$queryRaw`SELECT id FROM dev_tasks WHERE id = ${task.id} FOR UPDATE`;
+      assertTaskAsSeen(
+        await tx.devTask.findUniqueOrThrow({
+          where: { id: task.id },
+          select: { version: true },
+        }),
+      );
     };
 
     if (input.action === "capture_drift") {
@@ -781,7 +792,6 @@ export async function recoverTaskWorkspace(
         where: { taskId_operationKey: { taskId: task.id, operationKey: input.operationKey } },
       });
       if (!replay) {
-        assertTaskAsSeen();
         const snapshot = await captureWorkspaceSnapshot({
           worktreePath: task.workspacePath,
           baseCommit: task.baseCommit,
@@ -793,8 +803,7 @@ export async function recoverTaskWorkspace(
           return;
         }
         await deps.prisma.$transaction(async (tx) => {
-          await assertLeaseHeld(tx, lease);
-          await tx.$queryRaw`SELECT id FROM dev_tasks WHERE id = ${task.id} FOR UPDATE`;
+          await lockTaskAsSeen(tx);
           await interruptRunningChecks(tx, task.id);
           await publishTaskCandidateSnapshot(tx, {
             task,
@@ -826,7 +835,7 @@ export async function recoverTaskWorkspace(
       if (existingReceipt && task.workspaceGeneration >= existingReceipt.toGeneration) {
         return;
       }
-      assertTaskAsSeen();
+      assertTaskAsSeen(task);
       const nextGeneration = existingReceipt?.toGeneration ?? task.workspaceGeneration + 1;
       const nextPath = await ensureTaskWorktree({
         stateDir: deps.config.stateDir,
@@ -845,8 +854,7 @@ export async function recoverTaskWorkspace(
         completedAt: new Date().toISOString(),
       });
       await deps.prisma.$transaction(async (tx) => {
-        await assertLeaseHeld(tx, lease);
-        await tx.$queryRaw`SELECT id FROM dev_tasks WHERE id = ${task.id} FOR UPDATE`;
+        await lockTaskAsSeen(tx);
         await invalidatePendingTaskGrants(
           tx,
           task.id,
@@ -872,7 +880,6 @@ export async function recoverTaskWorkspace(
       committed = true;
     } else if (input.action === "clear_interruption") {
       if (existingReceipt) return;
-      assertTaskAsSeen();
       let drifted = false;
       if (task.workspacePath && existsSync(path.join(task.workspacePath, ".git"))) {
         const snap = await captureWorkspaceSnapshot({
@@ -887,8 +894,7 @@ export async function recoverTaskWorkspace(
         hasApprovedPlan: Boolean(task.approvedPlanVersion),
       });
       await deps.prisma.$transaction(async (tx) => {
-        await assertLeaseHeld(tx, lease);
-        await tx.$queryRaw`SELECT id FROM dev_tasks WHERE id = ${task.id} FOR UPDATE`;
+        await lockTaskAsSeen(tx);
         await interruptRunningChecks(tx, task.id);
         await tx.devTask.update({
           where: { id: task.id },

@@ -151,6 +151,10 @@ async function changeAcceptance<T>(
           data,
         });
         if (count !== 1) throw new Error("The acceptance record changed under the task's lease.");
+        await tx.devTask.update({
+          where: { id: task.id },
+          data: { version: { increment: 1 } },
+        });
       });
     };
     return change({ task, candidate, save, lease });
