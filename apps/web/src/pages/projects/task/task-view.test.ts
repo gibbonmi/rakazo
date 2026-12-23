@@ -36,20 +36,20 @@ describe("gitSwitchCommand", () => {
 
 describe("taskView and acceptanceOf", () => {
   it("highlights Accept when verified or when the plan names no checks, and keeps Redo primary on failed checks", () => {
-    expect(taskView(TASK_PHASE_FIXTURES.verified.task, null).next).toBe("accept");
-    expect(taskView(TASK_PHASE_FIXTURES.changed.task, null).next).toBe("run-checks");
-    expect(taskView(TASK_PHASE_FIXTURES.check_failed.task, null).next).toBe("redo");
+    expect(taskView(TASK_PHASE_FIXTURES.verified.task).next).toBe("accept");
+    expect(taskView(TASK_PHASE_FIXTURES.changed.task).next).toBe("run-checks");
+    expect(taskView(TASK_PHASE_FIXTURES.check_failed.task).next).toBe("redo");
 
     const noChecks: DevTaskDetail = {
       ...TASK_PHASE_FIXTURES.changed.task,
       plans: [{ ...TASK_PHASE_FIXTURES.changed.task.plans[0]!, namedChecks: [] }],
     };
-    expect(taskView(noChecks, null).next).toBe("accept");
+    expect(taskView(noChecks).next).toBe("accept");
   });
 
   it("reads present, moved, gone, and leftover branch states from the active candidate", () => {
     const accepted = TASK_PHASE_FIXTURES.accepted.task;
-    const present = taskView(accepted, null);
+    const present = taskView(accepted);
     expect(present.turn).toBe("closed");
     expect(present.next).toBe("copy");
     expect(present.acceptance).toMatchObject({
@@ -64,14 +64,14 @@ describe("taskView and acceptanceOf", () => {
       ...accepted,
       activeCandidate: { ...accepted.activeCandidate!, acceptedRefState: "moved" },
     };
-    expect(taskView(moved, null).next).toBe("copy");
+    expect(taskView(moved).next).toBe("copy");
     expect(acceptanceOf(moved)).toMatchObject({ kind: "accepted", refState: "moved" });
 
     const gone: DevTaskDetail = {
       ...accepted,
       activeCandidate: { ...accepted.activeCandidate!, acceptedRefState: "gone" },
     };
-    expect(taskView(gone, null).next).toBe("accept");
+    expect(taskView(gone).next).toBe("accept");
     expect(acceptanceOf(gone)).toMatchObject({ kind: "accepted", refState: "gone" });
 
     const leftover: DevTaskDetail = {
@@ -83,12 +83,12 @@ describe("taskView and acceptanceOf", () => {
         acceptedRefState: "present",
       },
     };
-    expect(taskView(leftover, null)).toMatchObject({
+    expect(taskView(leftover)).toMatchObject({
       next: "undo",
       acceptance: { kind: "leftover_branch", branch: "rakazo/add-petabyte-support-a1b2c3d4" },
     });
 
     const leftoverStopped: DevTaskDetail = { ...leftover, phase: "stopped" };
-    expect(taskView(leftoverStopped, null).next).toBe("continue");
+    expect(taskView(leftoverStopped).next).toBe("continue");
   });
 });

@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { accessGrantCommand } from "./access-grant.js";
+import { messagingAccessCommand, serverAdminCommand } from "./account-access.js";
 import { accountDeleteCommand } from "./account-delete.js";
 import { accountPasswordResetCommand } from "./account-password-reset.js";
 import type { AdminCommand, AdminContext, AdminResult } from "./admin-command.js";
@@ -9,7 +10,6 @@ import { botWebhookKeyCommand } from "./bot-webhook-key.js";
 import { computerDeleteCommand } from "./computer-delete.js";
 import { localPluginCommand } from "./local-plugin.js";
 import {
-  messagingAccessCommand,
   messagingEnableCommand,
   messagingPauseCommand,
   messagingRemoveCommand,
@@ -47,6 +47,7 @@ export const ADMIN_COMMANDS: readonly AdminCommand[] = [
   pluginRefreshActionsCommand,
   pluginResendApprovalCommand,
   pluginReviewCommand,
+  serverAdminCommand,
   signupSurveyAnalyticsBackfillCommand,
   spacePauseCommand,
   spaceProjectsCommand,

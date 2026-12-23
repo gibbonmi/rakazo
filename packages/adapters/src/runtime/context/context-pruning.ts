@@ -193,6 +193,7 @@ export function shortenResult(
 ): Message {
   const source = messageText(message);
   if (source.length <= 1024) return message;
+  // The model read this result on an earlier step, so mark it as shortened after use.
   const shortened = shortenToolResultText(
     source,
     1024,
@@ -203,11 +204,13 @@ export function shortenResult(
     },
   );
   if (shortened.length >= source.length) return message;
-  return {
+  const result = {
     ...message,
+    rakazoShortened: true,
     content: [
       { type: "text" as const, text: shortened },
       ...message.content.filter((part) => part.type === "image"),
     ],
   };
+  return result;
 }

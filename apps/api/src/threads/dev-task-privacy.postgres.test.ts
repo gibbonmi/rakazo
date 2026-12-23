@@ -739,7 +739,7 @@ describePostgres(
         text: "Inspect math.mjs and draft a plan",
         clientNonce: `plan-${fixture.suffix}`,
       });
-      await runAsTenant(ownerActor, () => executor.continueRun(sent1.runId, "worker-1"));
+      await runAsTenant(ownerActor, () => executor.continueRun(sent1.runId!, "worker-1"));
 
       const run1After = await system.run.findUniqueOrThrow({ where: { id: sent1.runId } });
       expect(run1After.status).toBe("completed");
@@ -858,7 +858,7 @@ describePostgres(
         text: "Apply the approved plan",
         clientNonce: `edit-${fixture.suffix}`,
       });
-      await runAsTenant(ownerActor, () => executor.continueRun(sent2.runId, "worker-1"));
+      await runAsTenant(ownerActor, () => executor.continueRun(sent2.runId!, "worker-1"));
 
       const run2After = await system.run.findUniqueOrThrow({ where: { id: sent2.runId } });
       expect(run2After.status).toBe("completed");
@@ -890,7 +890,7 @@ describePostgres(
         text: "Continue on the reset worktree",
         clientNonce: `post-reset-${fixture.suffix}`,
       });
-      await runAsTenant(ownerActor, () => executor.continueRun(sent3.runId, "worker-1"));
+      await runAsTenant(ownerActor, () => executor.continueRun(sent3.runId!, "worker-1"));
 
       const run3After = await system.run.findUniqueOrThrow({ where: { id: sent3.runId } });
       expect(run3After.status).toBe("completed");

@@ -31,7 +31,7 @@ export function TaskPanes({
   onShowThread: () => void;
 }) {
   const thread = useTaskThread(task, onTaskUpdated);
-  const view = taskView(task, thread.snapshot?.run?.status ?? null);
+  const view = taskView(task);
   const approval = useApprovePlan(task, thread, view.phase);
   const checks = useRunChecks(task);
   const recover = useRecover(task);

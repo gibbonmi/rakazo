@@ -1,4 +1,3 @@
-import type { DevTaskSummary } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
 import {
   sampleCapabilities,
@@ -31,17 +30,6 @@ describe("rail rows", () => {
       const [repo] = railRepositories([sampleProject], [summary], null, []);
       expect(repo!.tasks[0]).toMatchObject({ answered: phase === "new", turn: row(phase).turn });
     }
-  });
-
-  it("claims no turn for a task whose server sends no phase", () => {
-    const { phase: _phase, ...older } = summaryOf(TASK_PHASE_FIXTURES.working.task);
-    const [repository] = railRepositories(
-      [sampleProject],
-      [older as DevTaskSummary],
-      TASK_PHASE_FIXTURES.working.task,
-      [],
-    );
-    expect(repository!.tasks[0]!.turn).toBe("unknown");
   });
 
   it("reports the checks only once they passed or failed", () => {

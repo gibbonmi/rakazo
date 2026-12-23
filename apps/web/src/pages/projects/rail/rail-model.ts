@@ -9,14 +9,14 @@ import { devWorkspaceRpc } from "@rakazo/contracts";
 import type { TaskPhase } from "../task-phase";
 import { TASK_PHASE_TURN } from "../task-phase";
 
-export type RowTurn = (typeof TASK_PHASE_TURN)[TaskPhase] | "unknown";
+export type RowTurn = (typeof TASK_PHASE_TURN)[TaskPhase];
 type RailAcceptedState = "present" | "moved" | "gone";
 
 export type RailTask = {
   id: string;
   title: string;
   turn: RowTurn;
-  phase: TaskPhase | undefined;
+  phase: TaskPhase;
   bot: Pick<DevTaskSummary["bot"], "id" | "name">;
   answered: boolean;
   stats: { additions: number; deletions: number } | null;
@@ -34,8 +34,7 @@ export type RailRepository = {
 };
 
 function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask {
-  // compat-shim(after v0.32.0): a server one release older sends no phase.
-  const phase: TaskPhase | undefined = summary.phase;
+  const { phase } = summary;
   const openCandidate = open?.id === summary.id ? open.activeCandidate : undefined;
   const files = openCandidate?.changedFiles;
   const accepted: RailAcceptedState | null =
@@ -50,7 +49,7 @@ function railTask(summary: DevTaskSummary, open: DevTaskDetail | null): RailTask
     phase,
     bot: summary.bot,
     answered: phase === "new" && summary.hasAnswer === true,
-    turn: phase ? TASK_PHASE_TURN[phase] : "unknown",
+    turn: TASK_PHASE_TURN[phase],
     stats: files
       ? {
           additions: files.reduce((total, file) => total + file.additions, 0),

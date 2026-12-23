@@ -13,6 +13,7 @@ export interface ICalOccurrence {
   meetingUrl: string | null;
   cancelled: boolean;
   declined: boolean;
+  participantEmails: string[];
 }
 
 interface ICalWindow {
@@ -58,15 +59,20 @@ function zoneOffsetMs(utc: number, timeZone: string) {
   return local - Math.floor(utc / 1000) * 1000;
 }
 
+/** The TZID a time was written with. ical.js keeps it there; its typings omit it. */
+function writtenZone(time: ICAL.Time): string | undefined {
+  const { timezone } = time as ICAL.Time & { timezone?: unknown };
+  return typeof timezone === "string" && timezone ? timezone : undefined;
+}
+
 /**
  * Some servers name an IANA zone in TZID without sending its VTIMEZONE. ical.js then reads
  * the time as floating, so convert it with the runtime's zone data instead.
  */
 function toUtc(time: ICAL.Time, calendarZone?: string): Date {
-  // ical.js keeps the unresolved TZID here; its typings omit it.
-  const tzid = (time as ICAL.Time & { timezone?: unknown }).timezone || calendarZone;
+  const tzid = writtenZone(time) ?? calendarZone;
   if (time.isDate || time.zone?.tzid !== "floating") return time.toJSDate();
-  if (typeof tzid !== "string" || !tzid) throw new Error("Floating calendar time has no zone.");
+  if (!tzid) throw new Error("Floating calendar time has no zone.");
   const wall = Date.UTC(time.year, time.month - 1, time.day, time.hour, time.minute, time.second);
   // An unknown zone makes the object incomplete. Never guess the server’s local time.
   // RFC 5545 uses the first instance of a repeated time and the pre-gap offset for missing times.
@@ -140,10 +146,15 @@ function occurrence(
     recurring,
     title: (item.summary ?? "").trim(),
     startsAt: toUtc(startDate, timeZone),
-    endsAt: toUtc(endDate, timeZone),
+    // ical.js works out an end from DURATION as a copy of the start without its TZID.
+    endsAt: toUtc(endDate, writtenZone(startDate) ?? timeZone),
     meetingUrl: findMeetingUrl(component, matches),
     cancelled: status === "CANCELLED",
     declined: declinedBy(component, emails),
+    participantEmails: [
+      textValue(component, "organizer"),
+      ...component.getAllProperties("attendee").map((property) => property.getFirstValue()),
+    ].map((value) => (typeof value === "string" && /^mailto:/iu.test(value) ? value.slice(7) : "")),
   };
 }
 
@@ -254,6 +265,9 @@ export function expandCalendarObject(
 
       const stopAfter = window.through.getTime() + MOVED_OCCURRENCE_MARGIN_MS;
       const earliest = window.from.getTime() - MOVED_OCCURRENCE_MARGIN_MS;
+      // ical.js drops unresolved TZIDs when cloning the series start for generated slots.
+      const tzid = master.getFirstProperty("dtstart")?.getParameter("tzid");
+      const seriesZone = typeof tzid === "string" ? tzid : window.timeZone;
       const iterator = event.iterator(hourlyStart(event, earliest));
       // A moved occurrence is kept by where it now starts, so overrides whose original slot the
       // scan below skips are read on their own.
@@ -262,7 +276,7 @@ export function expandCalendarObject(
         budget.remaining--;
         const next = iterator.next();
         if (!next) break;
-        const original = toUtc(next, window.timeZone).getTime();
+        const original = toUtc(next, seriesZone).getTime();
         if (original > stopAfter) break;
         if (original < earliest) continue;
         scannedSlots.add(original);
@@ -275,7 +289,7 @@ export function expandCalendarObject(
           true,
           matches,
           emails,
-          window.timeZone,
+          seriesZone,
         );
         if (inWindow(found)) results.push(found);
       }

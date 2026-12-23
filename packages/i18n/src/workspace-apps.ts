@@ -11,8 +11,35 @@ export function workspaceAppLabel(id: WorkspaceAppId): string {
     case "board":
       return t`Tasks`;
     case "collections":
-      return t`CRM`;
+      return t`Lists`;
     case "projects":
       return t`Projects`;
   }
+}
+
+export function labCopy() {
+  const copy: Record<WorkspaceAppId, { title: string; description: string }> = {
+    mail: {
+      title: workspaceAppLabel("mail"),
+      description: t`Read, reply to, and approve your bots' email conversations`,
+    },
+    calendar: {
+      title: workspaceAppLabel("calendar"),
+      description: t`A unified calendar of dated records, routines, and meetings`,
+    },
+    board: {
+      title: workspaceAppLabel("board"),
+      description: t`A shared task list and kanban board your bots can work on`,
+    },
+    collections: {
+      title: workspaceAppLabel("collections"),
+      description: t`Track contacts, deals, projects, and custom lists your bots keep up to date`,
+    },
+    projects: {
+      title: workspaceAppLabel("projects"),
+      description: t`Isolated development workspaces with plans, diffs, and checks. Available on web and desktop.`,
+    },
+  };
+
+  return copy;
 }
