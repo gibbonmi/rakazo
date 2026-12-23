@@ -189,7 +189,6 @@ export async function acceptDevTaskCandidate(
         "The last operation on this task did not finish. Clear the interruption, then accept.",
       );
     }
-    // Another writer can keep the reconcile from saving or reporting drift, so judge what it read.
     if (reconciliation.workspaceExists && !currentTree) {
       throw new ClientError(
         "CONFLICT",
@@ -205,7 +204,6 @@ export async function acceptDevTaskCandidate(
         "The task's files no longer match the change you reviewed, so nothing was accepted. Capture them to review what is there now.",
       );
     }
-    // Older versions saved some reviews with wrong file names, or with files or copied lines left out.
     const changedFiles = parseCandidateFiles(candidate.id, candidate.changedFiles);
     if (!reviewShowsWholePatch(changedFiles, candidate.patchText)) {
       throw new ClientError(

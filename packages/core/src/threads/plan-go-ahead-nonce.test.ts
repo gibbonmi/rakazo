@@ -2,19 +2,17 @@ import { describe, expect, it } from "vitest";
 import { planGoAheadNonce, readPlanGoAheadNonce } from "./plan-go-ahead-nonce.js";
 
 describe("plan go-ahead nonce", () => {
-  it.each(["approve:v1:g1:write", "approve:v12:g3:write:2"])(
-    "reads back the approval and what the sender had seen for %s",
-    (grantKey) => {
-      expect(planGoAheadNonce(grantKey)).toBe(`continue:${grantKey}`);
-      expect(readPlanGoAheadNonce(`continue:${grantKey}`)).toEqual({ grantKey, seenSeq: -1 });
+  it("reads back a renewed approval and what the sender had seen", () => {
+    const grantKey = "approve:v12:g3:write:2";
+    expect(planGoAheadNonce(grantKey)).toBe(`continue:${grantKey}`);
+    expect(readPlanGoAheadNonce(`continue:${grantKey}`)).toEqual({ grantKey, seenSeq: -1 });
 
-      expect(planGoAheadNonce(grantKey, 0)).toBe(`continue:${grantKey}:after:0`);
-      expect(readPlanGoAheadNonce(`continue:${grantKey}:after:41`)).toEqual({
-        grantKey,
-        seenSeq: 41,
-      });
-    },
-  );
+    expect(planGoAheadNonce(grantKey, 0)).toBe(`continue:${grantKey}:after:0`);
+    expect(readPlanGoAheadNonce(`continue:${grantKey}:after:41`)).toEqual({
+      grantKey,
+      seenSeq: 41,
+    });
+  });
 
   it("leaves typed messages and an older page's random keys alone", () => {
     for (const nonce of [

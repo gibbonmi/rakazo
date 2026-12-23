@@ -24,7 +24,6 @@ const lines = (text: string) =>
 const stepToText = ({ title, detail }: DevPlanStep) =>
   title.replace(/\s*[\r\n]\s*/g, " ") + (detail ? `\n${detail}`.replaceAll("\n", "\n    ") : "");
 
-/** The first line and every unindented line are titles. The rest is the detail of the step above. */
 function textToSteps(text: string): DevPlanStep[] {
   const steps: { title: string; detail: string; sharedIndent: number }[] = [];
   for (const line of text.split("\n")) {
@@ -51,7 +50,6 @@ export function PlanForm({
 }: {
   task: DevTaskDetail;
   plan: DevPlanRevision;
-  /** What a refused save shows below the person's words. */
   currentPlan: ReactNode;
   onClose: () => void;
 }) {
@@ -66,7 +64,6 @@ export function PlanForm({
   const save = useSavePlan(task, onClose);
   const refusal = useRef<HTMLElement>(null);
   useEffect(() => {
-    // On Save plan, a repeated Enter would replace the newer plan. Who left the form stays there.
     const form = refusal.current?.closest("form");
     if (!save.pending && form?.contains(document.activeElement)) refusal.current?.focus();
   }, [save.pending]);

@@ -20,7 +20,6 @@ export const DEV_TASK_BOT_SETTINGS_DISABLED_REASON =
 export const DEV_TASK_PLAN_SAVED_NOTE =
   "Plan saved as draft. Wait for the user to approve this plan revision before editing files.";
 
-/** Why a plan was refused for the project's required skill. The bot can only fix "not_loaded". */
 export type RequiredSkillProblem = "not_loaded" | "missing" | "skill_read_off";
 
 const REQUIRED_SKILL_PROBLEMS: Record<RequiredSkillProblem, { reason: string; fix: string }> = {
@@ -38,13 +37,11 @@ const REQUIRED_SKILL_PROBLEMS: Record<RequiredSkillProblem, { reason: string; fi
   },
 };
 
-/** What the person reads when a turn ends because it can't save a plan. */
 export function requiredSkillBlock(skill: string, problem: RequiredSkillProblem): string {
   const { reason, fix } = REQUIRED_SKILL_PROBLEMS[problem];
   return `The plan was not saved. This project requires the skill ${JSON.stringify(skill)} for plans, and ${reason}. ${fix}. The person who added this repository or a Space owner can also set "Required skill for plans" to None in the project's Preferences.`;
 }
 
-/** What the bot reads when its plan is refused. */
 export function requiredSkillRefusal(skill: string, problem: RequiredSkillProblem): string {
   if (problem !== "not_loaded")
     return `${requiredSkillBlock(skill, problem)} Only the person can do this, so do not save again in this turn. Reply with the plan and tell them this.`;

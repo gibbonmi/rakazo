@@ -9,11 +9,6 @@ import { queryClient } from "../../lib/query/query";
 const NO_AGENT_SKILLS: AgentSkillCatalogEntry[] = [];
 const NO_PROVIDERS: string[] = [];
 
-/**
- * What the space has set up that the shell offers around the chat: skills, messaging and voice.
- * `spaceSettled` is false while the first load is still naming the landing Space. Naming it moves
- * every read here to that Space's keys and aborts those in flight, so messaging waits for it.
- */
 export function useShellStatus(queries: SpaceQueries, signedIn: boolean, spaceSettled: boolean) {
   const readMessaging = signedIn && spaceSettled;
   const agentSkills = useQuery(queries.agentSkills.list.queryOptions()).data ?? NO_AGENT_SKILLS;

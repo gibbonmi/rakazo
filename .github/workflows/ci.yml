@@ -7,11 +7,11 @@ on:
 permissions:
   contents: read
 
-# Per branch, keep one complete push running and replace only the waiting push. Separate queues for
+# Keep one complete main push running and replace only the waiting push. Separate queues for
 # each test shard and image build can leave every revision with a cancelled prerequisite.
 # An older manual rerun must not displace a waiting push. Release jobs still serialize writes.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || (github.run_attempt == '1' && github.ref_name) || github.run_id }}
+  group: ci-${{ github.event.pull_request.number || (github.run_attempt == '1' && 'main') || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -41,8 +41,6 @@ jobs:
       - id: areas
         run: bash .github/scripts/changed-areas.sh >> "$GITHUB_OUTPUT"
 
-  # Upstream PRs run these on Depot (.depot/workflows/ci.yml calls the same file), which leaves
-  # GitHub's runners for Web E2E, native computer, publishing and deploys.
   tests:
     name: Tests
     if: github.event_name == 'push' || github.event.repository.fork

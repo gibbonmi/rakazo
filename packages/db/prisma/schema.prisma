@@ -4260,7 +4260,6 @@ model DevProject {
   checkCommands     Json      @default("[]")
   /// Explicitly promoted project-local preferences shared across tasks in this project.
   preferences       Json      @default("[]")
-  /// Name of the skill a bot must load in the turn that saves a plan here. Null requires none.
   requiredSkill     String?
   archivedAt        DateTime?
   createdAt         DateTime  @default(now())

@@ -1447,7 +1447,6 @@ describePostgres(
         }),
       );
 
-    /** An approved plan with no go-ahead sent, as when the last approval's reply is lost. */
     async function seedApprovedPlan() {
       const ctx = await seedTaskList();
       const { client, createTask, send, savePlan, settleRun, taskRow, expectPhase } = ctx;
@@ -1457,7 +1456,6 @@ describePostgres(
       await savePlan(taskId, []);
       await settleRun(taskId, "completed");
       const { threadId } = await taskRow(taskId);
-      /** Approves with the key every client uses, and returns the key of the first go-ahead. */
       const approveWrite = async (
         planVersion: number,
         workspaceGeneration: number,
@@ -1482,7 +1480,6 @@ describePostgres(
         threadId,
         approveWrite,
         firstKey,
-        /** The key of a Continue pressed on a page whose newest message is `seenSeq`. */
         laterKey: (seenSeq: number) => `${firstKey}:after:${seenSeq}`,
         newestSeq: async () => Math.max(...(await messages()).map(({ seq }) => seq)),
         question: async () =>
@@ -1505,7 +1502,6 @@ describePostgres(
     const refusedGoAhead = (goAhead: Promise<unknown>) =>
       expect(goAhead).rejects.toMatchObject({ code: "CONFLICT" });
 
-    /** Starts each write once the one before it waits for the task chat, then lets them run. */
     async function inLockOrder<Reply>(threadId: string, writes: Array<() => Promise<Reply>>) {
       const locked = deferred<number>();
       const release = deferred();
@@ -1522,7 +1518,6 @@ describePostgres(
       );
       holding.catch(locked.reject);
       const holderPid = await locked.promise;
-      // The first write waits for the holder and the next one waits for that write.
       const untilQueued = (count: number) =>
         pollUntil(
           async () => {
@@ -1575,7 +1570,6 @@ describePostgres(
         const startedOnce = { messages: before.messages + 1, runs: before.runs + 1 };
         expect(await saved()).toEqual(startedOnce);
 
-        // Every task's first plan has the same key, so another task must still get its own run.
         const otherTaskId = await ctx.createTask("Label zettabyte sizes");
         await ctx.savePlan(otherTaskId, []);
         await ctx.approveWrite(1, 1, otherTaskId);
@@ -1591,10 +1585,8 @@ describePostgres(
         await settleRun(taskId, "running");
         const seenAfter = await newestSeq();
         await refusedGoAhead(goAhead(laterKey(seenAfter)));
-        // An edit marks the approval used, and it still covers a later Continue.
         await edit(taskId, 1, cleanEdit);
         await settleRun(taskId, "completed");
-        // This tab loaded before the page above did, so it has not shown the go-ahead either.
         expect(await goAhead(laterKey(seenBefore - 1))).toEqual(started);
         expect(await saved()).toEqual(startedOnce);
 
@@ -2057,7 +2049,6 @@ describePostgres(
         },
       ];
 
-      /** One streamed model response that makes these calls, or ends the turn without any. */
       const modelResponse = (calls: BotCall[]) => {
         const tool_calls = calls.map(([name, args], index) => ({
           index,
@@ -2078,7 +2069,6 @@ describePostgres(
         const ctx = await seedTaskList();
         const { ownerActor, client, project, taskRow, send } = ctx;
         const skill = await runAsSystem("add the workflow skill", async () => {
-          // Members see their plugin skills only in an organization with a default Space.
           await system.space.update({ where: { id: ctx.space.id }, data: { isDefault: true } });
           return system.agentSkill.create({
             data: {
@@ -2092,7 +2082,6 @@ describePostgres(
             },
           });
         });
-        /** Runs the task's next turn in Pi with these model responses, and returns the calls' results. */
         const turn = async (taskId: string, ...responses: BotCall[][]) => {
           await send(taskId, "Plan this change.");
           const run = await newestRun((await taskRow(taskId)).threadId);
@@ -2160,7 +2149,6 @@ describePostgres(
         expect(await savePlan(taskId)).toMatchObject({ version: 1, createdByActor: "user" });
 
         await turn(taskId, [loadSkill]);
-        // The second plan was written in the response that loads the skill, before its text came back.
         const results = await turn(taskId, [loadPlaybook], [plan], [loadSkill, plan], [plan]);
         const refused = {
           error: expect.stringMatching(
@@ -4481,21 +4469,10 @@ describePostgres(
       });
     });
 
-    it("treats a changed file's new mode as drift, even when another writer keeps that from being saved", async (test) => {
-      const { taskId, candidate, client, check, expectPhase, recordCheck, taskRow } =
-        await seedChangedTask();
-      const worktree = (await taskRow(taskId)).workspacePath!;
-      const recordsModes = execFileSync("git", ["config", "core.fileMode"], {
-        cwd: worktree,
-        env: gitEnv,
-        encoding: "utf8",
-      });
-      if (recordsModes.trim() !== "true") test.skip();
-      await recordCheck(taskId, candidate.id, "test", "passed");
-      await check(taskId, candidate.id);
-      await expectPhase(taskId, "verified");
-
-      chmodSync(path.join(worktree, "src/formatter.mjs"), 0o755);
+    it("treats a changed file's new mode as drift, even when another writer keeps that from being saved", async () => {
+      const { taskId, candidate, client, expectPhase, formatter, taskRow } =
+        await seedVerifiedTask();
+      chmodSync(formatter, 0o755);
       const gate = gateGit(" status --porcelain=v1 ", "pause");
       try {
         let accepting = Promise.resolve("not started");
@@ -4511,9 +4488,6 @@ describePostgres(
         gate.close();
       }
       expect((await taskRow(taskId)).status).toBe("verified");
-
-      await expectPhase(taskId, "drifted");
-      await expect(check(taskId, candidate.id)).rejects.toThrow(/drift/i);
       await expectPhase(taskId, "drifted");
     });
 

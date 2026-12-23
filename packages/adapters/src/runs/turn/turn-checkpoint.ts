@@ -66,7 +66,6 @@ export interface TurnCheckpoint {
   toolCallCount?: number;
   /** The reply so far, saved only when the turn was handed back between steps. */
   reply?: unknown;
-  /** Skills this turn loaded, and whether the model read them before the paused response. */
   loadedSkills?: [name: string, read: boolean][];
   routineItemsEnabled?: true;
   routineItemNotes?: unknown;

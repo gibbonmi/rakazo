@@ -472,7 +472,6 @@ describe("acpAgentRuntime", () => {
         onToolResultsRead: () => {
           arrived += 1;
           if (arrived === 2) secondArrived.resolve();
-          // The third call comes with the last answer, each later one half a second after it.
           if (arrived > 3) clock += 500;
           read = returned;
         },
@@ -487,8 +486,6 @@ describe("acpAgentRuntime", () => {
     );
 
     expect(readBefore).toEqual([0, 0, 2, 3, 4]);
-    // The third is too soon after an answer to have read it, and the fifth too soon after the
-    // response the fourth started.
     const responses = events.flatMap((event) => (event.type === "tool" ? [event.response!] : []));
     expect(responses.map((response) => response - responses[0]!)).toEqual([0, 0, 0, 1, 1]);
   });

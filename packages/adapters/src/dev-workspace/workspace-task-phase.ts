@@ -29,7 +29,6 @@ function latestNamedCheckReceipts(
   return [...latest.values()];
 }
 
-/** The rule for `verified`: every check the plan names last passed on this change and this plan. */
 export async function everyNamedCheckPassed(
   db: Prisma.TransactionClient,
   input: { taskId: string; planVersion: number; candidateId: string },

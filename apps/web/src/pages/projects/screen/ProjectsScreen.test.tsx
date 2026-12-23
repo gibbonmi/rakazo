@@ -2529,7 +2529,6 @@ describe("Approving a plan", () => {
     invalidationReason: null,
   });
 
-  /** What the server leaves of a task once its worktree is reset. */
   const reset = (task: DevTaskDetail): DevTaskDetail => ({
     ...task,
     phase: "new",
@@ -2563,7 +2562,6 @@ describe("Approving a plan", () => {
     planVersion: 2,
   };
 
-  /** The same task after a tab started it over, approved it and the agent changed a file. */
   const secondChange: DevTaskDetail = {
     ...reset(firstChange),
     phase: "changed",

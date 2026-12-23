@@ -31,7 +31,6 @@ export function ProjectPreferences({
   const [preferenceRule, setPreferenceRule] = useState("");
   const requiredSkillId = useId();
   const skills = useQuery(queries.agentSkills.list.queryOptions()).data ?? [];
-  // Another member's skill, or one since removed, still shows as what the project requires.
   const skillNames = new Set([
     "",
     project.requiredSkill ?? "",

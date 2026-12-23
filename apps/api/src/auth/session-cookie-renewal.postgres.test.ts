@@ -50,7 +50,6 @@ it.skipIf(!databaseUrl)(
       expect(fresh.status).toBe(200);
       expect(sessionCookies(fresh)).toEqual([]);
 
-      // 26 idle days on, the next request renews the session for another 30.
       const user = await system.user.findUniqueOrThrow({ where: { email } });
       const aged = new Date(Date.now() + 4 * DAY_MS);
       await system.session.updateMany({

@@ -1,7 +1,6 @@
 import type { DevTaskDetail } from "@rakazo/contracts";
 import { hasActiveGrant, latestPlanRevision, planApprovalKey } from "../plan-state";
 
-/** The key of the current plan's active grant, or the key its next approval will use. */
 export function grantKey(
   task: DevTaskDetail,
   operation: "workspace.write" | "workspace.check",

@@ -6,12 +6,6 @@ test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: "wait" });
 });
 
-/**
- * E2E configures no chat-app credentials, so the messaging RPCs are fulfilled with fixture
- * data. Personal Linq needs no credentials and is on in E2E, so its read is fulfilled too, as
- * unavailable: its rows would repeat the iMessage and WhatsApp buttons. The screen itself is
- * real: navigation from account settings, layout, and both action lists.
- */
 test("messaging settings show linked chat apps, channels, connections, and team conversations", async ({
   page,
 }, testInfo) => {

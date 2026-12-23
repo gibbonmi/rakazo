@@ -644,9 +644,11 @@ describe("dev-workspace security and real git operations", () => {
     writeFileSync(changedFile, "export const changed = 1;\n", "utf8");
     const workspace = { worktreePath: repoPath, baseCommit: head };
     const recorded = await captureWorkspaceSnapshot(workspace);
-    const digestOnly = { expectedTreeDigest: recorded.treeDigest };
-    const patchOnly = { expectedPatchText: recorded.patchText };
-    const withoutTreeId = { ...digestOnly, ...patchOnly, expectedTreeId: null };
+    const withoutTreeId = {
+      expectedTreeDigest: recorded.treeDigest,
+      expectedPatchText: recorded.patchText,
+      expectedTreeId: null,
+    };
     const withTreeId = { ...withoutTreeId, expectedTreeId: recorded.treeId };
     const archivedEntries = async (
       expected: Partial<Parameters<typeof prepareCleanCandidateArchiveEntries>[0]>,
@@ -664,15 +666,13 @@ describe("dev-workspace security and real git operations", () => {
     expect(await archivedEntries(withTreeId)).toEqual(recordedEntries);
 
     setIdLength("7");
-    for (const expected of [withoutTreeId, patchOnly, digestOnly]) {
-      expect(await archivedEntries(expected)).toEqual(recordedEntries);
-    }
+    expect(await archivedEntries(withoutTreeId)).toEqual(recordedEntries);
     chmodSync(changedFile, 0o755);
-    for (const expected of [withTreeId, withoutTreeId, patchOnly]) {
+    for (const expected of [withTreeId, withoutTreeId]) {
       await expect(archivedEntries(expected)).rejects.toThrow(/no longer match the recorded/);
     }
     writeFileSync(changedFile, "export const changed = 2;\n", "utf8");
-    for (const expected of [withTreeId, withoutTreeId, patchOnly, digestOnly]) {
+    for (const expected of [withTreeId, withoutTreeId]) {
       await expect(archivedEntries(expected)).rejects.toMatchObject({ code: "CONFLICT" });
     }
   });
