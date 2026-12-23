@@ -886,7 +886,14 @@ describePostgres(
       const planChanged = { code: "DEV_PLAN_CHANGED" };
       const draftSeen = { expectedPlanVersion: 2, expectedPlanApproved: false };
       await expect(save(draftSeen)).rejects.toMatchObject(planChanged);
-      await expect(startOver()).rejects.toMatchObject(planChanged);
+      await expect(save({ ...draftSeen, expectedPlanVersion: 1 })).rejects.toThrow(
+        "Review the current plan. Saving again replaces it and withdraws the approval.",
+      );
+      const nothingWithdrawn = {
+        ...planChanged,
+        message: expect.stringMatching(/Review the current plan\.$/),
+      };
+      await expect(startOver()).rejects.toMatchObject(nothingWithdrawn);
 
       const { plans } = await client.devWorkspace.tasks.get({ taskId });
       expect(plans.map((plan) => plan.version)).toEqual([2, 1]);
@@ -905,8 +912,9 @@ describePostgres(
       expect(saved).toMatchObject({ version: 3, status: "draft" });
       expect(await save(edit)).toEqual(saved);
       expect(await save({})).toMatchObject({ version: 4 });
-      const { clientNonce } = edit;
-      await expect(save({ clientNonce })).rejects.toMatchObject(planChanged);
+      const { clientNonce, expectedPlanApproved } = edit;
+      const lateRepeat = save({ clientNonce, expectedPlanApproved });
+      await expect(lateRepeat).rejects.toMatchObject(nothingWithdrawn);
     });
 
     it("tells task lists once when an edit is refused for drift", async () => {
