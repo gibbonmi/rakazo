@@ -18,7 +18,7 @@ export const DEV_TASK_BOT_SETTINGS_DISABLED_REASON =
   "Bot settings and global defaults cannot be changed from inside a development task.";
 
 export const DEV_TASK_PLAN_SAVED_NOTE =
-  "Plan saved as draft. Only the plan's Approve button approves it, and it appears once your turn ends; an answer or a chat message approves nothing. End your turn without asking for approval. Approval starts your next turn.";
+  "Plan saved as draft. End your turn without asking for approval. The user can approve the plan with its Approve button when the task page offers it. An answer or chat message does not approve the plan.";
 
 export type RequiredSkillProblem = "not_loaded" | "missing" | "skill_read_off";
 
