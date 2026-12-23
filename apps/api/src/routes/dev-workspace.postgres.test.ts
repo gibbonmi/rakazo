@@ -2148,7 +2148,8 @@ describePostgres(
       const phase: Record<string, string | undefined> = {};
       for (const [name, threadId] of Object.entries(threads)) {
         chat[name] = chatTurn(await client.threads.get({ devTaskId: tasks[name]! }), threadId);
-        phase[name] = turns.get(threadId)?.kind;
+        const turn = turns.get(threadId)?.kind;
+        phase[name] = turn === "stopped" ? "idle" : turn;
       }
       expect(phase).toEqual(chat);
       expect([

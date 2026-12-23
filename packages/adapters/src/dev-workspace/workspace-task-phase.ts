@@ -356,6 +356,5 @@ export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
   }
   if (candidate?.acceptedAt) return "accepted";
   if (plan) return plan.mayWrite ? "stopped" : "plan_ready";
-  // After a reset, "new" is what offers the earlier plan again.
   return turn.kind === "stopped" && facts.plans.length === 0 ? "stopped" : "new";
 }

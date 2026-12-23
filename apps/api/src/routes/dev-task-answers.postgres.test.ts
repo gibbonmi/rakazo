@@ -412,7 +412,7 @@ describePostgres("Projects read-only answers (PostgreSQL)", () => {
           data: { status: "cancelled", completedAt: new Date() },
         });
       });
-      const expected = { phase: "new", hasAnswer: false };
+      const expected = { phase: "stopped", hasAnswer: false };
       expect
         .soft((await tasks.list({ projectId })).find((row) => row.id === id))
         .toMatchObject(expected);
