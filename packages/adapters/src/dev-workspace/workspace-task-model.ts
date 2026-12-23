@@ -12,11 +12,6 @@ type BotModel = Pick<Bot, "modelProvider" | "modelId" | "modelCredentialId">;
 
 const FOLLOWS_BOT: TaskModel = { modelProvider: null, modelId: null, thinkingLevel: null };
 
-/**
- * Refuses a model the person's connections do not offer, or an effort the model does not have.
- * An unchanged choice is not checked again, so a saved one that is no longer offered stays on
- * the task until the person picks another.
- */
 export async function assertTaskModelOffered(
   deps: TaskModelDeps,
   actor: WorkspaceActor,
@@ -29,12 +24,11 @@ export async function assertTaskModelOffered(
     modelId = saved.modelId,
     thinkingLevel = saved.thinkingLevel,
   } = input;
-  if (
+  const keepsSavedChoice =
     modelProvider === saved.modelProvider &&
     modelId === saved.modelId &&
-    thinkingLevel === saved.thinkingLevel
-  )
-    return;
+    thinkingLevel === saved.thinkingLevel;
+  if (keepsSavedChoice) return;
 
   const picked = modelProvider && modelId ? { provider: modelProvider, model: modelId } : null;
   const runsOn = picked ?? (await modelWithoutPick(deps, actor, bot));
