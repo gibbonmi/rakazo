@@ -578,11 +578,13 @@ export async function applyWorkspaceFileEdit(input: {
   content?: string;
   deleteFile?: boolean;
   extraSecrets?: readonly string[];
+  changeFiles?: <T>(change: () => T) => Promise<T>;
 }): Promise<{
   normalizedPath: string;
   action: "written" | "deleted";
   rollback: FileRollbackState;
 }> {
+  const { changeFiles = async (change) => change() } = input;
   const normalizedPath = normalizeRepoRelativePath(input.relativePath);
   assertPathInWriteScope(normalizedPath, input.writeScope);
   const { absolutePath } = resolveContainedPath(input.worktreePath, normalizedPath, {
@@ -591,22 +593,29 @@ export async function applyWorkspaceFileEdit(input: {
   await assertPathNotGitIgnored(input.worktreePath, normalizedPath);
 
   if (input.deleteFile) {
-    const rollback = captureFileRollbackState(input.worktreePath, absolutePath);
-    unlinkSync(absolutePath);
+    const rollback = await changeFiles(() => {
+      const before = captureFileRollbackState(input.worktreePath, absolutePath);
+      unlinkSync(absolutePath);
+      return before;
+    });
     return { normalizedPath, action: "deleted", rollback };
   }
-  if (typeof input.content !== "string") {
+  const { content } = input;
+  if (typeof content !== "string") {
     throw new ClientError("BAD_REQUEST", "File content is required when writing a file.");
   }
-  assertNoCredentialsInText(input.content, input.extraSecrets);
-  const rollback = captureFileRollbackState(input.worktreePath, absolutePath);
-  try {
-    mkdirSync(path.dirname(absolutePath), { recursive: true });
-    writeRegularFileBytesNoFollow(absolutePath, input.content, rollback.originalMode ?? 0o644);
-  } catch (error) {
-    restoreFileRollbackState(rollback);
-    throw error;
-  }
+  assertNoCredentialsInText(content, input.extraSecrets);
+  const rollback = await changeFiles(() => {
+    const before = captureFileRollbackState(input.worktreePath, absolutePath);
+    try {
+      mkdirSync(path.dirname(absolutePath), { recursive: true });
+      writeRegularFileBytesNoFollow(absolutePath, content, before.originalMode ?? 0o644);
+    } catch (error) {
+      restoreFileRollbackState(before);
+      throw error;
+    }
+    return before;
+  });
   return { normalizedPath, action: "written", rollback };
 }
 

@@ -8,8 +8,8 @@ import type {
 } from "@rakazo/contracts";
 import { DEV_PLAN_CHANGED } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
-import type { HeldLease, PrismaClient } from "@rakazo/db";
-import { assertLeaseHeld, IsolationError } from "@rakazo/db";
+import type { HeldLease, PrismaClient, RunLease } from "@rakazo/db";
+import { assertLeaseHeld, assertRunCanWriteHistory, IsolationError } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
 import type { CandidatePublication } from "./workspace-candidates.js";
 import { publishTaskCandidateSnapshot } from "./workspace-candidates.js";
@@ -40,6 +40,27 @@ import {
   withTaskWriterLease,
   workspaceRequestId,
 } from "./workspace-service-shared.js";
+
+interface TaskWriter {
+  lease: HeldLease;
+  run?: { id: string; lease: RunLease };
+}
+
+/**
+ * Locks the rows that a takeover and a Stop update, so each of them either waits for the change or
+ * has already refused it.
+ */
+function changeTaskFiles<T>(
+  prisma: PrismaClient,
+  { lease, run }: TaskWriter,
+  change: () => T,
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await assertLeaseHeld(tx, lease);
+    if (run) await assertRunCanWriteHistory(tx, run.id, { lease: run.lease });
+    return change();
+  });
+}
 
 async function recordEditIntent(
   prisma: PrismaClient,
@@ -104,7 +125,7 @@ async function commitCandidateEdit(
 
 async function settleFailedEditAndRestoreDisk(
   prisma: PrismaClient,
-  lease: HeldLease,
+  writer: TaskWriter,
   input: {
     taskId: string;
     operationKey: string;
@@ -116,10 +137,12 @@ async function settleFailedEditAndRestoreDisk(
     failure: unknown;
   },
 ): Promise<{ interrupted: boolean }> {
+  const { lease } = writer;
   if (lease.signal.aborted) return { interrupted: false };
-  if (input.rollback) {
+  const { rollback } = input;
+  if (rollback) {
     try {
-      restoreFileRollbackState(input.rollback);
+      await changeTaskFiles(prisma, writer, () => restoreFileRollbackState(rollback));
     } catch {
       // Fall through so the post-error snapshot detects remaining drift and marks interrupted.
     }
@@ -426,6 +449,7 @@ export async function applyApprovedTaskEdit(
     deleteFile?: boolean;
     summary?: string;
     extraSecrets?: readonly string[];
+    run?: TaskWriter["run"];
   },
 ): Promise<DevTaskCandidate> {
   await assertAuthorizedDevTask(deps, actor, input.taskId, {
@@ -533,6 +557,7 @@ export async function applyApprovedTaskEdit(
     lease.signal.throwIfAborted();
     await recordEditIntent(deps.prisma, lease, task.id, input.operationKey);
 
+    const writer: TaskWriter = { lease, run: input.run };
     let rollback: FileRollbackState | null = null;
     let candidate: Awaited<ReturnType<typeof commitCandidateEdit>>;
     try {
@@ -543,6 +568,7 @@ export async function applyApprovedTaskEdit(
         content: input.content,
         deleteFile: input.deleteFile,
         extraSecrets: input.extraSecrets,
+        changeFiles: (change) => changeTaskFiles(deps.prisma, writer, change),
       });
       rollback = editOutcome.rollback;
       const snapshot = await captureWorkspaceSnapshot({
@@ -558,7 +584,7 @@ export async function applyApprovedTaskEdit(
         snapshot,
       });
     } catch (error) {
-      const { interrupted } = await settleFailedEditAndRestoreDisk(deps.prisma, lease, {
+      const { interrupted } = await settleFailedEditAndRestoreDisk(deps.prisma, writer, {
         taskId: task.id,
         operationKey: input.operationKey,
         worktreePath,
