@@ -257,6 +257,20 @@ export async function resolveBaseCommit(repoPath: string, baseRef: string): Prom
   }
 }
 
+export async function commitDescendsFrom(
+  repoPath: string,
+  commit: string,
+  ancestor: string,
+): Promise<boolean> {
+  try {
+    await execGitWithoutOutput(repoPath, ["merge-base", "--is-ancestor", ancestor, commit]);
+    return true;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return false;
+    throw error;
+  }
+}
+
 export function taskStateDirectory(stateDir: string, spaceId: string, taskId: string): string {
   const safeSpace = spaceId.replace(/[^A-Za-z0-9_-]/g, "_");
   const safeTask = taskId.replace(/[^A-Za-z0-9_-]/g, "_");

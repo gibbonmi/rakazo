@@ -8,7 +8,7 @@ import type {
 import { ClientError } from "@rakazo/core";
 import { IsolationError, isUniqueViolation, requireSpaceOwner } from "@rakazo/db";
 import { skillReadFromTool } from "../tools/skill-tools.js";
-import { resolveBaseCommit } from "./workspace-git.js";
+import { commitDescendsFrom, resolveBaseCommit } from "./workspace-git.js";
 import {
   detectAuthorizedChecksAtCommit,
   listAuthorizedRepositories,
@@ -16,7 +16,11 @@ import {
   resolveAuthorizedRepository,
   resolveProjectRepository,
 } from "./workspace-security.js";
-import type { DevWorkspaceDeps, WorkspaceActor } from "./workspace-service-shared.js";
+import type {
+  DevWorkspaceConfig,
+  DevWorkspaceDeps,
+  WorkspaceActor,
+} from "./workspace-service-shared.js";
 import {
   assertAuthorizedDevTask,
   assertSpaceWorkspaceAccess,
@@ -204,6 +208,53 @@ export async function updateDevProject(
   });
   await deps.events?.publishSpaceChange?.(actor.spaceId, "projects");
   return mapProject(updated);
+}
+
+export async function moveDevProjectBase(
+  deps: Pick<DevWorkspaceDeps, "prisma" | "events"> & {
+    config: Pick<DevWorkspaceConfig, "authorizedRoots">;
+  },
+  project: {
+    id: string;
+    spaceId: string;
+    repositoryKey: string;
+    repositoryPath: string;
+    defaultBaseRef: string;
+    defaultBaseCommit: string;
+  },
+): Promise<{ from: string; to: string }> {
+  const { defaultBaseRef: ref, defaultBaseCommit: from } = project;
+  const { canonicalPath } = await resolveProjectRepository(deps.config.authorizedRoots, project);
+  const commitInClone = (wanted: string) =>
+    resolveBaseCommit(canonicalPath, wanted).catch((cause: unknown) => {
+      throw new ClientError(
+        "CONFLICT",
+        `Git finds no commit for "${wanted}" in ${canonicalPath}. Fetch it there, then run this again.`,
+        undefined,
+        { cause },
+      );
+    });
+  await commitInClone(from);
+  const to = await commitInClone(ref);
+  if (to === from) return { from, to };
+  if (!(await commitDescendsFrom(canonicalPath, to, from))) {
+    throw new ClientError(
+      "CONFLICT",
+      `"${ref}" in ${canonicalPath} is at ${to}, which does not descend from the current base ${from}. Move "${ref}" to a commit that does, then run this again.`,
+    );
+  }
+  const moved = await deps.prisma.devProject.updateMany({
+    where: { id: project.id, defaultBaseRef: ref, defaultBaseCommit: from },
+    data: { defaultBaseCommit: to },
+  });
+  if (moved.count === 0) {
+    throw new ClientError(
+      "CONFLICT",
+      "The project's base changed while this ran. Run it again to use the new one.",
+    );
+  }
+  await deps.events?.publishSpaceChange?.(project.spaceId, "projects");
+  return { from, to };
 }
 
 async function readableSkillName(

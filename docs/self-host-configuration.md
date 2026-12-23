@@ -172,6 +172,18 @@ Projects does not run in the shipped Compose stacks. Their API and worker contai
 
 [Back up the dedicated repositories and task worktrees](./self-host-backups.md#projects-repositories-and-worktrees) alongside Postgres and application data.
 
+### Moving a project to newer code
+
+A project stays pinned to the commit its base branch named when you added it, so new tasks start from that commit even after the branch moves on. To move the pin, update the branch in the project's repository, then run `move-base` from the Rakazo source checkout. This example uses a project whose base is `main`:
+
+```sh
+git -C /srv/code/rakazo switch main
+git -C /srv/code/rakazo pull --ff-only
+pnpm --filter @rakazo/api exec node --env-file="$PWD/.env" --import tsx src/cli/admin.ts space projects "$space_id" move-base "$project_id"
+```
+
+Leave out the project ID to list the Space's projects with their IDs. The command prints the old and new commits. It changes nothing if the project is already up to date, if the repository lacks either commit, or if the new commit does not descend from the old one. Existing tasks keep the commit they started from.
+
 ### Running repository checks
 
 For Rakazo lint, [build and test the offline check image](../infra/sandboxes/workspace-checks/README.md).
