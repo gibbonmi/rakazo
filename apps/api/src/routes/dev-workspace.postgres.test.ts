@@ -424,7 +424,12 @@ describePostgres(
 
     it("refuses a model or effort a task cannot run, and keeps a saved one that stops being offered", async () => {
       const { ownerActor, bot } = await seedSpaceAndBot();
-      await system.bot.update({ where: { id: bot.id }, data: { modelId: "gpt-5.4" } });
+      const botChoice = {
+        modelProvider: "openai",
+        modelId: "gpt-5.4",
+        thinkingLevel: "max" as const,
+      };
+      await system.bot.update({ where: { id: bot.id }, data: botChoice });
       const client = makeClient(ownerActor);
       const { tasks } = client.devWorkspace;
       const [repo] = (await client.devWorkspace.capabilities()).authorizedRepositories;
@@ -442,11 +447,11 @@ describePostgres(
         modelId: "gpt-5.1",
         thinkingLevel: "xhigh" as const,
       };
-      const unsupportedBotEffort = { thinkingLevel: "max" as const };
-      for (const choice of [unoffered, unconnected, unsupportedEffort, unsupportedBotEffort]) {
+      for (const choice of [unoffered, unconnected, unsupportedEffort]) {
         await expect(tasks.create({ ...start, ...choice })).rejects.toMatchObject(refusal);
       }
       expect(await tasks.list({ projectId: project.id })).toEqual([]);
+      expect(await tasks.create({ ...start, ...botChoice })).toMatchObject(botChoice);
 
       const offered = {
         modelProvider: "openai",
@@ -456,17 +461,17 @@ describePostgres(
       const request = { ...start, ...offered, clientNonce: randomUUID() };
       const task = await tasks.create(request);
       expect(task).toMatchObject(offered);
-      const withoutEffort = { modelProvider: "openai", modelId: "gpt-5.1" };
-      for (const choice of [
-        unoffered,
-        unconnected,
-        unsupportedEffort,
-        withoutEffort,
-        unsupportedBotEffort,
-      ]) {
+      const onlyUnsupportedEffort = { thinkingLevel: "minimal" as const };
+      for (const choice of [unoffered, unconnected, unsupportedEffort, onlyUnsupportedEffort]) {
         await expect(tasks.update({ taskId: task.id, ...choice })).rejects.toMatchObject(refusal);
       }
       expect(await tasks.get({ taskId: task.id })).toMatchObject(offered);
+      const withoutEffort = { modelProvider: "openai", modelId: "gpt-5.1" };
+      expect(await tasks.update({ taskId: task.id, ...withoutEffort })).toMatchObject({
+        ...withoutEffort,
+        thinkingLevel: null,
+      });
+      await tasks.update({ taskId: task.id, ...offered });
 
       await system.userModelCredential.deleteMany({ where: { userId: ownerActor.userId } });
       const saved = {
@@ -484,6 +489,15 @@ describePostgres(
       ).rejects.toMatchObject(refusal);
       const followsBot = { modelProvider: null, modelId: null, thinkingLevel: null };
       expect(await tasks.update({ taskId: task.id, ...followsBot })).toMatchObject(followsBot);
+
+      const locked = { modelProvider: "openai", modelId: "gpt-5.1" };
+      await system.spacePolicy.update({ where: { spaceId: ownerActor.spaceId }, data: locked });
+      expect(await tasks.create({ ...start, ...unconnected, thinkingLevel: "max" })).toMatchObject({
+        effectiveModel: { modelId: "gpt-5.1", source: "space_policy" },
+      });
+      await expect(
+        tasks.create({ ...start, ...locked, thinkingLevel: "xhigh" }),
+      ).rejects.toMatchObject(refusal);
     });
 
     async function seedTaskList(overrides: Parameters<typeof makeClient>[1] = {}) {

@@ -6,6 +6,7 @@ import type {
   DevTaskSummary,
   DevWorkspaceReconciliation,
   TaskPreference,
+  ThinkingLevel,
 } from "@rakazo/contracts";
 import {
   DevCheckStatusSchema,
@@ -576,7 +577,7 @@ export async function createDevTask(
     baseRef?: string;
     modelProvider?: string | null;
     modelId?: string | null;
-    thinkingLevel?: string | null;
+    thinkingLevel?: ThinkingLevel | null;
     taskPreferences?: TaskPreference[];
   },
 ): Promise<DevTaskDetail> {
@@ -596,7 +597,7 @@ export async function createDevTask(
   if (!botAccessible) throw new IsolationError();
   const bot = await deps.prisma.bot.findFirst({
     where: { id: input.botId, spaceId: actor.spaceId, archivedAt: null },
-    select: { id: true, modelProvider: true, modelId: true, modelCredentialId: true },
+    select: { id: true, modelProvider: true, modelId: true, thinkingLevel: true },
   });
   if (!bot) throw new IsolationError();
 
@@ -669,7 +670,7 @@ export async function updateDevTask(
     title?: string;
     modelProvider?: string | null;
     modelId?: string | null;
-    thinkingLevel?: string | null;
+    thinkingLevel?: ThinkingLevel | null;
     taskPreferences?: TaskPreference[];
   },
 ): Promise<DevTaskDetail> {
@@ -682,14 +683,17 @@ export async function updateDevTask(
   ) {
     throw new ClientError("BAD_REQUEST", "Provide both modelProvider and modelId, or clear both.");
   }
-  await assertTaskModelOffered(deps, actor, task.bot, input, task);
+  const { modelProvider = task.modelProvider, modelId = task.modelId } = input;
+  const modelChanged = modelProvider !== task.modelProvider || modelId !== task.modelId;
+  const { thinkingLevel = modelChanged ? null : undefined } = input;
+  await assertTaskModelOffered(deps, actor, task.bot, { ...input, thinkingLevel }, task);
   await deps.prisma.devTask.update({
     where: { id: task.id },
     data: {
       ...(input.title ? { title: input.title.trim() } : {}),
       ...(input.modelProvider !== undefined ? { modelProvider: input.modelProvider } : {}),
       ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
-      ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+      ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
       ...(input.taskPreferences !== undefined ? { taskPreferences: input.taskPreferences } : {}),
       version: { increment: 1 },
     },
