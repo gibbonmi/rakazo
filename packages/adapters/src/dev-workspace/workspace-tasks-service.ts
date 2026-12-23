@@ -71,6 +71,8 @@ import {
   taskPhasePlanRead,
 } from "./workspace-task-phase.js";
 import { activeTaskWriters, isTaskWriterActive } from "./workspace-task-writer.js";
+import type { UnreadReason } from "./workspace-unread-reason.js";
+import { interruptionSentence, readUnreadReason } from "./workspace-unread-reason.js";
 
 const RecoveryReceiptSchema = z.object({
   operationKey: z.string(),
@@ -117,10 +119,6 @@ function writeRecoveryReceipt(
   writeFileSync(tempPath, JSON.stringify(existing, null, 2), "utf8");
   renameSync(tempPath, filePath);
 }
-
-const FILES_UNREAD_REASON =
-  "Rakazo could not read the workspace files, so it cannot tell whether they changed. The next read compares them again.";
-const PASS_HIDDEN_REASON = `${FILES_UNREAD_REASON} If they still match, the passed checks count again.`;
 
 function computeReconciledTaskStatus(input: {
   currentStatus: string;
@@ -271,7 +269,7 @@ export async function listDevTasks(
       modelProvider: row.modelProvider,
       modelId: row.modelId,
       thinkingLevel: row.thinkingLevel,
-      interruptionReason: row.interruptionReason,
+      interruptionReason: interruptionSentence(row.interruptionReason),
       hasPendingApproval: turn.kind === "asking",
       latestCheckStatus: latestCheck
         ? DevCheckStatusSchema.catch("failed").parse(liveCheckStatus(latestCheck, writerActive))
@@ -356,14 +354,13 @@ export async function reconcileWithCurrentTree(
   const interrupted = Boolean(
     (!writerLeaseHeld && task.activeOperationKey) || task.status === "interrupted",
   );
-  const passHidden = task.status === "drifted" && task.interruptionReason === PASS_HIDDEN_REASON;
-  const unreadReason =
-    passHidden || task.status === "verified" ? PASS_HIDDEN_REASON : FILES_UNREAD_REASON;
-  const savedReason = task.interruptionReason?.startsWith(FILES_UNREAD_REASON)
-    ? null
-    : task.interruptionReason;
+  const savedUnreadReason = readUnreadReason(task.interruptionReason);
+  const passHidden = task.status === "drifted" && savedUnreadReason === "files-unread-pass-hidden";
+  const unreadReason: UnreadReason =
+    passHidden || task.status === "verified" ? "files-unread-pass-hidden" : "files-unread";
+  const otherSavedReason = savedUnreadReason ? null : task.interruptionReason;
   const interruptionReason =
-    (interrupted || driftDetected ? savedReason : null) ??
+    (interrupted || driftDetected ? otherSavedReason : null) ??
     (!writerLeaseHeld && task.activeOperationKey
       ? `Previous workspace operation (${task.activeOperationKey}) ended before completion. Reconcile before writing again.`
       : filesUnread
@@ -393,7 +390,9 @@ export async function reconcileWithCurrentTree(
   ) {
     nextStatus = "verified";
   }
-  const changed = nextStatus !== task.status || interruptionReason !== task.interruptionReason;
+  const changed =
+    nextStatus !== task.status ||
+    interruptionReason !== (savedUnreadReason ?? task.interruptionReason);
   if (!writerLeaseHeld && (changed || !task.lastReconciledAt)) {
     const reconciled = await deps.prisma.devTask.updateMany({
       where: {
@@ -420,7 +419,7 @@ export async function reconcileWithCurrentTree(
     interrupted,
     currentTreeDigest: currentTree?.treeDigest ?? null,
     expectedTreeDigest: expectedTree.treeDigest,
-    interruptionReason,
+    interruptionReason: interruptionSentence(interruptionReason),
     reconciledAt: reconciledAt.toISOString(),
   };
   return { reconciliation, currentTree };
@@ -540,7 +539,7 @@ export async function getDevTaskDetail(
     modelProvider: freshTask.modelProvider,
     modelId: freshTask.modelId,
     thinkingLevel: freshTask.thinkingLevel,
-    interruptionReason: freshTask.interruptionReason,
+    interruptionReason: interruptionSentence(freshTask.interruptionReason),
     hasPendingApproval: turn.kind === "asking",
     hasAnswer: answers.has(task.threadId),
     latestCheckStatus: latestActiveCheck?.status ?? null,

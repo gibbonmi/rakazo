@@ -172,6 +172,9 @@ export function PlanForm({
           className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
           disabled={save.pending || !complete}
           focusableWhenDisabled
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && event.repeat) event.preventDefault();
+          }}
         >
           <Trans>Save plan</Trans>
         </Button>

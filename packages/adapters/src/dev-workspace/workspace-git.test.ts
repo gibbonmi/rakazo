@@ -692,6 +692,13 @@ describe("dev-workspace security and real git operations", () => {
     expect(existsSync(path.join(worktreePath, "src/format.mjs"))).toBe(true);
   });
 
+  it("refuses a list of files when Git's output is lost", async () => {
+    const { repoPath, head } = createSampleGitRepo(makeTempDir("rakazo-roots-"), "listed-repo");
+    const list = () => listWorkspaceFiles({ repoPath, worktreePath: repoPath, baseCommit: head });
+    expect(await list()).toContain("src/format.mjs");
+    await expect(withLostOutput("ls-files", list)).rejects.toThrow(/timed out/);
+  });
+
   it("supports the real Rakazo repository including tracked symlinks", async () => {
     const rakazoRoot = path.resolve(import.meta.dirname, "../../../..");
     if (!existsSync(path.join(rakazoRoot, ".git"))) return;

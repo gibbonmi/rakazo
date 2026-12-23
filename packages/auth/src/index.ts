@@ -21,6 +21,7 @@ import {
   MIN_PASSWORD_LENGTH,
   parseEnvFlag,
   partnerClickFromHeaders,
+  SESSION_LIFETIME_SECONDS,
   signupAttributionFromHeaders,
   signupPolicyFromEnv,
 } from "@rakazo/core";
@@ -369,8 +370,7 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
         : {}),
     },
     database: prismaAdapter(prisma, { provider: "postgresql" }),
-    // Renewed at most once a day in use, so a device can sit idle for up to 30 days.
-    session: { expiresIn: 30 * 24 * 60 * 60 },
+    session: { expiresIn: SESSION_LIFETIME_SECONDS },
     emailAndPassword: {
       enabled: env.passwordAuth !== false,
       // Signup policy is mutable deployment state, so the request hook below

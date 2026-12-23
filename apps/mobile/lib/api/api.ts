@@ -10,6 +10,7 @@ import {
   MAX_RPC_RESPONSE_BYTES,
   parseRetryAfter,
   readBoundedJsonResponse,
+  SESSION_LIFETIME_SECONDS,
   withAbort,
 } from "@rakazo/core";
 import { identityLabels } from "@rakazo/i18n/identity-display";
@@ -313,7 +314,8 @@ async function withMobileResponse<T>(
   }
 }
 const PENDING_SIGN_OUT_KEY = "rakazo.pending_sign_out";
-const PENDING_SIGN_OUT_MAX_AGE_MS = 31 * 24 * 60 * 60 * 1000;
+const FAST_PHONE_CLOCK_ALLOWANCE_MS = 24 * 60 * 60 * 1000;
+const PENDING_SIGN_OUT_MAX_AGE_MS = SESSION_LIFETIME_SECONDS * 1000 + FAST_PHONE_CLOCK_ALLOWANCE_MS;
 /** Answered-request retries wait at least this long, so a dead old server is not retried per request. */
 const PENDING_SIGN_OUT_FLUSH_SPACING_MS = 60_000;
 /** Storage safety cap for the record list; with everything unexpired, the oldest go first. */

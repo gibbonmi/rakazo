@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import type { DevTaskCandidate } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import { bestEffort } from "@rakazo/logging";
-import { execGit, gitEnvWithoutConfigHooks } from "./workspace-git.js";
+import { execGit, execGitWithoutOutput, gitEnvWithoutConfigHooks } from "./workspace-git.js";
 import { safeGitArgs, safeGitEnv } from "./workspace-security.js";
 
 const execFileAsync = promisify(execFile);
@@ -18,9 +18,19 @@ const execFileAsync = promisify(execFile);
 const NO_FETCH = ["-c", "protocol.allow=never"];
 const NO_FETCH_ENV = { GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" };
 
-function acceptGit(repoPath: string, args: string[], options?: Parameters<typeof execGit>[2]) {
+type GitOptions = Parameters<typeof execGit>[2];
+
+function withoutFetch(args: string[], options: GitOptions): [string[], GitOptions] {
   const extraEnv = { ...NO_FETCH_ENV, ...options?.extraEnv };
-  return execGit(repoPath, [...NO_FETCH, ...args], { ...options, extraEnv });
+  return [[...NO_FETCH, ...args], { ...options, extraEnv }];
+}
+
+function acceptGit(repoPath: string, args: string[], options?: GitOptions) {
+  return execGit(repoPath, ...withoutFetch(args, options));
+}
+
+function acceptGitWithoutOutput(repoPath: string, args: string[], options?: GitOptions) {
+  return execGitWithoutOutput(repoPath, ...withoutFetch(args, options));
 }
 
 const BRANCH_NAMESPACE = "refs/heads/rakazo";
@@ -118,11 +128,13 @@ export async function buildAcceptedCommit(input: {
     writeFileSync(patchFile, input.patchText, "utf8");
     const { signal } = input;
     const scratchIndex = { extraEnv: { GIT_INDEX_FILE: path.join(scratch, "index") }, signal };
-    await acceptGit(input.repoPath, ["read-tree", input.baseCommit], scratchIndex);
+    await acceptGitWithoutOutput(input.repoPath, ["read-tree", input.baseCommit], scratchIndex);
     const apply = ["apply", "--cached", "--whitespace=nowarn", patchFile];
-    await acceptGit(input.repoPath, apply, scratchIndex).catch((error: { code?: unknown }) => {
-      throw typeof error.code === "number" ? notReproducible() : error;
-    });
+    await acceptGitWithoutOutput(input.repoPath, apply, scratchIndex).catch(
+      (error: { code?: unknown }) => {
+        throw typeof error.code === "number" ? notReproducible() : error;
+      },
+    );
     const { stdout: treeOutput } = await acceptGit(input.repoPath, ["write-tree"], scratchIndex);
     const tree = treeOutput.trim();
     if (
@@ -208,7 +220,7 @@ function gitRefused(error: unknown): boolean {
 
 async function gitSucceeds(repoPath: string, args: string[], signal?: AbortSignal) {
   try {
-    await acceptGit(repoPath, args, { signal });
+    await acceptGitWithoutOutput(repoPath, args, { signal });
     return true;
   } catch (error) {
     if (gitRefused(error)) return false;
@@ -223,7 +235,6 @@ export async function readBranches(repoPath: string, signal?: AbortSignal): Prom
   const format = "--format=%(refname)%00%(objectname)%00%(symref)";
   const { stdout } = await acceptGit(repoPath, ["for-each-ref", format, "refs/heads"], {
     signal,
-    requireCompleteOutput: true,
   });
   return stdout
     .split("\n")
@@ -273,14 +284,14 @@ async function isCaseInsensitiveRepo(repoPath: string, signal?: AbortSignal): Pr
   const { stdout } = await acceptGit(
     repoPath,
     ["config", "--type=bool", "--default=false", "core.ignorecase"],
-    { signal, requireCompleteOutput: true },
+    { signal },
   );
   return stdout.trim() === "true";
 }
 
 async function checkedOutBranches(repoPath: string, signal?: AbortSignal): Promise<string[]> {
   const args = ["worktree", "list", "--porcelain", "-z"];
-  const { stdout } = await acceptGit(repoPath, args, { signal, requireCompleteOutput: true });
+  const { stdout } = await acceptGit(repoPath, args, { signal });
   return stdout
     .split("\0")
     .filter((line) => line.startsWith("branch "))
@@ -299,7 +310,7 @@ function ifPresent<T>(read: () => T): T | null {
 
 async function gitCommonDir(repoPath: string, signal?: AbortSignal): Promise<string> {
   const args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-  const { stdout } = await acceptGit(repoPath, args, { signal, requireCompleteOutput: true });
+  const { stdout } = await acceptGit(repoPath, args, { signal });
   return stdout.trim();
 }
 
@@ -564,7 +575,7 @@ export async function placeAcceptedBranch(
   if (state === "unrelated") throw inTheWay(ref, ref);
   if (state === "gone") {
     await assertNameFree(repoPath, input.branches, ref, signal);
-    await acceptGit(repoPath, ["check-ref-format", ref], { signal });
+    await acceptGitWithoutOutput(repoPath, ["check-ref-format", ref], { signal });
     // The reflog records a committer, which would otherwise be guessed from the machine.
     const identity = acceptedCommitIdentity(input.botName);
     const tx = await withPreparedRefTransaction(
@@ -588,7 +599,7 @@ export async function placeAcceptedBranch(
     throw createFailed();
   }
 
-  await acceptGit(repoPath, ["check-ref-format", ref], { signal });
+  await acceptGitWithoutOutput(repoPath, ["check-ref-format", ref], { signal });
   const tx = await withPreparedRefTransaction(
     { repoPath, ref, command: `verify ${ref} ${commit}`, signal },
     onPrepared,
