@@ -248,6 +248,7 @@ describe("screen tools keep off the screen while a takeover holds it or teaching
     screen = freshScreen(),
     controlFence = 0,
     observeFails = false,
+    uri?: string,
   ) {
     const steps: string[] = [];
     const act = vi.fn(async () => {
@@ -293,7 +294,7 @@ describe("screen tools keep off the screen while a takeover holds it or teaching
     };
     const call = {
       name,
-      args: { path: "https://example.test", application: "Firefox", url },
+      args: { path: "https://example.test", application: "Firefox", url, uri },
       finish: async (result: unknown) => result,
     };
     const handler = name === "browser_navigate" ? pageBrowserTool : computerTools[name];
@@ -328,6 +329,21 @@ describe("screen tools keep off the screen while a takeover holds it or teaching
 
   it.each(["open_path", "launch_app"])("%s acts when the screen is free", async (name) => {
     expect((await runScreenTool(name, false, false)).act).toHaveBeenCalledOnce();
+  });
+
+  it("launch_app opens an address but refuses a launch option in its place", async () => {
+    const launch = (uri: string) =>
+      runScreenTool("launch_app", false, false, freshScreen(), 0, false, uri);
+    expect((await launch("https://example.test")).act).toHaveBeenCalledWith(
+      computer,
+      expect.objectContaining({
+        actions: [{ kind: "focus", application: "Firefox", uri: "https://example.test" }],
+      }),
+      context,
+    );
+    const refused = await launch(" --headless");
+    expect(refused.result).toEqual({ thrown: expect.stringContaining('cannot start with "-"') });
+    expect(refused.act).not.toHaveBeenCalled();
   });
 
   it("asks for a look again when the screenshot after a person's use fails", async () => {
