@@ -492,7 +492,7 @@ export function validateProjectCheckCommand(check: ProjectCheckCommand): Project
   };
 }
 
-function checkCommandsEqual(left: ProjectCheckCommand, right: ProjectCheckCommand): boolean {
+export function checkCommandsEqual(left: ProjectCheckCommand, right: ProjectCheckCommand): boolean {
   if (left.name !== right.name) return false;
   if (left.command !== right.command) return false;
   if ((left.cwd ?? "") !== (right.cwd ?? "")) return false;

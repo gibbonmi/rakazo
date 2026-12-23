@@ -63,6 +63,8 @@ import {
 import { createLogger, createTestSink, getLogger, installLogger } from "@rakazo/logging";
 import { MarkdownMemoryStore } from "@rakazo/memory";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import type { AdminContext } from "../cli/admin/admin-command.js";
+import { parseAdminArgs } from "../cli/admin/commands.js";
 import type { RouterDeps } from "../router.js";
 import { createRouter } from "../router.js";
 
@@ -3086,6 +3088,62 @@ describePostgres(
       await expect(ownerClient.devWorkspace.tasks.get({ taskId: taskA.id })).rejects.toThrow(
         /disabled by this Space policy/i,
       );
+    });
+
+    it("moves a project's base forward from the admin command, and only when Git shows it is safe", async () => {
+      const { ownerActor, bot, space } = await seedSpaceAndBot();
+      const roots = path.join(rootTmp, `roots-${randomUUID().slice(0, 8)}`);
+      const { repoPath: clone, head: first } = createTempRepo(roots, "moving-repo");
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: clone, env: gitEnv, encoding: "utf8" }).trim();
+      const client = makeClient(ownerActor, { workspaceRoots: [roots] });
+      const [repository] = (await client.devWorkspace.capabilities()).authorizedRepositories;
+      const project = await client.devWorkspace.projects.create({
+        name: "Moving Repo",
+        repositoryKey: repository!.repositoryKey,
+      });
+      const startTask = (title: string) =>
+        client.devWorkspace.tasks.create({ projectId: project.id, botId: bot.id, title });
+      const existingTask = await startTask("Started before the move");
+      const moveBase = (projectId: string) =>
+        runAsSystem("test the operator's base move", () =>
+          parseAdminArgs(["space", "projects", space.id, "move-base", projectId])!.run({
+            prisma: system,
+            env: { workspaceRoots: [roots], workspaceRootsBySpace: new Map() },
+          } as unknown as AdminContext),
+        );
+
+      writeFileSync(
+        path.join(clone, "package.json"),
+        JSON.stringify({ scripts: { test: "node --test src/renamed.test.mjs" } }),
+      );
+      git("commit", "-am", "advance main");
+      const second = git("rev-parse", "HEAD");
+      await expect(moveBase("unknown")).rejects.toThrow(`${project.id}  Moving Repo`);
+      const moved = await moveBase(project.id);
+      expect(moved.json).toMatchObject({
+        from: first,
+        to: second,
+        changed: true,
+        refusedChecks: ["test"],
+      });
+      expect(moved.text).toContain(first);
+      expect(moved.text).toContain(second);
+      expect((await moveBase(project.id)).json).toMatchObject({ to: second, changed: false });
+      expect((await startTask("Started after the move")).baseCommit).toBe(second);
+      expect((await client.devWorkspace.tasks.get({ taskId: existingTask.id })).baseCommit).toBe(
+        first,
+      );
+
+      git("reset", "--hard", first);
+      await expect(moveBase(project.id)).rejects.toThrow(/does not descend from the current base/);
+      git("checkout", "--detach");
+      git("branch", "-D", "main");
+      await expect(moveBase(project.id)).rejects.toThrow(/finds no commit for "main"/);
+      expect(await client.devWorkspace.projects.get({ projectId: project.id })).toMatchObject({
+        defaultBaseCommit: second,
+        checkCommands: project.checkCommands,
+      });
     });
 
     it("enforces immutable project commits, idempotent reset keys, plan check binding, leases, root revocation, and disk rollback on failure", async () => {

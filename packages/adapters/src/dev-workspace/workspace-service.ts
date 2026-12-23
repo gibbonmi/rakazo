@@ -15,6 +15,7 @@ export {
   getDevProject,
   getDevWorkspaceCapabilities,
   listDevProjects,
+  moveDevProjectBase,
   promoteProjectPreference,
   removeProjectPreference,
   updateDevProject,

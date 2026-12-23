@@ -133,7 +133,7 @@ callbacks.
 
 ## Projects for local Git repositories
 
-Projects is an opt-in web and desktop feature. A server operator chooses repositories and enables each trusted Space. Everyone in an enabled Space can open those repositories and send their contents to a connected model. Use a dedicated clone with no private files or credentials in its Git history. Each task has its own thread and detached worktree. Tasks share the project's saved preferences and pinned starting commit.
+Projects is an opt-in web and desktop feature. A server operator chooses repositories and enables each trusted Space. Everyone in an enabled Space can open those repositories and send their contents to a connected model. Use a dedicated clone with no private files or credentials in its Git history. Each task has its own thread and detached worktree. Tasks share the project's saved preferences. Each new task starts from the project's pinned commit.
 
 Projects does not run in the shipped Compose stacks. Their API and worker containers do not receive the `RAKAZO_WORKSPACE_*` settings, and have no Git or access to checkouts on the host. Do not add these settings or host paths to an override file. Instead, run the API and worker on the host from a source checkout, and put the settings in that checkout's root `.env`.
 
@@ -171,6 +171,20 @@ Projects does not run in the shipped Compose stacks. Their API and worker contai
 4. Review the diff beside the thread, select a line to comment on it, then **Run checks**. The built-in `patch-whitespace` check looks for whitespace and merge markers in the patch. It does not run the project test suite. The download button saves the changes as a patch. Apply the patch in a clean checkout of the recorded base with `git apply --check path/to/change.patch` followed by `git apply path/to/change.patch`. Review, test and commit there. The source checkout stays on its current branch.
 
 [Back up the dedicated repositories and task worktrees](./self-host-backups.md#projects-repositories-and-worktrees) alongside Postgres and application data.
+
+### Moving a project to newer code
+
+A project stays pinned to the commit its base branch named when you added it, so new tasks start from that commit even after the branch moves on. To move the pin, update the branch in the project's repository, then run `move-base` from the Rakazo source checkout. This example uses a project whose base is `main`:
+
+```sh
+git -C /srv/code/rakazo switch main
+git -C /srv/code/rakazo pull --ff-only
+pnpm --filter @rakazo/api exec node --env-file="$PWD/.env" --import tsx src/cli/admin.ts space projects "$space_id" move-base "$project_id"
+```
+
+Leave out the project ID to list the Space's projects with their IDs. The command prints the old and new commits. It changes nothing if the project is already up to date, if the repository lacks either commit, or if the new commit does not descend from the old one. Existing tasks keep the commit they started from.
+
+The move leaves the project's saved checks as they are, because existing tasks still use them. A new task cannot run a saved check if the newer code dropped its script, changed a plain `node --test` script or switched package manager. The command names the saved checks that this affects.
 
 ### Running repository checks
 
