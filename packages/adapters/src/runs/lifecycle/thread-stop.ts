@@ -86,8 +86,7 @@ export async function stopThreadRuns(
  * the background helpers it started, and clears its pending steering under the thread lock.
  * `note` says so in the chat when anything was cancelled. A scope limits Stop to the named
  * helper or routine run. Refused when `expectedRunId` has ended and work other than the helpers it
- * started would be cancelled.
- * Call finishThreadStop after commit.
+ * started would be cancelled. Call finishThreadStop after commit.
  */
 export function cancelThreadRuns(
   actor: Pick<Actor, "spaceId">,
