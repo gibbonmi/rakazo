@@ -19,6 +19,15 @@ its connection.
 
 Introduced in #2703.
 
+## `domutils@4.1.2.patch`
+
+The security fixes exist only in domutils 4, which also removed the `domhandler`
+helpers it used to re-export. css-select 5 and 6 and cheerio-select 2 still call
+`isTag` through domutils, so without the patch their selectors throw
+`adapter.isTag is not a function`. The patch restores the re-exports. Drop once
+cheerio and svgo depend on releases that accept domutils 4 themselves. Check
+that a cheerio `p:has(b)` selector still matches.
+
 ## `expo-audio@58.0.12.patch`
 
 On iOS, switching to playback with mixing enabled preserves the previous
