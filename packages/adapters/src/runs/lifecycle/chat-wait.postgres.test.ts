@@ -70,6 +70,7 @@ describePostgres("queued turns share a chat one at a time (PostgreSQL)", () => {
     routinePromptSnapshot?: boolean;
     userId?: string;
     startedAt?: Date;
+    leaseExpiresAt?: Date;
     createdAt?: Date;
     routineId?: string;
     clientNonce?: string;
@@ -97,6 +98,7 @@ describePostgres("queued turns share a chat one at a time (PostgreSQL)", () => {
         trigger: data.trigger,
         status: data.status,
         startedAt: data.startedAt,
+        leaseExpiresAt: data.leaseExpiresAt,
         createdAt: data.createdAt,
         routineId: data.routineId,
         clientNonce: data.clientNonce,
@@ -422,6 +424,35 @@ describePostgres("queued turns share a chat one at a time (PostgreSQL)", () => {
     expect(await claimRun(deps, earlier, "worker-2")).toBeDefined();
     await system.run.update({ where: { id: earlier.id }, data: { status: "completed" } });
     expect(await claimRun(deps, later, "worker-3")).toBeDefined();
+  });
+
+  async function answerBehindDeadWorker(threadId?: string) {
+    const answered = await createRun({
+      trigger: "user",
+      status: "queued",
+      threadId,
+      startedAt: new Date(),
+    });
+    const helperResult = await createRun({
+      trigger: "helper_result",
+      status: "leased",
+      threadId,
+      leaseExpiresAt: new Date(Date.now() - 1_000),
+    });
+    return { answered, helperResult };
+  }
+
+  it("keeps a helper's result from a dead worker behind an answered run outside a task's chat", async () => {
+    const { answered, helperResult } = await answerBehindDeadWorker();
+
+    const claims = [
+      await claimRun(deps, helperResult, "worker-2"),
+      await claimRun(deps, answered, "worker-3"),
+    ];
+    expect(claims.map(Boolean)).toEqual([false, true]);
+
+    await system.run.update({ where: { id: answered.id }, data: { status: "completed" } });
+    expect(await claimRun(deps, helperResult, "worker-2")).toBeDefined();
   });
 
   const taskChat = () =>
