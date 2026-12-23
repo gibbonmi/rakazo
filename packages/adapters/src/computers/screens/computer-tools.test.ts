@@ -120,6 +120,15 @@ describe("computer tool bridge", () => {
     );
   });
 
+  it.each(["--headless", " --headless", "\t-e"])(
+    "refuses the launch option %j as a focus URI",
+    (uri) => {
+      expect(() => parseComputerActions([{ kind: "focus", application: "chromium", uri }])).toThrow(
+        /uri cannot start with "-"/,
+      );
+    },
+  );
+
   it("requires a non-blank application on the focus tool variant", () => {
     const tool = builtinAgentTools.find((entry) => entry.name === "computer_act");
     const schema = tool?.inputSchema as {

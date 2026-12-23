@@ -85,11 +85,15 @@ export function parseComputerActions(value: unknown): ComputerAction[] {
     if (kind === "focus") {
       const application = String(action.application ?? "").trim();
       if (!application) throw new Error("computer action focus requires an application");
+      const uri = action.uri === undefined ? undefined : String(action.uri);
+      if (uri?.trimStart().startsWith("-")) {
+        throw new Error('computer action focus uri cannot start with "-"');
+      }
       return [
         {
           kind: "focus",
           application,
-          ...(action.uri === undefined ? {} : { uri: String(action.uri) }),
+          ...(uri === undefined ? {} : { uri }),
         },
       ];
     }

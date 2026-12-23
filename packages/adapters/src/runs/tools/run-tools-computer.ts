@@ -830,6 +830,9 @@ export const computerTools: ToolHandlers = {
     const blocked = await screenBlocked(ctx);
     if (blocked) return call.finish({ error: blocked });
     const application = String(args.application ?? "");
+    const actions = parseComputerActions([
+      { kind: "focus", application, uri: args.uri || undefined },
+    ]);
     ctx.computer.checkpoint.markDirty();
     return computerScreenToolResult(async () => {
       try {
@@ -838,13 +841,7 @@ export const computerTools: ToolHandlers = {
         const result = await deps.sandbox.act(
           computer,
           {
-            actions: [
-              {
-                kind: "focus",
-                application,
-                uri: args.uri ? String(args.uri) : undefined,
-              },
-            ],
+            actions,
             observe: true,
             settleMs: 600,
           },
