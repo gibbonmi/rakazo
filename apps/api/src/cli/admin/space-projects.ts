@@ -5,7 +5,7 @@ import { AdminCommandError } from "./admin-command.js";
 
 export const spaceProjectsCommand: AdminCommand = {
   path: ["space", "projects"],
-  usage: "<spaceId> enable|disable|status | <spaceId> move-base <projectId>",
+  usage: "<spaceId> enable|disable|status | <spaceId> move-base [<projectId>]",
   flags: [],
   parse([spaceId, action, projectId, ...extra]) {
     if (!spaceId || extra.length) return null;
@@ -72,7 +72,7 @@ async function moveBase(
         : `${space.name} has no projects`,
     );
   }
-  const { from, to } = await moveDevProjectBase(
+  const { from, to, refusedChecks } = await moveDevProjectBase(
     {
       prisma,
       events: createThreadEvents(prisma, realtime),
@@ -87,11 +87,23 @@ async function moveBase(
     project,
   );
   const ref = project.defaultBaseRef;
+  const base =
+    from === to
+      ? `Nothing to move. ${project.name} already starts new tasks from ${to}, where ${ref} is in ${project.repositoryPath}.`
+      : `${project.name} now starts new tasks from ${ref} at ${to}. It was ${from}. Existing tasks keep their base.`;
+  const refused = refusedChecks.length
+    ? `\nNew tasks cannot run these saved checks, because ${ref} no longer defines them the same way: ${refusedChecks.join(", ")}.`
+    : "";
   return {
-    text:
-      from === to
-        ? `Nothing to move. ${project.name} already starts new tasks from ${to}, where ${ref} is in ${project.repositoryPath}.`
-        : `${project.name} now starts new tasks from ${ref} at ${to}. It was ${from}. Existing tasks keep their base.`,
-    json: { spaceId, projectId: project.id, baseRef: ref, from, to, changed: from !== to },
+    text: base + refused,
+    json: {
+      spaceId,
+      projectId: project.id,
+      baseRef: ref,
+      from,
+      to,
+      changed: from !== to,
+      refusedChecks,
+    },
   };
 }

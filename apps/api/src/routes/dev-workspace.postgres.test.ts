@@ -3113,11 +3113,20 @@ describePostgres(
           } as unknown as AdminContext),
         );
 
-      git("commit", "--allow-empty", "-m", "advance main");
+      writeFileSync(
+        path.join(clone, "package.json"),
+        JSON.stringify({ scripts: { test: "node --test src/renamed.test.mjs" } }),
+      );
+      git("commit", "-am", "advance main");
       const second = git("rev-parse", "HEAD");
       await expect(moveBase("unknown")).rejects.toThrow(`${project.id}  Moving Repo`);
       const moved = await moveBase(project.id);
-      expect(moved.json).toMatchObject({ from: first, to: second, changed: true });
+      expect(moved.json).toMatchObject({
+        from: first,
+        to: second,
+        changed: true,
+        refusedChecks: ["test"],
+      });
       expect(moved.text).toContain(first);
       expect(moved.text).toContain(second);
       expect((await moveBase(project.id)).json).toMatchObject({ to: second, changed: false });
@@ -3131,10 +3140,10 @@ describePostgres(
       git("checkout", "--detach");
       git("branch", "-D", "main");
       await expect(moveBase(project.id)).rejects.toThrow(/finds no commit for "main"/);
-      const { defaultBaseCommit } = await client.devWorkspace.projects.get({
-        projectId: project.id,
+      expect(await client.devWorkspace.projects.get({ projectId: project.id })).toMatchObject({
+        defaultBaseCommit: second,
+        checkCommands: project.checkCommands,
       });
-      expect(defaultBaseCommit).toBe(second);
     });
 
     it("enforces immutable project commits, idempotent reset keys, plan check binding, leases, root revocation, and disk rollback on failure", async () => {

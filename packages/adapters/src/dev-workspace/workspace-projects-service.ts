@@ -6,10 +6,13 @@ import type {
   ProjectPreference,
 } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
+import type { Prisma } from "@rakazo/db";
 import { IsolationError, isUniqueViolation, requireSpaceOwner } from "@rakazo/db";
 import { skillReadFromTool } from "../tools/skill-tools.js";
-import { commitDescendsFrom, resolveBaseCommit } from "./workspace-git.js";
+import { isCommitAncestor } from "./workspace-accept-git.js";
+import { resolveBaseCommit } from "./workspace-git.js";
 import {
+  checkCommandsEqual,
   detectAuthorizedChecksAtCommit,
   listAuthorizedRepositories,
   resolveAuthorizedProjectChecks,
@@ -221,8 +224,9 @@ export async function moveDevProjectBase(
     repositoryPath: string;
     defaultBaseRef: string;
     defaultBaseCommit: string;
+    checkCommands: Prisma.JsonValue;
   },
-): Promise<{ from: string; to: string }> {
+): Promise<{ from: string; to: string; refusedChecks: string[] }> {
   const { defaultBaseRef: ref, defaultBaseCommit: from } = project;
   const { canonicalPath } = await resolveProjectRepository(deps.config.authorizedRoots, project);
   const commitInClone = (wanted: string) =>
@@ -236,11 +240,16 @@ export async function moveDevProjectBase(
     });
   await commitInClone(from);
   const to = await commitInClone(ref);
-  if (to === from) return { from, to };
-  if (!(await commitDescendsFrom(canonicalPath, to, from))) {
+  const savedChecks = parseProjectCheckCommands(project.id, project.checkCommands);
+  const authorizedChecks = await detectAuthorizedChecksAtCommit(canonicalPath, to, savedChecks);
+  const refusedChecks = savedChecks
+    .filter((saved) => !authorizedChecks.some((allowed) => checkCommandsEqual(allowed, saved)))
+    .map((check) => check.name);
+  if (to === from) return { from, to, refusedChecks };
+  if (!(await isCommitAncestor(canonicalPath, from, to))) {
     throw new ClientError(
       "CONFLICT",
-      `"${ref}" in ${canonicalPath} is at ${to}, which does not descend from the current base ${from}. Move "${ref}" to a commit that does, then run this again.`,
+      `"${ref}" in ${canonicalPath} is at ${to}, which does not descend from the current base ${from}. Move "${ref}" to a commit that does, or fetch the full history if the clone is shallow, then run this again.`,
     );
   }
   const moved = await deps.prisma.devProject.updateMany({
@@ -254,7 +263,7 @@ export async function moveDevProjectBase(
     );
   }
   await deps.events?.publishSpaceChange?.(project.spaceId, "projects");
-  return { from, to };
+  return { from, to, refusedChecks };
 }
 
 async function readableSkillName(
