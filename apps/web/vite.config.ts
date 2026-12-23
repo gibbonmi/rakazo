@@ -49,6 +49,11 @@ export default defineConfig(({ command, mode }) => {
             // config only lands in time when it ships inside Zod's own chunk.
             groups: [
               { name: "zod", test: /[\\/]node_modules[\\/]zod[\\/]|[\\/]src[\\/]zod-config\.ts$/ },
+              // Icons the shell shares with lazy screens otherwise ship as one startup file each.
+              {
+                name: "shell-icons",
+                test: /[\\/]lucide-react[\\/]dist[\\/]esm[\\/]icons[\\/](?:arrow-left|calendar|chevron-left|circle-exclamation-point|code-xml|copy|download|file-text|folder-git-2|git-branch|key-round|lock|mail|map-pin|messages-square|pencil|play|shopping-cart|trash)\.mjs$/,
+              },
               // Group schemas already loaded by the shell so related definitions compress together.
               {
                 name: "chat-contracts",
