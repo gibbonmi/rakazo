@@ -137,7 +137,6 @@ function TaskList({
     you: [],
     agent: [],
     answered: [],
-    unknown: [],
     closed: [],
   };
   let hidden = 0;
@@ -178,11 +177,9 @@ function TaskList({
     you: t`Needs you`,
     agent: t`In progress`,
     answered: t`Answered`,
-    unknown: t`Status unavailable`,
     closed: t`Closed`,
   };
-  const statusOf = (task: RailTask) =>
-    task.answered ? labels.answered : task.phase ? phases[task.phase] : labels.unknown;
+  const statusOf = (task: RailTask) => (task.answered ? labels.answered : phases[task.phase]);
   const grouped = tasks.length > 1 || query !== "";
   return (
     <>
@@ -217,7 +214,7 @@ function TaskList({
           <Trans>No matching tasks</Trans>
         </p>
       )}
-      {(["you", "agent", "answered", "unknown", "closed"] as const).map((group) => {
+      {(["you", "agent", "answered", "closed"] as const).map((group) => {
         const rows = rowsByGroup[group];
         if (!rows.length) return null;
         return (

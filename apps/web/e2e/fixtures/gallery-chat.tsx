@@ -3,7 +3,7 @@ import { BOT_COLOR_LIST } from "@rakazo/contracts";
 import { instructionUpdateDiff } from "@rakazo/core";
 import type { GroupAvatarMember } from "@rakazo/ui-web";
 import { emailDraftAsk, postDraftAsk } from "./draft-fixtures";
-import { productCards, restockChat } from "./product-fixtures";
+import { hotelCards, productCards, restockChat } from "./product-fixtures";
 import { BOT } from "./thread-fixture";
 import { toolApproval } from "./tool-approval";
 
@@ -157,6 +157,21 @@ const questions: ChatScenario = {
         detail: "Thanks Sam, Tuesday at 2 pm works for me.",
         detailFormat: "text",
         status: "pending",
+      },
+    ]),
+    bot([
+      {
+        kind: "ask",
+        text: "Acme Deals (deals@example.test): “Spring sale”, today 10:01 AM. What should happen?",
+        detail:
+          "**Sender verified:** SPF, DKIM and DMARC pass.\n\nNothing happens unless you pick an option.\n- **Delete:** moves this newsletter to Deleted Items\n- **Approve:** adds deals@example.test to your approved list",
+        detailFormat: "text",
+        detailMarkdown: true,
+        status: "pending",
+        actions: [
+          { id: "choice-1", label: "Delete" },
+          { id: "choice-2", label: "Approve" },
+        ],
       },
     ]),
     bot([
@@ -416,6 +431,7 @@ const approvals: ChatScenario = {
         kind: "ask",
         approvalEffectId: "effect-4",
         text: "Delete 12 archived files?",
+        detail: "These files are in the Archive folder. This action cannot be undone.",
         status: "answered",
         answer: "deny",
         actions: approvalActions,
@@ -589,7 +605,7 @@ const team: ChatScenario = {
         kind: "handoff",
         fromBotId: BOT.botId,
         toBotId: LEDGER.botId,
-        text: "Budget check",
+        text: "## Budget check\nCan you confirm the **offsite budget**?\n\n1. Review `venues.csv`.\n2. Share the three best options.",
       },
     ]),
     say("The Loft fits the budget.", { botId: LEDGER.botId }),
@@ -673,6 +689,7 @@ const rich: ChatScenario = {
       },
     ]),
     bot([productCards]),
+    bot([hotelCards]),
     bot([
       {
         kind: "app_connect",

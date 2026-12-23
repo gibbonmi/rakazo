@@ -256,7 +256,7 @@ describePostgres("Projects read-only answers (PostgreSQL)", () => {
         });
       const { runId } = await send("First?");
       await runAsSystem("record the first answer", async () => {
-        await message(runId, "Yes");
+        await message(runId!, "Yes");
         await db.prisma.run.update({
           where: { id: runId },
           data: { status: "completed", completedAt: new Date() },
@@ -266,7 +266,7 @@ describePostgres("Projects read-only answers (PostgreSQL)", () => {
       const next = await send("Second?");
       expect(await read()).toMatchObject({ phase: "planning", hasAnswer: false });
       await runAsSystem("finish without an answer", async () => {
-        await message(next.runId, "   ");
+        await message(next.runId!, "   ");
         await createThreadMessage(db.prisma, {
           threadId: task.threadId,
           role: "bot",
@@ -299,8 +299,8 @@ describePostgres("Projects read-only answers (PostgreSQL)", () => {
       });
       expect(await read()).toMatchObject({ phase: "new", hasAnswer: false });
       await runAsSystem("record a follow-up and trailing activity", async () => {
-        await message(next.runId, "Second answer");
-        await message(next.runId, " ");
+        await message(next.runId!, "Second answer");
+        await message(next.runId!, " ");
       });
       expect(await read()).toMatchObject({ phase: "new", hasAnswer: true });
       const archived = await tasks.archive({ taskId: task.id, archived: true });

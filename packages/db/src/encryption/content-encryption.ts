@@ -161,7 +161,7 @@ export const ENCRYPTED_MODELS: Record<string, ModelSpec> = {
   /** The text that starts a run: often the person's own words, answers to a bot's questions included. */
   Task: {
     table: "tasks",
-    fields: { prompt: {}, routineScript: { hidden: true } },
+    fields: { prompt: {}, routineScript: { hidden: true }, codeModeActivity: { hidden: true } },
     space: { column: "spaceId" },
     ownerRelation: "thread",
   },
@@ -548,11 +548,15 @@ export function withContentEncryption(prisma: PrismaClient, ring: ContentKeyRing
     }
     // Tokens cover the fields written here: indexed models write all of them together.
     if (spec.searchTokens && fields.some((field) => !spec.fields[field]!.hidden))
-      next.searchTokens = searchTokens(
-        key,
-        { words: words.join("\n"), strings },
-        { hanPairs: spec.searchTokens === "han-pairs" },
-      );
+      // Prisma sends a list in `set` as a parameter. A bare list becomes part of the query text it
+      // keeps for its last 1,000 distinct queries, so every message written would stay in memory.
+      next.searchTokens = {
+        set: searchTokens(
+          key,
+          { words: words.join("\n"), strings },
+          { hanPairs: spec.searchTokens === "han-pairs" },
+        ),
+      };
     ring.remember(spec.table, rowId, context);
     return next;
   }

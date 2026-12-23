@@ -1,7 +1,6 @@
 import type { JobPublisher } from "@rakazo/adapter-kit";
 import { wakeRun } from "@rakazo/adapters";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
-import { IsolationError } from "@rakazo/db";
 import type { GoAhead } from "./plan-go-ahead.js";
 import { unseenGoAheadKey } from "./plan-go-ahead.js";
 
@@ -38,11 +37,11 @@ export async function replayExistingSend(
   clientNonce: string | undefined,
   {
     releaseTakeover,
-    transcript,
+    preserveTakeover,
     goAhead,
   }: {
     releaseTakeover?: (runId: string) => Promise<void>;
-    transcript: boolean;
+    preserveTakeover: boolean;
     goAhead: GoAhead | null;
   },
 ) {
@@ -63,25 +62,28 @@ export async function replayExistingSend(
     select: { payload: true },
   });
   const receiptRunIds = sendEventRunIds(receiptEvent?.payload);
-  const receiptRuns = receiptRunIds.length
+  const receiptRuns = receiptRunIds?.length
     ? await deps.prisma.run.findMany({ where: { id: { in: receiptRunIds } } })
     : [];
   const receiptRunById = new Map(receiptRuns.map((run) => [run.id, run]));
-  const orderedReceiptRuns = receiptRunIds.flatMap((id) => {
+  const orderedReceiptRuns = (receiptRunIds ?? []).flatMap((id) => {
     const run = receiptRunById.get(id);
     return run ? [run] : [];
   });
   const linkedRun =
     message.sourceRuns[0] ??
     (message.runId ? await deps.prisma.run.findUnique({ where: { id: message.runId } }) : null);
-  if (!linkedRun && orderedReceiptRuns.length === 0) return null;
+  // An explicit empty list is the receipt for a message addressed only to people.
+  if (!linkedRun && !orderedReceiptRuns.length && receiptRunIds?.length !== 0) return null;
   const runs = orderedReceiptRuns.length
     ? orderedReceiptRuns
     : message.sourceRuns.length
       ? message.sourceRuns
-      : [linkedRun!];
+      : linkedRun
+        ? [linkedRun]
+        : [];
   const pendingSteering =
-    !transcript && releaseTakeover
+    !preserveTakeover && releaseTakeover
       ? await deps.prisma.steeringMessage.findFirst({
           where: { messageId: message.id, claimedAt: null },
           select: { runId: true },
@@ -90,7 +92,7 @@ export async function replayExistingSend(
   if (releaseTakeover && pendingSteering?.runId) await releaseTakeover(pendingSteering.runId);
   await enqueueRunsNeedingContinue(
     deps.jobs,
-    transcript ? runs.filter((run) => run.status !== "waiting_takeover") : runs,
+    preserveTakeover ? runs.filter((run) => run.status !== "waiting_takeover") : runs,
   );
   const latestEvent = await deps.prisma.event.findFirst({
     where: { threadId },
@@ -103,18 +105,18 @@ export async function replayExistingSend(
   return sendResult(message, runs);
 }
 
-function sendEventRunIds(payload: Prisma.JsonValue | undefined): string[] {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return [];
-  const runIds = (payload as { runIds?: unknown }).runIds;
-  return Array.isArray(runIds) ? runIds.filter((id): id is string => typeof id === "string") : [];
+function sendEventRunIds(payload: Prisma.JsonValue | undefined) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
+  const ids = payload.runIds;
+  if (Array.isArray(ids) && ids.every((id): id is string => typeof id === "string")) return ids;
 }
 
 export function sendResult(message: { seq: number }, runs: Array<{ id: string; taskId: string }>) {
   const first = runs[0];
-  if (!first) throw new IsolationError("Send did not create a run");
+
   return {
-    taskId: first.taskId,
-    runId: first.id,
+    taskId: first?.taskId,
+    runId: first?.id,
     seq: message.seq,
     runIds: runs.map((run) => run.id),
   };

@@ -63,6 +63,7 @@ it("resumes a deferred script child before unstarted siblings without repeating 
     serializeCapturedTurnCheckpoint(checkpoint, new Map()),
     model,
   );
+  // Keep the provider's signed blocks and narration with the calls they precede.
   expect(parent.content).toHaveLength(5);
   expect(restored.messages[0]).toEqual({
     ...parent,

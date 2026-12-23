@@ -1,4 +1,4 @@
-import type { Actor } from "@rakazo/contracts";
+import type { Actor, MessageBlock } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import type { Prisma } from "@rakazo/db";
 import { ChatMovedError, SpaceDeletionInProgressError, spaceTakesWork } from "@rakazo/db";
@@ -30,7 +30,7 @@ export async function lockPointUpload(
   if ((await assertPointUpload(tx, actor, input)) !== memberUserId) throw new ChatMovedError();
 }
 
-export async function assertPointChat(
+async function assertPointChat(
   db: Pick<Prisma.TransactionClient, "spaceMember" | "thread">,
   actor: Pick<Actor, "spaceId" | "userId">,
   botId: string,
@@ -54,4 +54,19 @@ export async function assertPointChat(
   )
     throw new PointSourcesNeedPrivateChatError();
   return userId;
+}
+
+export async function assertPointSources(
+  db: Pick<Prisma.TransactionClient, "spaceMember" | "thread">,
+  actor: Pick<Actor, "spaceId" | "userId">,
+  target: { botId: string; threadId: string },
+  sources: { imageArtifactId?: string | null }[],
+  attachments: MessageBlock[],
+) {
+  await assertPointChat(db, actor, target.botId, target.threadId);
+  const attached = new Set(
+    attachments.flatMap((block) => (block.kind === "image" ? [block.artifactId] : [])),
+  );
+  if (sources.some(({ imageArtifactId }) => imageArtifactId && !attached.has(imageArtifactId)))
+    throw new ClientError("BAD_REQUEST", "The picked image is missing.");
 }

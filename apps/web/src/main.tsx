@@ -20,7 +20,6 @@ import { markAfterPaint, markOnce } from "./lib/platform/performance";
 import { installPreloadRecovery } from "./lib/platform/preload-recovery";
 import { applyUiAppearance, watchSystemAppearance } from "./lib/preferences/ui-appearance";
 import { queryClient } from "./lib/query/query";
-import { captureOpeningAddress } from "./pages/projects/screen/use-home-landing";
 import { registerServiceWorker } from "./pwa/register";
 import { lockStandaloneZoom } from "./pwa/standalone";
 import "./styles.css";
@@ -33,7 +32,6 @@ lockStandaloneZoom();
 applyUiDirection(resolveUiLocale());
 applyUiAppearance();
 captureReferral(window.location.search);
-captureOpeningAddress(window.location);
 
 function PerformanceProbe() {
   useLayoutEffect(() => {

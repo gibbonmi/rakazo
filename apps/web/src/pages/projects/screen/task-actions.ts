@@ -6,7 +6,7 @@ import type {
   DevTaskDetail,
 } from "@rakazo/contracts";
 import { DEV_PLAN_CHANGED } from "@rakazo/contracts";
-import { errorStatus, newClientId, newestSeq, planGoAheadNonce } from "@rakazo/core";
+import { errorStatus, newClientId, newestMessageSeq, planGoAheadNonce } from "@rakazo/core";
 import { toast } from "@rakazo/ui-web";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -235,7 +235,7 @@ export function useApprovePlan(task: DevTaskDetail, thread: TaskThread, phase: T
       writeScope: plan.writeScope,
       namedChecks: plan.namedChecks.filter((name) => configured.has(name)),
     };
-    const seenSeq = snapshot && (newestSeq(snapshot.messages) ?? -1);
+    const seenSeq = snapshot && (newestMessageSeq(snapshot.messages) ?? -1);
     return { clicked: task, resave, decision, seenSeq };
   }
 

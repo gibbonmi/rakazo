@@ -1,9 +1,4 @@
-import type {
-  DevTaskCheck,
-  DevTaskDetail,
-  ProjectCheckCommand,
-  RunStatus,
-} from "@rakazo/contracts";
+import type { DevTaskCheck, DevTaskDetail, ProjectCheckCommand } from "@rakazo/contracts";
 import {
   approvedCurrentPlan,
   hasActiveGrant,
@@ -11,7 +6,7 @@ import {
   planBeforeStartOver,
 } from "../plan-state";
 import type { TaskPhase } from "../task-phase";
-import { phaseOf, TASK_PHASE_TURN } from "../task-phase";
+import { TASK_PHASE_TURN } from "../task-phase";
 
 type PermissionCommand = { name: string; command: string };
 export type Permission = { paths: string[]; commands: PermissionCommand[] };
@@ -208,8 +203,8 @@ function nextStepOf(
   return NEXT[phase];
 }
 
-export function taskView(task: DevTaskDetail, runStatus: RunStatus | null): TaskView {
-  const phase = phaseOf(task, runStatus);
+export function taskView(task: DevTaskDetail): TaskView {
+  const phase = task.phase;
   const acceptance = acceptanceOf(task);
   return {
     phase,

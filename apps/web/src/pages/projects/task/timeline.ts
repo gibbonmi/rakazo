@@ -14,7 +14,6 @@ import {
   latestPlanRevision,
   planBeforeStartOver,
 } from "../plan-state";
-import { phaseOf } from "../task-phase";
 
 type Block<Kind extends MessageBlock["kind"]> = Extract<MessageBlock, { kind: Kind }>;
 
@@ -137,7 +136,7 @@ export function timelineItems(
   quietSince: number | null,
 ): TimelineItem[] {
   const again = planBeforeStartOver(task);
-  const phase = phaseOf(task, snapshot?.run?.status ?? null);
+  const phase = task.phase;
   const items = [
     ...saidItems(snapshot),
     ...planItems(task),

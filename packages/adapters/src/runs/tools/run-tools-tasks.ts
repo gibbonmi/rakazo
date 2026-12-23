@@ -13,10 +13,10 @@ import {
   desktopGuardRefusalMessage,
   protectedComputerLifecycleRefusal,
 } from "../../providers/computer/desktop/desktop-command-guard.js";
+import { firstBotEarlyTurn } from "../../routines/first-routine-offer.js";
 import { findRoutinesTarget } from "../../routines/routine-target.js";
 import {
   addScratchpadItemFromTool,
-  completeScratchpadItemFromTool,
   listScratchpadItemsFromTool,
   removeScratchpadItemFromTool,
   updateScratchpadItemFromTool,
@@ -30,6 +30,7 @@ import {
   updateTicket,
 } from "../../tasks/ticket-tools.js";
 import { cardName } from "../../tools/fleet-tools.js";
+import { fitRoutineList, readRoutine } from "../../tools/routine-list-view.js";
 import type { ScheduleToolDeps } from "../../tools/schedule-tools.js";
 import {
   cancelScheduleFromTool,
@@ -53,6 +54,7 @@ import {
 import type { RunContext } from "../assembly/run-context.js";
 import { noteLoadedSkill } from "./run-required-skill.js";
 import type { ToolHandlers } from "./run-tool-gate.js";
+import { installSkillOnComputer } from "./skill-install.js";
 
 /** A command watch may not run what the desktop guard keeps the bot from running itself. */
 function commandWatchGuardError(ctx: RunContext, watch: unknown): string | undefined {
@@ -146,18 +148,6 @@ export const taskTools: ToolHandlers = {
       notes: args.notes !== undefined ? String(args.notes) : undefined,
     });
     return call.finish(updated);
-  },
-  async scratchpad_complete(ctx, call) {
-    const { deps, run, bot } = ctx;
-    const { args } = call;
-    const completed = await completeScratchpadItemFromTool(deps, {
-      spaceId: run.spaceId,
-      botId: bot.id,
-      memberUserId: ctx.privateMemberUserId,
-      userId: run.userId,
-      itemId: String(args.itemId ?? ""),
-    });
-    return call.finish(completed);
   },
   async scratchpad_remove(ctx, call) {
     const { deps, run, bot } = ctx;
@@ -267,6 +257,12 @@ export const taskTools: ToolHandlers = {
       threadId: thread.id,
       memberUserId: ctx.privateMemberUserId,
       ...scheduleCreateFields(args),
+      firstBotEarly: await firstBotEarlyTurn(deps, {
+        bot,
+        userId: run.userId,
+        trigger: run.trigger,
+        ownerStartedRun: ctx.source.ownerStartedRun,
+      }),
     });
     return call.finish(created);
   },
@@ -286,14 +282,24 @@ export const taskTools: ToolHandlers = {
   },
   async schedule_list(ctx, call) {
     const { deps, run } = ctx;
-    const target = await routinesTarget(ctx, call.name, call.args);
+    const { args } = call;
+    const target = await routinesTarget(ctx, call.name, args);
     if ("error" in target) return target;
-    return listSchedulesFromTool(deps, {
+    const routineId = isScheduleValueProvided(args.routineId) ? String(args.routineId).trim() : "";
+    const offset = isScheduleValueProvided(args.offset) ? Number(args.offset) : 0;
+    if (!Number.isInteger(offset) || offset < 0)
+      return { error: "offset must be a nonnegative integer." };
+    const listed = await listSchedulesFromTool(deps, {
       spaceId: run.spaceId,
       botId: target.botId,
       visible: await routineVisibilityFor(ctx, target.botId),
       ...(target.groupThreadId ? { groupThreadId: target.groupThreadId } : {}),
+      ...(routineId ? { routineId } : {}),
     });
+    if (routineId) return readRoutine(listed, offset);
+    if (offset > 0 && offset >= listed.routines.length)
+      return { error: "offset is past the end of the list." };
+    return fitRoutineList(listed, offset);
   },
   async schedule_cancel(ctx, call) {
     const { deps, run } = ctx;
@@ -324,6 +330,7 @@ export const taskTools: ToolHandlers = {
         skillId: args.skillId ? String(args.skillId) : undefined,
         file: args.file ? String(args.file) : undefined,
       },
+      ctx.computer.available ? (found) => installSkillOnComputer(ctx, call, found) : undefined,
     );
     noteLoadedSkill(ctx, skill);
     if (skill.source !== "builtin" || skill.name !== "Rakazo") return skill;
@@ -412,6 +419,8 @@ function scheduleUpdateInput(args: Record<string, unknown>) {
     name: isScheduleValueProvided(args.name) ? String(args.name) : undefined,
     prompt: isScheduleValueProvided(args.prompt) ? String(args.prompt) : undefined,
     promptEdits: textEditsGiven(args.promptEdits) ? args.promptEdits : undefined,
+    sendToMessagingApp:
+      typeof args.sendToMessagingApp === "boolean" ? args.sendToMessagingApp : undefined,
     inChat: typeof args.inChat === "boolean" ? args.inChat : undefined,
     active: typeof args.active === "boolean" ? args.active : undefined,
     timezone: isScheduleValueProvided(args.timezone) ? String(args.timezone) : undefined,

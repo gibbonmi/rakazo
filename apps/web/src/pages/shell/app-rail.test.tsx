@@ -114,7 +114,7 @@ it("marks the section on screen", async () => {
   expect(current()).toBe("Calendar");
   await render("/app/collections/col-1", WORKSPACE_APPS);
   expect(host.textContent).toContain("collection");
-  expect(current()).toBe("CRM");
+  expect(current()).toBe("Lists");
   await render("/app/projects/proj-1/tasks/task-1", WORKSPACE_APPS);
   expect(host.textContent).toContain("project task");
   expect(current()).toBe("Projects");
