@@ -66,8 +66,8 @@ function isReclaimed(run: Pick<ChatWaitingRun, "status">) {
  * routine and runs in the chat.
  *
  * Any run of a task's chat can change the task's files, so there every claim waits for the run
- * under way, also a claim that resumes an answered run. A run reclaimed from a dead worker still
- * has its chat and goes ahead of what is queued there.
+ * under way, also a claim that resumes an answered run. A run reclaimed there from a dead worker
+ * still has the chat and goes ahead of what is queued.
  */
 export function claimWaitsForChat(run: ClaimableRun, now: Date): Prisma.RunWhereInput {
   if (isReclaimed(run) && !isWaitingForFirstChatTurn(run)) return {};
@@ -110,10 +110,11 @@ function busyRunWhere(run: ClaimableRun, now: Date): Prisma.RunWhereInput {
   return {
     id: { not: run.id },
     botId: run.botId,
-    status: {
-      in: QUEUE_HOLDING_RUN_STATUSES.filter((status) => status !== "queued" || !isReclaimed(run)),
-    },
+    status: { in: [...QUEUE_HOLDING_RUN_STATUSES] },
     ...HOLDS_CHAT,
+    AND: isReclaimed(run)
+      ? { NOT: { status: "queued", thread: { devTaskBotId: { not: null } } } }
+      : undefined,
     OR: [
       { startedAt: { not: null } },
       { status: { not: "queued" } },
