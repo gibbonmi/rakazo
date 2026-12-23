@@ -26,6 +26,7 @@ import {
   InMemoryJobQueue,
   PiAgentRuntime,
   readThreadTurns,
+  resolveDeploymentModel,
   returnHelperOutcome,
   runDevTaskCheck,
   SpaceMemoryProviderResolver,
@@ -152,7 +153,10 @@ describePostgres(
     const artifacts = createArtifactStore(dataDir, db.prisma, {});
     const memory = new MarkdownMemoryStore(db.prisma);
     const secretStore = {
-      load: async () => "test-offline-openai-key",
+      load: async (ciphertext: string) => {
+        if (ciphertext === "unreadable") throw new Error("Unreadable secret");
+        return ciphertext.startsWith("{") ? ciphertext : "test-offline-openai-key";
+      },
       put: async () => ({ ref: "fixture" }),
       delete: async () => undefined,
       isRemote: () => false,
@@ -314,7 +318,12 @@ describePostgres(
 
     function makeClient(
       actor: Actor,
-      overrides: { workspaceRoots?: string[]; workspaceCheckImage?: string; prisma?: unknown } = {},
+      overrides: {
+        workspaceRoots?: string[];
+        workspaceCheckImage?: string;
+        prisma?: unknown;
+        deploymentModel?: { provider: string; model: string } | null;
+      } = {},
     ) {
       const deps = {
         prisma: overrides.prisma ?? db.prisma,
@@ -332,9 +341,9 @@ describePostgres(
         pushTokens: { list: async () => [] },
         env: {
           agentRuntime: "scripted",
-          defaultProvider: "openai",
-          defaultModel: "gpt-default-base",
-          deploymentModelConfigured: true,
+          defaultProvider: overrides.deploymentModel?.provider ?? "openai",
+          defaultModel: overrides.deploymentModel?.model ?? "gpt-default-base",
+          deploymentModelConfigured: overrides.deploymentModel !== null,
           webOrigin: "http://127.0.0.1:5173",
           screenProxySecret: "test-screen-secret",
           invitationRecipientKey: "test-invite-key",
@@ -501,6 +510,151 @@ describePostgres(
       await expect(
         tasks.create({ ...start, ...locked, thinkingLevel: "xhigh" }),
       ).rejects.toMatchObject(refusal);
+    });
+
+    describe("the model a task reports", () => {
+      const deploymentModel = resolveDeploymentModel({});
+      const deployment = { provider: deploymentModel.provider, modelId: deploymentModel.model };
+      const workspace = { provider: "openai", modelId: "gpt-5.1" };
+      const own = { provider: "openai", modelId: "gpt-5.4" };
+      const botModel = { provider: "anthropic", modelId: "claude-opus-4-8" };
+      const main = { provider: "anthropic", modelId: "claude-sonnet-5" };
+      type Model = typeof own;
+      const columns = (model?: Model) => ({
+        modelProvider: model?.provider ?? null,
+        modelId: model?.modelId ?? null,
+      });
+
+      async function seedModels(withDeployment: boolean) {
+        const ctx = await seedTaskList({
+          deploymentModel: withDeployment ? deploymentModel : null,
+        });
+        const { ownerActor, bot } = ctx;
+        const { userId, spaceId } = ownerActor;
+        const connect = (provider: string, ciphertext = "fixture") =>
+          runAsSystem("connect a model provider", async () => {
+            const secret = await system.secret.create({
+              data: { userId, kind: "model", ciphertext },
+            });
+            return system.userModelCredential.create({
+              data: { userId, provider, label: provider, secretId: secret.id },
+            });
+          });
+        const choose = (models: { workspace?: Model; bot?: Model; main?: Model[] }) =>
+          runAsSystem("choose the models", async () => {
+            await system.spacePolicy.update({
+              where: { spaceId },
+              data: columns(models.workspace),
+            });
+            await system.bot.update({
+              where: { id: bot.id },
+              data: { ...columns(models.bot), modelCredentialId: null },
+            });
+            await system.userModelRoleChoice.deleteMany({ where: { userId } });
+            await system.userModelRoleChoice.createMany({
+              data: (models.main ?? []).map((model, position) => ({
+                userId,
+                role: "main",
+                position,
+                ...model,
+              })),
+            });
+          });
+        const startTask = async (model?: Model) => {
+          const id = await ctx.createTask("Report the model");
+          await runAsSystem("choose the task's model", () =>
+            system.devTask.update({ where: { id }, data: columns(model) }),
+          );
+          return id;
+        };
+        const reported = async (taskId: string) => {
+          const { effectiveModel } = await ctx.client.devWorkspace.tasks.get({ taskId });
+          return effectiveModel;
+        };
+        /** The model the task's next turn reaches the runtime with; null when it never does. */
+        const ran = async (taskId: string) => {
+          let model: Model | null = null;
+          const executor = createRunExecutor({
+            prisma: db.prisma,
+            events,
+            runtime: {
+              describe: () => ({
+                id: "model-probe",
+                contractVersion: "1.0.0",
+                adapterVersion: "1.0.0",
+                capabilities: { scripted: false, streaming: true, compaction: false, tools: true },
+              }),
+              async *run(request: AgentRunRequest): AsyncIterable<AgentRuntimeEvent> {
+                model = { provider: request.model.provider, modelId: request.model.id };
+                yield { type: "text", text: "Done." };
+                yield { type: "done" };
+              },
+              abort: async () => undefined,
+            },
+            sandbox: {
+              describe: () => ({
+                id: "fake",
+                capabilities: { graphical: false, unavailable: true },
+              }),
+            } as never,
+            memory,
+            memoryProviders,
+            home: {} as never,
+            artifacts,
+            secrets: [],
+            secretStore,
+            jobs,
+            dataDir,
+            devWorkspace: { authorizedRoots: [rootsDir], stateDir },
+            deploymentModelConfigured: withDeployment,
+            deploymentModelKey: withDeployment ? "test-offline-deployment-key" : undefined,
+            deploymentLabs: ["projects"],
+          });
+          await ctx.send(taskId, "Which model is this?");
+          const { threadId } = await ctx.taskRow(taskId);
+          const run = await runAsSystem("find the task's run", () =>
+            system.run.findFirstOrThrow({ where: { threadId }, orderBy: { createdAt: "desc" } }),
+          );
+          await runAsTenant(ownerActor, () => executor.continueRun(run.id, "test-worker"));
+          return model;
+        };
+        return { ...ctx, connect, choose, startTask, reported, ran };
+      }
+
+      it.each([true, false])(
+        "is the one its next turn runs, whoever chose it (deployment default: %s)",
+        async (withDeployment) => {
+          const { connect, choose, startTask, reported, ran } = await seedModels(withDeployment);
+          await connect("anthropic");
+          const either = [true, false];
+          for (const locked of either)
+            for (const taskChose of either)
+              for (const botChose of either)
+                for (const memberChose of either) {
+                  await choose({
+                    workspace: locked ? workspace : undefined,
+                    bot: botChose ? botModel : undefined,
+                    main: memberChose ? [main] : [],
+                  });
+                  const taskId = await startTask(taskChose ? own : undefined);
+                  const expected = locked
+                    ? { ...workspace, source: "space_policy" }
+                    : taskChose
+                      ? { ...own, source: "task_override" }
+                      : botChose
+                        ? { ...botModel, source: "bot_default" }
+                        : memberChose
+                          ? { ...main, source: "member_default" }
+                          : withDeployment
+                            ? { ...deployment, source: "deployment_default" }
+                            : { provider: null, modelId: null, source: "none" };
+                  const { source: _source, ...model } = expected;
+                  const chosenBy = JSON.stringify({ locked, taskChose, botChose, memberChose });
+                  expect(await reported(taskId), chosenBy).toEqual(expected);
+                  expect(await ran(taskId), chosenBy).toEqual(model.provider ? model : null);
+                }
+        },
+      );
     });
 
     async function seedTaskList(overrides: Parameters<typeof makeClient>[1] = {}) {
