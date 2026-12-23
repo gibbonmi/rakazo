@@ -60,6 +60,8 @@ import {
   withTaskWriterLease,
   workspaceRequestId,
 } from "./workspace-service-shared.js";
+import type { TaskModelDeps } from "./workspace-task-model.js";
+import { assertTaskModelOffered } from "./workspace-task-model.js";
 import {
   everyNamedCheckPassed,
   isUnfinishedCheck,
@@ -564,7 +566,7 @@ export async function getDevTaskDetail(
 }
 
 export async function createDevTask(
-  deps: DevWorkspaceDeps,
+  deps: TaskModelDeps,
   actor: WorkspaceActor,
   input: {
     projectId: string;
@@ -594,7 +596,7 @@ export async function createDevTask(
   if (!botAccessible) throw new IsolationError();
   const bot = await deps.prisma.bot.findFirst({
     where: { id: input.botId, spaceId: actor.spaceId, archivedAt: null },
-    select: { id: true },
+    select: { id: true, modelProvider: true, modelId: true, modelCredentialId: true },
   });
   if (!bot) throw new IsolationError();
 
@@ -606,6 +608,7 @@ export async function createDevTask(
     });
     if (previous) return getDevTaskDetail(deps, actor, previous.id);
   }
+  await assertTaskModelOffered(deps, actor, bot, input);
   const explicitBaseRef = input.baseRef?.trim();
   const baseRef = explicitBaseRef || project.defaultBaseRef;
   const baseCommit = explicitBaseRef
@@ -659,7 +662,7 @@ export async function createDevTask(
 }
 
 export async function updateDevTask(
-  deps: DevWorkspaceDeps,
+  deps: TaskModelDeps,
   actor: WorkspaceActor,
   input: {
     taskId: string;
@@ -679,6 +682,7 @@ export async function updateDevTask(
   ) {
     throw new ClientError("BAD_REQUEST", "Provide both modelProvider and modelId, or clear both.");
   }
+  await assertTaskModelOffered(deps, actor, task.bot, input, task);
   await deps.prisma.devTask.update({
     where: { id: task.id },
     data: {

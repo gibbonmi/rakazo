@@ -2352,7 +2352,7 @@ describePostgres(
         botId: bot.id,
         title: "Add petabyte formatting",
         modelProvider: "openai",
-        modelId: "gpt-task-a-override",
+        modelId: "gpt-5.5",
         initialPrompt: "Task A secret marker: MARKER_ALPHA_91",
       });
       const taskB = await ownerClient.devWorkspace.tasks.create({
@@ -2377,7 +2377,7 @@ describePostgres(
       expect(taskB.threadId).not.toBe(directThread.id);
       expect(taskA.effectiveModel).toEqual({
         provider: "openai",
-        modelId: "gpt-task-a-override",
+        modelId: "gpt-5.5",
         source: "task_override",
       });
       expect(taskB.effectiveModel).toEqual({
@@ -2500,7 +2500,7 @@ describePostgres(
         }),
       );
       expect(taskARun.modelPinned).toBe(true);
-      expect(taskARun.modelId).toBe("gpt-task-a-override");
+      expect(taskARun.modelId).toBe("gpt-5.5");
 
       const executor = createRunExecutor({
         prisma: db.prisma,
@@ -2527,7 +2527,7 @@ describePostgres(
       );
       expect(afterRunA.error).toBeNull();
       expect(capturedRequests).toHaveLength(1);
-      expect(capturedRequests[0]!.model.id).toBe("gpt-task-a-override");
+      expect(capturedRequests[0]!.model.id).toBe("gpt-5.5");
       const reqA = capturedRequests[0]!;
       expect(reqA.prompt).toContain("MARKER_ALPHA_91");
       expect(reqA.prompt).toContain("Always run unit checks before exporting a patch.");
@@ -2642,7 +2642,7 @@ describePostgres(
         });
         return { helperOffered, helperWriteResult, returnRun, resolvedHelperModel };
       });
-      expect(helperOutcome.resolvedHelperModel).toBe("gpt-task-a-override");
+      expect(helperOutcome.resolvedHelperModel).toBe("gpt-5.5");
       expect(helperOutcome.helperOffered).toContain("workspace_read_file");
       expect(helperOutcome.helperOffered).not.toContain("workspace_write_file");
       expect(JSON.stringify(helperOutcome.helperWriteResult)).toContain("read-only");

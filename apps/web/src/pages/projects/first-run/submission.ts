@@ -1,4 +1,5 @@
-import type { DevTaskDetail } from "@rakazo/contracts";
+import type { DevTaskDetail, ThinkingLevel } from "@rakazo/contracts";
+import { ThinkingLevelSchema } from "@rakazo/contracts";
 import { createKeyedListeners, newClientId } from "@rakazo/core";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
@@ -14,7 +15,12 @@ import {
 import { readStoredString, writeStoredString } from "../../../lib/preferences/stored-preference";
 import { selectedSpaceId } from "../../../lib/query/rpc";
 
-export type Sent = { text: string; botId: string; model: string | null; thinking: string | null };
+export type Sent = {
+  text: string;
+  botId: string;
+  model: string | null;
+  thinking: ThinkingLevel | null;
+};
 
 type Submission = {
   sent: Sent;
@@ -41,7 +47,7 @@ const storedSubmission: z.ZodType<Submission> = z.object({
     text: z.string(),
     botId: z.string(),
     model: z.string().nullable(),
-    thinking: z.string().nullable(),
+    thinking: ThinkingLevelSchema.nullable(),
   }),
   clientNonce: z.string(),
   outcome: z.discriminatedUnion("state", [

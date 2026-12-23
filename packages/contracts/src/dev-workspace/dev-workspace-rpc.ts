@@ -1,6 +1,6 @@
 import { oc } from "@orpc/contract";
 import * as z from "zod";
-import { Id } from "../ids.js";
+import { Id, ThinkingLevelSchema } from "../ids.js";
 import {
   DevFeedbackSideSchema,
   DevPlanGrantSchema,
@@ -97,7 +97,7 @@ export const devWorkspaceRpc = {
             baseRef: z.string().trim().min(1).max(160).optional(),
             modelProvider: z.string().trim().min(1).max(80).nullable().optional(),
             modelId: z.string().trim().min(1).max(160).nullable().optional(),
-            thinkingLevel: z.string().trim().min(1).max(40).nullable().optional(),
+            thinkingLevel: ThinkingLevelSchema.nullable().optional(),
             taskPreferences: z.array(TaskPreferenceSchema).max(24).optional(),
             initialPrompt: z.string().trim().max(20_000).optional(),
             clientNonce: OperationKeySchema.optional(),
@@ -111,7 +111,7 @@ export const devWorkspaceRpc = {
             title: z.string().trim().min(1).max(160).optional(),
             modelProvider: z.string().trim().min(1).max(80).nullable().optional(),
             modelId: z.string().trim().min(1).max(160).nullable().optional(),
-            thinkingLevel: z.string().trim().min(1).max(40).nullable().optional(),
+            thinkingLevel: ThinkingLevelSchema.nullable().optional(),
             taskPreferences: z.array(TaskPreferenceSchema).max(24).optional(),
           }),
         )
