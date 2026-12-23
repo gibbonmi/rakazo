@@ -1373,6 +1373,18 @@ describePostgres(
       },
     );
 
+    async function seedRecoverable(action: DevRecoveryAction) {
+      const ctx = await seedChangedTask();
+      if (action === "clear_interruption") {
+        await runAsSystem("an edit ended mid-write", () =>
+          system.devTask.update({ where: { id: ctx.taskId }, data: { status: "interrupted" } }),
+        );
+      } else {
+        await ctx.editOnDisk(ctx.taskId);
+      }
+      return ctx;
+    }
+
     it("stops only the run the person saw, not one that started since", async () => {
       const { client, createTask, send, settleRun, taskRow } = await seedTaskList();
       const taskId = await createTask("Stop lands late");
@@ -1396,14 +1408,7 @@ describePostgres(
     it.each<DevRecoveryAction>(["capture_drift", "clear_interruption", "reset_to_base"])(
       "refuses to %s a task that moved on since the person looked",
       async (action) => {
-        const { client, taskId, editOnDisk, savePlan, taskRow } = await seedChangedTask();
-        if (action === "clear_interruption") {
-          await runAsSystem("an edit ended mid-write", () =>
-            system.devTask.update({ where: { id: taskId }, data: { status: "interrupted" } }),
-          );
-        } else {
-          await editOnDisk(taskId);
-        }
+        const { client, taskId, savePlan, taskRow } = await seedRecoverable(action);
         const seen = await client.devWorkspace.tasks.get({ taskId });
         await savePlan(taskId);
         const moved = await taskRow(taskId);
@@ -1418,6 +1423,77 @@ describePostgres(
         expect((await recover(moved.version, "current")).version).toBe(recovered.version);
       },
     );
+
+    it.each<DevRecoveryAction>(["capture_drift", "clear_interruption", "reset_to_base"])(
+      "refuses to %s a task archived while the recovery is under way",
+      async (action) => {
+        const { client, ownerActor, taskId, taskRow } = await seedRecoverable(action);
+        const seen = await client.devWorkspace.tasks.get({ taskId });
+        let archived = false;
+        const archiving = db.prisma.$extends({
+          query: {
+            devTaskCandidate: {
+              async findFirst({ args, query }) {
+                if (!archived) {
+                  archived = true;
+                  await client.devWorkspace.tasks.archive({ taskId, archived: true });
+                }
+                return query(args);
+              },
+            },
+          },
+        });
+        await expect(
+          makeClient(ownerActor, { prisma: archiving }).devWorkspace.workspace.recover({
+            taskId,
+            action,
+            operationKey: "late",
+            expectedVersion: seen.version,
+          }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        expect(await taskRow(taskId)).toMatchObject({
+          status: "archived",
+          version: seen.version + 1,
+          workspaceGeneration: 1,
+          activeCandidateId: seen.activeCandidateId,
+        });
+      },
+    );
+
+    it("stops what the run the person saw left waiting or running, not work from a later turn", async () => {
+      const ctx = await seedTaskList();
+      const { client, createTask, send, settleRun, taskRow } = ctx;
+      const taskId = await createTask("Stop with a helper");
+      const { threadId } = await taskRow(taskId);
+      const turn = async (text: string, status: RunStatus) => {
+        await send(taskId, text);
+        await settleRun(taskId, status);
+        return (await newestRun(threadId)).id;
+      };
+      const statusOf = async (id: string) =>
+        (
+          await runAsSystem("read a run", () =>
+            system.run.findUniqueOrThrow({ where: { id }, select: { status: true } }),
+          )
+        ).status;
+      const stop = (expectedRunId: string) =>
+        client.threads.stop({ devTaskId: taskId, expectedRunId });
+
+      const question = await turn("Which sizes?", "waiting_input");
+      const seen = await turn("Label petabyte sizes.", "running");
+      await stop(seen);
+      expect([await statusOf(question), await statusOf(seen)]).toEqual(["cancelled", "cancelled"]);
+
+      const ended = await turn("Ask a reviewer.", "completed");
+      const helper = await startHelper(ctx, threadId, "running", ended);
+      await stop(ended);
+      expect(await statusOf(helper.id)).toBe("cancelled");
+
+      const later = await turn("Ask another reviewer.", "completed");
+      const laterHelper = await startHelper(ctx, threadId, "running", later);
+      await expect(stop(ended)).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await statusOf(laterHelper.id)).toBe("running");
+    });
 
     it("does not tell task lists about a recovery refused for another Space's task", async () => {
       const { taskId, signalsDuring } = await seedChangedTask();
@@ -4511,6 +4587,29 @@ describePostgres(
 
       expect((await undo("current", later.acceptedAt)).undone).toBe("deleted");
       expect((await undo("current", later.acceptedAt)).undone).toBeNull();
+    });
+
+    it("refuses to start over a task whose change was accepted or undone since the person looked", async () => {
+      const fixture = await acceptFixture("start-over-after-accept");
+      const { client, task, branches, branch } = fixture;
+      const read = () => client.devWorkspace.tasks.get({ taskId: task.id });
+      const startOver = (expectedVersion: number) =>
+        client.devWorkspace.workspace.recover({
+          taskId: task.id,
+          action: "reset_to_base",
+          operationKey: `reset:${randomUUID()}`,
+          expectedVersion,
+        });
+
+      const unaccepted = await read();
+      const accepted = await fixture.accept("accept");
+      await expect(startOver(unaccepted.version)).rejects.toMatchObject({ code: "CONFLICT" });
+      expect((await read()).activeCandidate).toEqual(accepted.activeCandidate);
+      expect(branches()).toBe(branch);
+
+      const undone = await fixture.undo("undo");
+      await expect(startOver(accepted.version)).rejects.toMatchObject({ code: "CONFLICT" });
+      expect((await read()).activeCandidate).toEqual(undone.activeCandidate);
     });
 
     it("says what each undo did after a crash between save and commit", async () => {
