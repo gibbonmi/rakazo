@@ -192,6 +192,19 @@ export async function saveDevPlanRevision(
         ? await tx.devPlanRevision.findUnique({ where: { id: requestId } })
         : null;
       if (alreadySaved?.version === latest.activePlanVersion) return alreadySaved;
+      // Only the plan form says what it saw. Start over and a bot's save don't.
+      const approval =
+        input.expectedPlanApproved === undefined
+          ? null
+          : await tx.devPlanGrant.findFirst({
+              where: {
+                taskId: task.id,
+                planVersion: latest.activePlanVersion,
+                workspaceGeneration: latest.workspaceGeneration,
+                status: { in: ["granted", "consumed"] },
+              },
+              select: { id: true },
+            });
       if (
         alreadySaved ||
         (input.expectedPlanVersion !== undefined &&
@@ -199,27 +212,18 @@ export async function saveDevPlanRevision(
       ) {
         throw new ClientError(
           "CONFLICT",
-          `Plan v${latest.activePlanVersion} has already replaced this one. Review the current plan.`,
+          `Plan v${latest.activePlanVersion} has already replaced this one. Review the current plan.${
+            approval ? " Saving again replaces it and withdraws the approval." : ""
+          }`,
           DEV_PLAN_CHANGED,
         );
       }
-      if (input.expectedPlanApproved === false) {
-        const approval = await tx.devPlanGrant.findFirst({
-          where: {
-            taskId: task.id,
-            planVersion: latest.activePlanVersion,
-            workspaceGeneration: latest.workspaceGeneration,
-            status: { in: ["granted", "consumed"] },
-          },
-          select: { id: true },
-        });
-        if (approval) {
-          throw new ClientError(
-            "CONFLICT",
-            `Plan v${latest.activePlanVersion} has been approved since this edit began. Replacing it withdraws the approval.`,
-            DEV_PLAN_CHANGED,
-          );
-        }
+      if (approval && input.expectedPlanApproved === false) {
+        throw new ClientError(
+          "CONFLICT",
+          `Plan v${latest.activePlanVersion} has been approved since this edit began. Replacing it withdraws the approval.`,
+          DEV_PLAN_CHANGED,
+        );
       }
       if (latest.activeOperationKey) {
         throw new ClientError(

@@ -2371,18 +2371,31 @@ describe("Approving a plan", () => {
     const busy = saves().at(-1);
     expect(busy?.clientNonce).not.toBe(lost?.clientNonce);
 
-    answer("devWorkspace/plans/save", () =>
-      conflict("Plan v2 has already replaced this one.", "DEV_PLAN_CHANGED"),
-    );
+    const refusal = "Plan v2 has already replaced this one.";
+    const refused = deferred<void>();
+    answer("devWorkspace/plans/save", async () => {
+      await refused.promise;
+      return conflict(refusal, "DEV_PLAN_CHANGED");
+    });
     await click("Save plan");
+    composer()!.focus();
+    refused.resolve();
+    await settle();
 
     expect(saves().at(-1)).toEqual(busy);
+    expect(document.activeElement).toBe(composer());
     expect(field("#plan-summary")?.value).toBe("Label exabytes as well");
     const form = field("#plan-summary")!.closest("form")!;
-    expect(form.textContent).toContain("Plan v2 has already replaced this one");
+    expect(form.textContent).toContain(refusal);
     expect(form.textContent).toContain("Use binary units");
     expect(form.querySelector('[aria-label="Approved"]')).toBeTruthy();
 
+    control("Save plan", form)!.focus();
+    server.task = {
+      ...server.task,
+      activePlanVersion: 3,
+      plans: [{ ...plannedTask.plans[0]!, id: "plan-3", version: 3 }],
+    };
     await click("Save plan");
     expect(saves().at(-1)).toMatchObject({
       expectedPlanVersion: 2,
@@ -2390,6 +2403,7 @@ describe("Approving a plan", () => {
       summary: "Label exabytes as well",
     });
     expect(saves().at(-1)?.clientNonce).not.toBe(busy?.clientNonce);
+    expect(document.activeElement?.textContent).toBe(refusal);
   });
 
   it("shows, filters checks on, and re-approves the plan after resetting to base", async () => {

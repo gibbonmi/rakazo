@@ -1,4 +1,4 @@
-import { Trans } from "@lingui/react/macro";
+import { Trans, useLingui } from "@lingui/react/macro";
 import type { DevPlanRevision, DevPlanStep, DevTaskDetail } from "@rakazo/contracts";
 import {
   Button,
@@ -55,6 +55,7 @@ export function PlanForm({
   currentPlan: ReactNode;
   onClose: () => void;
 }) {
+  const { t } = useLingui();
   const [summary, setSummary] = useState(plan.summary);
   const stepsBefore = plan.planSteps.map(stepToText).join("\n\n");
   const [steps, setSteps] = useState(stepsBefore);
@@ -63,12 +64,20 @@ export function PlanForm({
   const first = useRef<HTMLTextAreaElement>(null);
   useEffect(() => first.current?.focus(), []);
   const save = useSavePlan(task, onClose);
+  const refusal = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // On Save plan, a repeated Enter would replace the newer plan. Who left the form stays there.
+    const form = refusal.current?.closest("form");
+    if (!save.pending && form?.contains(document.activeElement)) refusal.current?.focus();
+  }, [save.pending]);
   const planSteps = steps === stepsBefore ? plan.planSteps : textToSteps(steps);
   const complete = Boolean(summary.trim()) && planSteps.length > 0;
 
   return (
     <form
-      className="space-y-3"
+      // A click beside a field, or on a button in Safari, focuses the form and not the page.
+      tabIndex={-1}
+      className="space-y-3 outline-none"
       onSubmit={(event) => {
         event.preventDefault();
         if (!complete) return;
@@ -146,7 +155,14 @@ export function PlanForm({
       </FieldGroup>
       {save.refusal ? (
         <>
-          <Notice tone="error">{save.refusal}</Notice>
+          <section
+            ref={refusal}
+            aria-label={t`Save plan`}
+            tabIndex={-1}
+            className="scroll-mb-24 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <Notice tone="error">{save.refusal}</Notice>
+          </section>
           {currentPlan}
         </>
       ) : null}
@@ -154,7 +170,12 @@ export function PlanForm({
         <Button type="button" variant="secondary" onClick={onClose}>
           <Trans>Cancel</Trans>
         </Button>
-        <Button type="submit" disabled={save.pending || !complete}>
+        <Button
+          type="submit"
+          className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+          disabled={save.pending || !complete}
+          focusableWhenDisabled
+        >
           <Trans>Save plan</Trans>
         </Button>
       </FormActions>
