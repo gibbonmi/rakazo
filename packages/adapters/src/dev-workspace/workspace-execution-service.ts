@@ -125,7 +125,7 @@ async function commitCandidateEdit(
 
 async function settleFailedEditAndRestoreDisk(
   prisma: PrismaClient,
-  writer: TaskWriter,
+  lease: HeldLease,
   input: {
     taskId: string;
     operationKey: string;
@@ -137,12 +137,11 @@ async function settleFailedEditAndRestoreDisk(
     failure: unknown;
   },
 ): Promise<{ interrupted: boolean }> {
-  const { lease } = writer;
   if (lease.signal.aborted) return { interrupted: false };
   const { rollback } = input;
   if (rollback) {
     try {
-      await changeTaskFiles(prisma, writer, () => restoreFileRollbackState(rollback));
+      await changeTaskFiles(prisma, { lease }, () => restoreFileRollbackState(rollback));
     } catch {
       // Fall through so the post-error snapshot detects remaining drift and marks interrupted.
     }
@@ -584,7 +583,7 @@ export async function applyApprovedTaskEdit(
         snapshot,
       });
     } catch (error) {
-      const { interrupted } = await settleFailedEditAndRestoreDisk(deps.prisma, writer, {
+      const { interrupted } = await settleFailedEditAndRestoreDisk(deps.prisma, lease, {
         taskId: task.id,
         operationKey: input.operationKey,
         worktreePath,
