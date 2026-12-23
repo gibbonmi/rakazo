@@ -15,7 +15,6 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  applyWorkspaceFileEdit,
   captureWorkspaceSnapshot,
   cleanBaseTreeDigest,
   ensureTaskWorktree,
@@ -28,7 +27,11 @@ import {
   searchWorkspaceFiles,
   verifyLineFeedbackAnchor,
 } from "./workspace-git.js";
-import { commitFixture, withLostOutput } from "./workspace-git.test-support.js";
+import {
+  applyWorkspaceFileEdit,
+  commitFixture,
+  withLostOutput,
+} from "./workspace-git.test-support.js";
 import {
   BUILTIN_PATCH_WHITESPACE_CHECK,
   BUILTIN_PATCH_WHITESPACE_CHECK_NAME,
@@ -412,7 +415,7 @@ describe("dev-workspace security and real git operations", () => {
       "diff --git a/src/nested/temp.mjs b/src/nested/temp.mjs",
     );
 
-    restoreFileRollbackState(editCreated.rollback);
+    restoreFileRollbackState(editCreated);
     expect(existsSync(path.join(worktreePath, "src/nested/temp.mjs"))).toBe(false);
     expect(existsSync(path.join(worktreePath, "src/nested"))).toBe(false);
 
@@ -423,7 +426,7 @@ describe("dev-workspace security and real git operations", () => {
       writeScope: ["src/"],
       content: "export const broken = true;\n",
     });
-    restoreFileRollbackState(editModified.rollback);
+    restoreFileRollbackState(editModified);
     expect(readFileSync(path.join(worktreePath, "src/format.mjs"), "utf8")).toBe(originalFormat);
 
     await removeTaskWorktree(repoPath, worktreePath);

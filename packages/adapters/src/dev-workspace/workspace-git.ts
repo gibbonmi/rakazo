@@ -571,18 +571,14 @@ export function restoreFileRollbackState(rollback: FileRollbackState): void {
   }
 }
 
-export async function applyWorkspaceFileEdit(input: {
+export async function prepareWorkspaceFileEdit(input: {
   worktreePath: string;
   relativePath: string;
   writeScope: readonly string[];
   content?: string;
   deleteFile?: boolean;
   extraSecrets?: readonly string[];
-}): Promise<{
-  normalizedPath: string;
-  action: "written" | "deleted";
-  rollback: FileRollbackState;
-}> {
+}): Promise<() => FileRollbackState> {
   const normalizedPath = normalizeRepoRelativePath(input.relativePath);
   assertPathInWriteScope(normalizedPath, input.writeScope);
   const { absolutePath } = resolveContainedPath(input.worktreePath, normalizedPath, {
@@ -591,23 +587,28 @@ export async function applyWorkspaceFileEdit(input: {
   await assertPathNotGitIgnored(input.worktreePath, normalizedPath);
 
   if (input.deleteFile) {
-    const rollback = captureFileRollbackState(input.worktreePath, absolutePath);
-    unlinkSync(absolutePath);
-    return { normalizedPath, action: "deleted", rollback };
+    return () => {
+      const rollback = captureFileRollbackState(input.worktreePath, absolutePath);
+      unlinkSync(absolutePath);
+      return rollback;
+    };
   }
-  if (typeof input.content !== "string") {
+  const { content } = input;
+  if (typeof content !== "string") {
     throw new ClientError("BAD_REQUEST", "File content is required when writing a file.");
   }
-  assertNoCredentialsInText(input.content, input.extraSecrets);
-  const rollback = captureFileRollbackState(input.worktreePath, absolutePath);
-  try {
-    mkdirSync(path.dirname(absolutePath), { recursive: true });
-    writeRegularFileBytesNoFollow(absolutePath, input.content, rollback.originalMode ?? 0o644);
-  } catch (error) {
-    restoreFileRollbackState(rollback);
-    throw error;
-  }
-  return { normalizedPath, action: "written", rollback };
+  assertNoCredentialsInText(content, input.extraSecrets);
+  return () => {
+    const rollback = captureFileRollbackState(input.worktreePath, absolutePath);
+    try {
+      mkdirSync(path.dirname(absolutePath), { recursive: true });
+      writeRegularFileBytesNoFollow(absolutePath, content, rollback.originalMode ?? 0o644);
+    } catch (error) {
+      restoreFileRollbackState(rollback);
+      throw error;
+    }
+    return rollback;
+  };
 }
 
 /** Git writes a path holding `"`, `\` or a control character as a C string, even with quotePath off. */

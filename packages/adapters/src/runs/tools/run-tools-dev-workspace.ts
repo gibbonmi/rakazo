@@ -107,6 +107,10 @@ function actorFromRun(ctx: RunContext) {
   return { spaceId: ctx.run.spaceId, userId: ctx.run.userId };
 }
 
+function editingRun(ctx: RunContext) {
+  return { id: ctx.runId, lease: { owner: ctx.workerId, fence: ctx.fence } };
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Workspace operation failed.";
 }
@@ -300,6 +304,7 @@ export const devWorkspaceTools: ToolHandlers = {
         content: parsed.data.content,
         summary: parsed.data.summary,
         extraSecrets: ctx.secrets,
+        run: editingRun(ctx),
       });
       return call.finish({
         ok: true,
@@ -335,6 +340,7 @@ export const devWorkspaceTools: ToolHandlers = {
         deleteFile: true,
         summary: parsed.data.summary,
         extraSecrets: ctx.secrets,
+        run: editingRun(ctx),
       });
       return call.finish({
         ok: true,

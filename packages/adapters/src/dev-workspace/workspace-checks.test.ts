@@ -13,12 +13,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runBuiltinPatchWhitespaceCheck, runNamedProjectCheck } from "./workspace-checks.js";
 import {
-  applyWorkspaceFileEdit,
   captureWorkspaceSnapshot,
   ensureTaskWorktree,
   removeTaskWorktree,
 } from "./workspace-git.js";
-import { commitFixture } from "./workspace-git.test-support.js";
+import { applyWorkspaceFileEdit, commitFixture } from "./workspace-git.test-support.js";
 import {
   BUILTIN_PATCH_WHITESPACE_CHECK,
   detectAuthorizedChecksAtCommit,
