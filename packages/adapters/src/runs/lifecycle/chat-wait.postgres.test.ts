@@ -490,6 +490,18 @@ describePostgres("queued turns share a chat one at a time (PostgreSQL)", () => {
     expect(await claimRun(deps, answered, "worker-2")).toBeDefined();
   });
 
+  it("starts a task's helper result from a dead worker, then the answered run that waits for it", async () => {
+    const { id: threadId } = await taskChat();
+    const { answered, helperResult } = await answerBehindDeadWorker(threadId);
+
+    expect(await claimRun(deps, answered, "worker-2")).toBeUndefined();
+    expect(await claimRun(deps, helperResult, "worker-3")).toBeDefined();
+    expect(await claimRun(deps, answered, "worker-2")).toBeUndefined();
+
+    await system.run.update({ where: { id: helperResult.id }, data: { status: "completed" } });
+    expect(await claimRun(deps, answered, "worker-2")).toBeDefined();
+  });
+
   it("starts one of a task's answered run and a reaction's run when both are claimed at once", async () => {
     const { id: threadId } = await taskChat();
     const answered = await createRun({
