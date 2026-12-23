@@ -537,52 +537,50 @@ export async function claimRun(
   // off. Lock in Space, thread, run order.
   const waitsForChat = isWaitingForFirstChatTurn(run);
   const leaseRun = () =>
-    deps.prisma.$transaction(
-      async (tx) => {
-        if (!(await spaceTakesWork(tx, run.spaceId))) return { count: 0 };
-        // A human follow-up is created under the thread lock. Take it before checking the queue
-        // so the run sees the committed follow-up, or its own claim is seen by follow-up creation.
-        if (waitsForChat) {
-          await tx.$queryRaw`SELECT id FROM threads WHERE id = ${run.threadId} FOR NO KEY UPDATE`;
-        }
-        const now = new Date();
-        const claimed = await tx.run.updateMany({
-          where: {
-            id: run.id,
-            ...continueRunClaimFence(run),
-            ...(waitsForChat ? { AND: [claimWaitsForChat(run, now)] } : {}),
-            OR: [
-              { status: "queued", OR: [{ wakeAt: null }, { wakeAt: { lte: now } }] },
-              // Human waits only resume on an explicit wake (answer or due retry), never a stale continue.
-              { status: { in: ["waiting_input", "waiting_takeover"] }, wakeAt: { lte: now } },
-              {
-                status: { in: ["leased", "running"] },
-                leaseExpiresAt: { lte: now },
-              },
-            ],
-          },
-          data: {
-            status: "leased",
-            leaseOwner: workerId,
-            leaseFence: fence,
-            leaseExpiresAt: new Date(Date.now() + 5 * 60_000),
-            error: null,
-            checkpoint: null,
-            wakeAt: null,
-          },
+    deps.prisma.$transaction(async (tx) => {
+      if (!(await spaceTakesWork(tx, run.spaceId))) return { count: 0 };
+      // A human follow-up is created under the thread lock. Take it before checking the queue
+      // so the run sees the committed follow-up, or its own claim is seen by follow-up creation.
+      await tx.$queryRaw`
+        SELECT id FROM threads
+        WHERE id = ${run.threadId} AND (${waitsForChat} OR "devTaskBotId" IS NOT NULL)
+        FOR NO KEY UPDATE`;
+      const now = new Date();
+      const claimed = await tx.run.updateMany({
+        where: {
+          id: run.id,
+          ...continueRunClaimFence(run),
+          AND: [claimWaitsForChat(run, now)],
+          OR: [
+            { status: "queued", OR: [{ wakeAt: null }, { wakeAt: { lte: now } }] },
+            // Human waits only resume on an explicit wake (answer or due retry), never a stale continue.
+            { status: { in: ["waiting_input", "waiting_takeover"] }, wakeAt: { lte: now } },
+            {
+              status: { in: ["leased", "running"] },
+              leaseExpiresAt: { lte: now },
+            },
+          ],
+        },
+        data: {
+          status: "leased",
+          leaseOwner: workerId,
+          leaseFence: fence,
+          leaseExpiresAt: new Date(Date.now() + 5 * 60_000),
+          error: null,
+          checkpoint: null,
+          wakeAt: null,
+        },
+      });
+      // A crashed worker never reaches finishRunAttempt. Retire only attempts
+      // fenced out by this successful takeover, in the same transaction.
+      if (claimed.count === 1 && (run.status === "running" || run.status === "leased")) {
+        await tx.attempt.updateMany({
+          where: { runId: run.id, fence: { lt: fence }, status: "running" },
+          data: { status: "interrupted", finishedAt: now },
         });
-        // A crashed worker never reaches finishRunAttempt. Retire only attempts
-        // fenced out by this successful takeover, in the same transaction.
-        if (claimed.count === 1 && (run.status === "running" || run.status === "leased")) {
-          await tx.attempt.updateMany({
-            where: { runId: run.id, fence: { lt: fence }, status: "running" },
-            data: { status: "interrupted", finishedAt: now },
-          });
-        }
-        return claimed;
-      },
-      waitsForChat ? THREAD_LOCK_TRANSACTION_OPTIONS : undefined,
-    );
+      }
+      return claimed;
+    }, THREAD_LOCK_TRANSACTION_OPTIONS);
   const leased = await withTransactionRetry(leaseRun);
   if (leased.count !== 1) return undefined;
 
