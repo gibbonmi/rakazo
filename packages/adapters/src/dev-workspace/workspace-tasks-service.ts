@@ -6,6 +6,7 @@ import type {
   DevTaskSummary,
   DevWorkspaceReconciliation,
   TaskPreference,
+  ThinkingLevel,
 } from "@rakazo/contracts";
 import {
   DevCheckStatusSchema,
@@ -60,6 +61,8 @@ import {
   withTaskWriterLease,
   workspaceRequestId,
 } from "./workspace-service-shared.js";
+import type { TaskModelDeps } from "./workspace-task-model.js";
+import { assertTaskModelOffered } from "./workspace-task-model.js";
 import {
   everyNamedCheckPassed,
   isUnfinishedCheck,
@@ -564,7 +567,7 @@ export async function getDevTaskDetail(
 }
 
 export async function createDevTask(
-  deps: DevWorkspaceDeps,
+  deps: TaskModelDeps,
   actor: WorkspaceActor,
   input: {
     projectId: string;
@@ -574,7 +577,7 @@ export async function createDevTask(
     baseRef?: string;
     modelProvider?: string | null;
     modelId?: string | null;
-    thinkingLevel?: string | null;
+    thinkingLevel?: ThinkingLevel | null;
     taskPreferences?: TaskPreference[];
   },
 ): Promise<DevTaskDetail> {
@@ -594,7 +597,7 @@ export async function createDevTask(
   if (!botAccessible) throw new IsolationError();
   const bot = await deps.prisma.bot.findFirst({
     where: { id: input.botId, spaceId: actor.spaceId, archivedAt: null },
-    select: { id: true },
+    select: { id: true, modelProvider: true, modelId: true, thinkingLevel: true },
   });
   if (!bot) throw new IsolationError();
 
@@ -606,6 +609,7 @@ export async function createDevTask(
     });
     if (previous) return getDevTaskDetail(deps, actor, previous.id);
   }
+  await assertTaskModelOffered(deps, actor, bot, input);
   const explicitBaseRef = input.baseRef?.trim();
   const baseRef = explicitBaseRef || project.defaultBaseRef;
   const baseCommit = explicitBaseRef
@@ -659,14 +663,14 @@ export async function createDevTask(
 }
 
 export async function updateDevTask(
-  deps: DevWorkspaceDeps,
+  deps: TaskModelDeps,
   actor: WorkspaceActor,
   input: {
     taskId: string;
     title?: string;
     modelProvider?: string | null;
     modelId?: string | null;
-    thinkingLevel?: string | null;
+    thinkingLevel?: ThinkingLevel | null;
     taskPreferences?: TaskPreference[];
   },
 ): Promise<DevTaskDetail> {
@@ -679,13 +683,17 @@ export async function updateDevTask(
   ) {
     throw new ClientError("BAD_REQUEST", "Provide both modelProvider and modelId, or clear both.");
   }
+  const { modelProvider = task.modelProvider, modelId = task.modelId } = input;
+  const modelChanged = modelProvider !== task.modelProvider || modelId !== task.modelId;
+  const { thinkingLevel = modelChanged ? null : undefined } = input;
+  await assertTaskModelOffered(deps, actor, task.bot, { ...input, thinkingLevel }, task);
   await deps.prisma.devTask.update({
     where: { id: task.id },
     data: {
       ...(input.title ? { title: input.title.trim() } : {}),
       ...(input.modelProvider !== undefined ? { modelProvider: input.modelProvider } : {}),
       ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
-      ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+      ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
       ...(input.taskPreferences !== undefined ? { taskPreferences: input.taskPreferences } : {}),
       version: { increment: 1 },
     },

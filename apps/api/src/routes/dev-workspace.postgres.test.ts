@@ -424,6 +424,84 @@ describePostgres(
       expect((await client.threads.get({ devTaskId: another.id })).messages).toHaveLength(1);
     });
 
+    it("refuses a model or effort a task cannot run, and keeps a saved one that stops being offered", async () => {
+      const { ownerActor, bot } = await seedSpaceAndBot();
+      const botChoice = {
+        modelProvider: "openai",
+        modelId: "gpt-5.4",
+        thinkingLevel: "max" as const,
+      };
+      await system.bot.update({ where: { id: bot.id }, data: botChoice });
+      const client = makeClient(ownerActor);
+      const { tasks } = client.devWorkspace;
+      const [repo] = (await client.devWorkspace.capabilities()).authorizedRepositories;
+      const project = await client.devWorkspace.projects.create({
+        name: "Model example",
+        repositoryKey: repo!.repositoryKey,
+      });
+      const start = { projectId: project.id, botId: bot.id, title: "Pick a model" };
+      const refusal = { code: "BAD_REQUEST" };
+
+      const unoffered = { modelProvider: "openai", modelId: "gpt-not-offered" };
+      const unconnected = { modelProvider: "anthropic", modelId: "claude-opus-4-8" };
+      const unsupportedEffort = {
+        modelProvider: "openai",
+        modelId: "gpt-5.1",
+        thinkingLevel: "xhigh" as const,
+      };
+      for (const choice of [unoffered, unconnected, unsupportedEffort]) {
+        await expect(tasks.create({ ...start, ...choice })).rejects.toMatchObject(refusal);
+      }
+      expect(await tasks.list({ projectId: project.id })).toEqual([]);
+      expect(await tasks.create({ ...start, ...botChoice })).toMatchObject(botChoice);
+
+      const offered = {
+        modelProvider: "openai",
+        modelId: "gpt-5.4",
+        thinkingLevel: "xhigh" as const,
+      };
+      const request = { ...start, ...offered, clientNonce: randomUUID() };
+      const task = await tasks.create(request);
+      expect(task).toMatchObject(offered);
+      const onlyUnsupportedEffort = { thinkingLevel: "minimal" as const };
+      for (const choice of [unoffered, unconnected, unsupportedEffort, onlyUnsupportedEffort]) {
+        await expect(tasks.update({ taskId: task.id, ...choice })).rejects.toMatchObject(refusal);
+      }
+      expect(await tasks.get({ taskId: task.id })).toMatchObject(offered);
+      const withoutEffort = { modelProvider: "openai", modelId: "gpt-5.1" };
+      expect(await tasks.update({ taskId: task.id, ...withoutEffort })).toMatchObject({
+        ...withoutEffort,
+        thinkingLevel: null,
+      });
+      await tasks.update({ taskId: task.id, ...offered });
+
+      await system.userModelCredential.deleteMany({ where: { userId: ownerActor.userId } });
+      const saved = {
+        ...offered,
+        effectiveModel: { provider: "openai", modelId: "gpt-5.4", source: "task_override" },
+      };
+      expect(await tasks.get({ taskId: task.id })).toMatchObject(saved);
+      expect(await tasks.create(request)).toMatchObject({ ...saved, id: task.id });
+      expect(await tasks.update({ taskId: task.id, title: "Renamed", ...offered })).toMatchObject({
+        ...saved,
+        title: "Renamed",
+      });
+      await expect(
+        tasks.update({ taskId: task.id, ...offered, modelId: "gpt-5.5" }),
+      ).rejects.toMatchObject(refusal);
+      const followsBot = { modelProvider: null, modelId: null, thinkingLevel: null };
+      expect(await tasks.update({ taskId: task.id, ...followsBot })).toMatchObject(followsBot);
+
+      const locked = { modelProvider: "openai", modelId: "gpt-5.1" };
+      await system.spacePolicy.update({ where: { spaceId: ownerActor.spaceId }, data: locked });
+      expect(await tasks.create({ ...start, ...unconnected, thinkingLevel: "max" })).toMatchObject({
+        effectiveModel: { modelId: "gpt-5.1", source: "space_policy" },
+      });
+      await expect(
+        tasks.create({ ...start, ...locked, thinkingLevel: "xhigh" }),
+      ).rejects.toMatchObject(refusal);
+    });
+
     async function seedTaskList(overrides: Parameters<typeof makeClient>[1] = {}) {
       const seeded = await seedSpaceAndBot();
       const { ownerActor } = seeded;
@@ -2290,7 +2368,7 @@ describePostgres(
         botId: bot.id,
         title: "Add petabyte formatting",
         modelProvider: "openai",
-        modelId: "gpt-task-a-override",
+        modelId: "gpt-5.5",
         initialPrompt: "Task A secret marker: MARKER_ALPHA_91",
       });
       const taskB = await ownerClient.devWorkspace.tasks.create({
@@ -2315,7 +2393,7 @@ describePostgres(
       expect(taskB.threadId).not.toBe(directThread.id);
       expect(taskA.effectiveModel).toEqual({
         provider: "openai",
-        modelId: "gpt-task-a-override",
+        modelId: "gpt-5.5",
         source: "task_override",
       });
       expect(taskB.effectiveModel).toEqual({
@@ -2438,7 +2516,7 @@ describePostgres(
         }),
       );
       expect(taskARun.modelPinned).toBe(true);
-      expect(taskARun.modelId).toBe("gpt-task-a-override");
+      expect(taskARun.modelId).toBe("gpt-5.5");
 
       const executor = createRunExecutor({
         prisma: db.prisma,
@@ -2465,7 +2543,7 @@ describePostgres(
       );
       expect(afterRunA.error).toBeNull();
       expect(capturedRequests).toHaveLength(1);
-      expect(capturedRequests[0]!.model.id).toBe("gpt-task-a-override");
+      expect(capturedRequests[0]!.model.id).toBe("gpt-5.5");
       const reqA = capturedRequests[0]!;
       expect(reqA.prompt).toContain("MARKER_ALPHA_91");
       expect(reqA.prompt).toContain("Always run unit checks before exporting a patch.");
@@ -2580,7 +2658,7 @@ describePostgres(
         });
         return { helperOffered, helperWriteResult, returnRun, resolvedHelperModel };
       });
-      expect(helperOutcome.resolvedHelperModel).toBe("gpt-task-a-override");
+      expect(helperOutcome.resolvedHelperModel).toBe("gpt-5.5");
       expect(helperOutcome.helperOffered).toContain("workspace_read_file");
       expect(helperOutcome.helperOffered).not.toContain("workspace_write_file");
       expect(JSON.stringify(helperOutcome.helperWriteResult)).toContain("read-only");

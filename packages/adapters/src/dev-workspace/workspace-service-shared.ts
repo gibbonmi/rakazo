@@ -481,6 +481,7 @@ export async function assertAuthorizedDevTask(
           archivedAt: true,
           modelProvider: true,
           modelId: true,
+          thinkingLevel: true,
         },
       },
     },

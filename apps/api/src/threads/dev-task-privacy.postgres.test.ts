@@ -606,7 +606,7 @@ describePostgres(
         botId: bot.id,
         title: "Add triple helper",
         modelProvider: "openai",
-        modelId: "gpt-task-pin",
+        modelId: "gpt-5.5",
       });
 
       const publishChatAlert = vi.fn(async () => undefined);
@@ -812,7 +812,7 @@ describePostgres(
       });
       expect(wakeRun.modelPinned).toBe(true);
       expect(wakeRun.modelProvider).toBe("openai");
-      expect(wakeRun.modelId).toBe("gpt-task-pin");
+      expect(wakeRun.modelId).toBe("gpt-5.5");
       // Cancel wake run so our next explicit user turn starts cleanly.
       await system.run.update({ where: { id: wakeRun.id }, data: { status: "cancelled" } });
 
@@ -927,7 +927,7 @@ describePostgres(
         botId: bot.id,
         title: "Teammate Task",
         modelProvider: "openai",
-        modelId: "gpt-task-pin",
+        modelId: "gpt-5.5",
       });
 
       // followUp pins the task model override.
@@ -941,7 +941,7 @@ describePostgres(
       });
       expect(followUpRun.modelPinned).toBe(true);
       expect(followUpRun.modelProvider).toBe("openai");
-      expect(followUpRun.modelId).toBe("gpt-task-pin");
+      expect(followUpRun.modelId).toBe("gpt-5.5");
 
       // Grant an approved plan so we can verify revocation invalidates pending grants at execution.
       const plan = await teammateClient.devWorkspace.plans.save({

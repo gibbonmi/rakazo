@@ -27,13 +27,14 @@ import {
   workspaceRootsForSpace,
   workspaceStateDir,
 } from "@rakazo/adapters";
+import type { Actor } from "@rakazo/contracts";
 import { sendAsUser } from "../threads/thread-send.js";
 import type { RouterContext } from "./context.js";
 
 export function devWorkspaceRoutes(ctx: RouterContext) {
-  const { deps, projectsEnabled, codexCatalog } = ctx;
+  const { deps, projectsEnabled, codexCatalog, botModelValidation } = ctx;
 
-  const workspaceDeps = (actor: { spaceId: string }) => ({
+  const workspaceDeps = (actor: Actor) => ({
     prisma: deps.prisma,
     events: deps.events,
     jobs: deps.jobs,
@@ -49,6 +50,7 @@ export function devWorkspaceRoutes(ctx: RouterContext) {
     deploymentModel: deps.env.deploymentModelConfigured
       ? { provider: deps.env.defaultProvider, model: deps.env.defaultModel }
       : null,
+    modelChange: botModelValidation(actor),
   });
 
   return {
