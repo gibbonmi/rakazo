@@ -192,7 +192,6 @@ export async function saveDevPlanRevision(
         ? await tx.devPlanRevision.findUnique({ where: { id: requestId } })
         : null;
       if (alreadySaved?.version === latest.activePlanVersion) return alreadySaved;
-      // Only the plan form says what it saw. Start over and a bot's save don't.
       const approval =
         input.expectedPlanApproved === undefined
           ? null

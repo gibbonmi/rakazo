@@ -48,9 +48,7 @@ const ask = (method, params) =>
     send({ id, method, params });
   });
 
-const rpc = (method, params) => ({ jsonrpc: "2.0", id: nextId++, method, params });
-
-async function post(server, body) {
+async function mcp(server, method, params) {
   const headers = {
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
@@ -59,12 +57,10 @@ async function post(server, body) {
   const response = await fetch(server.url, {
     method: "POST",
     headers,
-    body: JSON.stringify(body),
+    body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }),
   });
-  return response.json();
+  return (await response.json()).result;
 }
-
-const mcp = async (server, method, params) => (await post(server, rpc(method, params))).result;
 
 async function callTool(sessionId, name, args) {
   const server = servers.get(sessionId);
@@ -179,10 +175,11 @@ async function prompt(params) {
     return { stopReason: "end_turn" };
   }
   if (text.includes("together")) {
-    const weather = (city) => rpc("tools/call", { name: "get_weather", arguments: { city } });
     const server = servers.get(sessionId);
-    await Promise.all([post(server, weather("Paris")), post(server, weather("Rome"))]);
-    for (const city of ["Oslo", "Lima", "Cairo"]) await post(server, weather(city));
+    const weather = (city) =>
+      mcp(server, "tools/call", { name: "get_weather", arguments: { city } });
+    await Promise.all([weather("Paris"), weather("Rome")]);
+    for (const city of ["Oslo", "Lima", "Cairo"]) await weather(city);
     return { stopReason: "end_turn" };
   }
   // Rakazo's continuation after an approval: call the approved request as listed, as a model would.

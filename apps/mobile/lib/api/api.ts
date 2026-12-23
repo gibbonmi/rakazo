@@ -313,10 +313,6 @@ async function withMobileResponse<T>(
   }
 }
 const PENDING_SIGN_OUT_KEY = "rakazo.pending_sign_out";
-/**
- * A session expires at most 30 days after its last use, and the signed-out session is not used
- * again; one more day covers a phone clock that runs ahead.
- */
 const PENDING_SIGN_OUT_MAX_AGE_MS = 31 * 24 * 60 * 60 * 1000;
 /** Answered-request retries wait at least this long, so a dead old server is not retried per request. */
 const PENDING_SIGN_OUT_FLUSH_SPACING_MS = 60_000;

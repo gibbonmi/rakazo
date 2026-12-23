@@ -48,7 +48,6 @@ type PendingAcceptanceKey = {
   errorRevision: number | null;
 };
 
-/** Go-aheads whose send failed: the error each left, and the newest message its sender had seen. */
 const failedGoAheads = new Map<string, { errorRevision: number; seenSeq: number | null }>();
 const pendingAcceptanceKeys = new Map<string, PendingAcceptanceKey>();
 
@@ -170,8 +169,6 @@ export function useApprovePlan(task: DevTaskDetail, thread: TaskThread, phase: T
   const { snapshot } = thread;
   const refusal = useRefusal(task.id);
 
-  // A lost reply leaves an error for a go-ahead that arrived. Clear only that error: the same
-  // notice also holds typed messages and approvals that were refused.
   useEffect(() => {
     const failed = failedGoAheads.get(task.id);
     if (!refusal || !failed) return;
@@ -238,7 +235,6 @@ export function useApprovePlan(task: DevTaskDetail, thread: TaskThread, phase: T
       writeScope: plan.writeScope,
       namedChecks: plan.namedChecks.filter((name) => configured.has(name)),
     };
-    // -1 is an empty chat; null is a chat that has not loaded.
     const seenSeq = snapshot && (newestSeq(snapshot.messages) ?? -1);
     return { clicked: task, resave, decision, seenSeq };
   }
@@ -249,7 +245,6 @@ export function useApprovePlan(task: DevTaskDetail, thread: TaskThread, phase: T
   };
 }
 
-/** Call it when the form opens: the task keeps refreshing behind the person's words. */
 export function useSavePlan(task: DevTaskDetail, onSaved: () => void) {
   const { t } = useLingui();
   const queries = useSpaceQueries();
@@ -275,7 +270,6 @@ export function useSavePlan(task: DevTaskDetail, onSaved: () => void) {
       const planMoved =
         planNow.expectedPlanVersion !== planSeen.expectedPlanVersion ||
         planNow.expectedPlanApproved !== planSeen.expectedPlanApproved;
-      // Only a plan that is shown with its refusal counts as seen.
       if (errorCode(error) !== DEV_PLAN_CHANGED || !planMoved) {
         setShownRefusal(null);
         toast.error(reason);
@@ -428,7 +422,6 @@ export function useRecover(task: DevTaskDetail) {
 
   function submission(action: DevRecoveryAction) {
     const slot = `${task.id}:${task.version}:${task.workspaceGeneration}:${action}`;
-    // Every tab sends one key per worktree, so a tab that is behind cannot reset the next one.
     const operationKey =
       action === "reset_to_base"
         ? `recover:${action}:g${task.workspaceGeneration}`

@@ -292,7 +292,6 @@ it("stops polling once the link code expires, keeping typed Linq credentials", a
   await act(async () => vi.advanceTimersByTimeAsync(20_000));
   expect(container.querySelector('[data-testid="messaging-link-code"]')).toBeNull();
   expect(secretInputs().map((input) => input.value)).toEqual(typed);
-  // A second URL would replace the one already pasted into Linq.
   expect(messaging.personal.prepare).toHaveBeenCalledTimes(1);
   const calls = messaging.status.mock.calls.length;
 
@@ -448,7 +447,6 @@ it("lists every kind of chat app as a row with the same Connect action", async (
   messaging.personal.list.mockResolvedValueOnce({ available: true, connections: [] });
   await renderOverlay();
   for (const app of ["Slack", "Telegram", "Microsoft Teams"]) rowButton(app, "Connect");
-  // Offered by the server and by a personal Linq account at once, so the names must differ.
   for (const app of ["iMessage", "WhatsApp"]) {
     expect(rowButton(app, "Connect").getAttribute("aria-label")).toBe(`Connect ${app}`);
     expect(rowButton(app, "Connect", "Linq").getAttribute("aria-label")).toMatch(

@@ -206,7 +206,6 @@ export async function updateDevProject(
   return mapProject(updated);
 }
 
-/** The saved name of a skill this person's bots can load, found the way their tool finds it. */
 async function readableSkillName(
   deps: DevWorkspaceDeps,
   actor: WorkspaceActor,

@@ -264,7 +264,6 @@ export async function runDevTaskCheck(
     const checkRow = await deps.prisma.$transaction(async (tx) => {
       await assertLeaseHeld(tx, lease);
       await claimGrant(tx);
-      // The files just matched, so any drift is over, and this run replaces the earlier verdict.
       await tx.devTask.updateMany({
         where: { id: task.id, status: { in: ["verified", "drifted"] } },
         data: { status: "review", interruptionReason: null, version: { increment: 1 } },

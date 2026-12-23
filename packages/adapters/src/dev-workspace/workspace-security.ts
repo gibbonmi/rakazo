@@ -641,7 +641,6 @@ export async function resolveSavedProjectCheckAtCommit(
   return trustedCheck!;
 }
 
-/** Access was neither confirmed nor refused, so the caller fails without withdrawing an approval. */
 export class RepositoryInspectionTimeoutError extends ClientError {
   constructor(repositoryKey: string) {
     super(
@@ -676,7 +675,6 @@ async function inspectGitRepository(
     const { stdout: headCommitRaw } = await headLookup;
     // If Node stalls past the timeout, it drops output it has not read, even when Git exited 0.
     // `killed` stays false if Node had already collected that exit, so check the stream too.
-    // A reply read to its end is judged below, so an empty or invalid one is still a refusal.
     if (headLookup.child.killed || headLookup.child.stdout?.readableAborted) {
       signal?.throwIfAborted();
       return "timed-out";
@@ -791,7 +789,6 @@ export async function resolveAuthorizedRepository(
   const checkout = listWorkspaceCheckouts(roots).find(
     (candidate) => candidate.repositoryKey === trimmedKey,
   );
-  // Compare paths before asking Git, so a timeout cannot hide that the key names another checkout.
   if (checkout && options.savedPath !== undefined && checkout.canonicalPath !== options.savedPath) {
     throw new ClientError(
       "FORBIDDEN",

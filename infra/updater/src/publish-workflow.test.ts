@@ -168,7 +168,7 @@ describe("server image publish workflow", () => {
       // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
       expect(concurrency["cancel-in-progress"]).toBe("${{ github.event_name == 'pull_request' }}");
     }
-    expect(ci.concurrency.group).toContain("github.run_attempt == '1' && github.ref_name");
+    expect(ci.concurrency.group).toContain("github.run_attempt == '1' && 'main'");
     expect(ci.concurrency).not.toHaveProperty("queue");
     expect(ci.jobs).not.toHaveProperty("publish-server-image");
     for (const job of [

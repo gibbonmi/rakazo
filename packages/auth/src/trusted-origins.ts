@@ -1,18 +1,11 @@
 import { EXACT_SIGN_IN_CALLBACK_URL } from "@rakazo/contracts";
 
 interface TrustedOriginsInput {
-  /** Trusted along with their localhost↔127.0.0.1 twins. */
   origins: string[];
-  /** Trusted exactly as given. */
   extraOrigins?: string[];
-  /**
-   * For matching a request's Origin header: also trust each origin's normalized form and its
-   * [::1] twin, and leave out empty values and the app scheme, which that check accepts first.
-   */
   requestOrigins?: boolean;
 }
 
-/** The one trusted-origin list, for Better Auth and the API's request origin check. */
 export function buildTrustedOrigins({
   origins,
   extraOrigins = [],
@@ -50,7 +43,6 @@ function isLoopbackHost(host: string): boolean {
   return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
 }
 
-/** Same-scheme/port localhost and 127.0.0.1 variants when `origin` is loopback. */
 function loopbackTwinOrigins(origin: string): string[] {
   try {
     const url = new URL(origin);

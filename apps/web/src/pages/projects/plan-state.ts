@@ -46,7 +46,6 @@ export function hasActiveGrant(
   );
 }
 
-/** The plan as the person sees it now, which is all a save may replace. */
 export function planAsSeen(task: DevTaskDetail) {
   const plan = latestPlanRevision(task);
   return {

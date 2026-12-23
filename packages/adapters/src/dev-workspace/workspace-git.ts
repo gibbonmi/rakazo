@@ -162,7 +162,6 @@ export async function execGit(
     extraEnv?: Record<string, string>;
     literalPathspecs?: boolean;
     signal?: AbortSignal;
-    /** Set when the output is the answer. A write that exited 0 is done even if output was lost. */
     requireCompleteOutput?: boolean;
   } = {},
 ): Promise<{ stdout: string; stderr: string }> {
@@ -603,12 +602,12 @@ function unquoteGitPath(written: string): string {
   });
 }
 
-/** A rename or copy has a line for each path. Any other header holds one path twice: `a/x b/x`. */
+/** A rename has a line for each path. Any other header holds one path twice: `a/x b/x`. */
 function patchSectionPaths(lines: readonly string[]): { oldPath: string; newPath: string } | null {
   const textAfter = (label: string) =>
     lines.find((line) => line.startsWith(label))?.slice(label.length);
-  const from = textAfter("rename from ") ?? textAfter("copy from ");
-  const to = textAfter("rename to ") ?? textAfter("copy to ");
+  const from = textAfter("rename from ");
+  const to = textAfter("rename to ");
   if (from && to) return { oldPath: unquoteGitPath(from), newPath: unquoteGitPath(to) };
 
   const header = (lines[0] ?? "").slice("diff --git ".length);
@@ -653,7 +652,6 @@ function parseUnifiedPatchFiles(patchText: string): DevCandidateFile[] {
   return files;
 }
 
-/** Whether a saved review shows the whole change, with each file under its real name. */
 export function reviewShowsWholePatch(
   changedFiles: readonly DevCandidateFile[],
   patchText: string,
@@ -881,7 +879,6 @@ export function cleanBaseTreeDigest(baseCommit: string): string {
   return createHash("sha256").update(`base:${baseCommit}\n`).digest("hex");
 }
 
-/** The digest covers neither file modes nor submodule commits. Older candidates have no tree ID. */
 export function matchesRecordedTree(
   current: { treeDigest: string; treeId: string },
   recorded: { treeDigest: string; treeId: string | null },

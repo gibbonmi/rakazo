@@ -248,8 +248,6 @@ async function runAcpTurn(
   const seesImages = agentCliModelSeesImages(descriptor, request.model.id);
   try {
     const responses = responseCounter();
-    // For the loop guard only. The limit on calls per turn keeps `host.modelResponses`, which goes
-    // up only once the agent writes text, so time never ends a turn early.
     const pushNumbered = (event: AgentRuntimeEvent) =>
       push(event.type === "tool" ? { ...event, response: responses.current } : event);
     const host = toolHost(request, context, signal, pushNumbered, cancelTurn, toolBudget);
@@ -273,8 +271,6 @@ async function runAcpTurn(
     // or pause the turn.
     let toolsDone: Promise<unknown> = Promise.resolve();
     const callTool = (name: string, args: Record<string, unknown>): Promise<CallToolResult> => {
-      // Said as the call arrives, not as it runs: the model wrote it without the results of the
-      // calls still ahead of it.
       request.onToolResultsRead?.();
       if (toolsRunning === 0) responses.callAfterAnswer(quietSince);
       const call = toolsDone.then(() => runTool(name, args));

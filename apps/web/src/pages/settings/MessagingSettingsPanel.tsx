@@ -339,7 +339,6 @@ export function MessagingSettingsPanel() {
   const personalLinqProviders = personalLinqAvailable
     ? PERSONAL_LINQ_PROVIDERS.filter((provider) => !linkProviders.includes(provider))
     : [];
-  // Also part of the button's name: the server can offer the same app in a row of its own.
   const ownLinqAccount = t`Bring your own Linq account`;
   const hasChatApps =
     showSlack ||

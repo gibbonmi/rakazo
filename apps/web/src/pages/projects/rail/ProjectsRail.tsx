@@ -118,7 +118,6 @@ function SetupCard({ line }: { line: Exclude<SetupLine, { kind: "eligibility" }>
   );
 }
 
-/** An answer is worth reading but asks nothing, so it stays out of "Needs you". */
 type RailGroup = RowTurn | "answered";
 
 function TaskList({

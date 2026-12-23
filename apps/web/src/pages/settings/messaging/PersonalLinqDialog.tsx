@@ -74,7 +74,6 @@ export function PersonalLinqDialog({
     failed: t`Couldn't save Linq connection`,
   });
 
-  // Keyed on the connection, so a later render with a new `bots` list keeps what was typed.
   useEffect(() => {
     setApiKey("");
     setSigningSecret("");
