@@ -422,6 +422,70 @@ describePostgres(
       expect((await client.threads.get({ devTaskId: another.id })).messages).toHaveLength(1);
     });
 
+    it("refuses a model or effort a task cannot run, and keeps a saved one that stops being offered", async () => {
+      const { ownerActor, bot } = await seedSpaceAndBot();
+      await system.bot.update({ where: { id: bot.id }, data: { modelId: "gpt-5.4" } });
+      const client = makeClient(ownerActor);
+      const { tasks } = client.devWorkspace;
+      const [repo] = (await client.devWorkspace.capabilities()).authorizedRepositories;
+      const project = await client.devWorkspace.projects.create({
+        name: "Model example",
+        repositoryKey: repo!.repositoryKey,
+      });
+      const start = { projectId: project.id, botId: bot.id, title: "Pick a model" };
+      const refusal = { code: "BAD_REQUEST" };
+
+      const unoffered = { modelProvider: "openai", modelId: "gpt-not-offered" };
+      const unconnected = { modelProvider: "anthropic", modelId: "claude-opus-4-8" };
+      const unsupportedEffort = {
+        modelProvider: "openai",
+        modelId: "gpt-5.1",
+        thinkingLevel: "xhigh" as const,
+      };
+      const unsupportedBotEffort = { thinkingLevel: "max" as const };
+      for (const choice of [unoffered, unconnected, unsupportedEffort, unsupportedBotEffort]) {
+        await expect(tasks.create({ ...start, ...choice })).rejects.toMatchObject(refusal);
+      }
+      expect(await tasks.list({ projectId: project.id })).toEqual([]);
+
+      const offered = {
+        modelProvider: "openai",
+        modelId: "gpt-5.4",
+        thinkingLevel: "xhigh" as const,
+      };
+      const request = { ...start, ...offered, clientNonce: randomUUID() };
+      const task = await tasks.create(request);
+      expect(task).toMatchObject(offered);
+      const withoutEffort = { modelProvider: "openai", modelId: "gpt-5.1" };
+      for (const choice of [
+        unoffered,
+        unconnected,
+        unsupportedEffort,
+        withoutEffort,
+        unsupportedBotEffort,
+      ]) {
+        await expect(tasks.update({ taskId: task.id, ...choice })).rejects.toMatchObject(refusal);
+      }
+      expect(await tasks.get({ taskId: task.id })).toMatchObject(offered);
+
+      await system.userModelCredential.deleteMany({ where: { userId: ownerActor.userId } });
+      const saved = {
+        ...offered,
+        effectiveModel: { provider: "openai", modelId: "gpt-5.4", source: "task_override" },
+      };
+      expect(await tasks.get({ taskId: task.id })).toMatchObject(saved);
+      expect(await tasks.create(request)).toMatchObject({ ...saved, id: task.id });
+      expect(await tasks.update({ taskId: task.id, title: "Renamed", ...offered })).toMatchObject({
+        ...saved,
+        title: "Renamed",
+      });
+      await expect(
+        tasks.update({ taskId: task.id, ...offered, modelId: "gpt-5.5" }),
+      ).rejects.toMatchObject(refusal);
+      const followsBot = { modelProvider: null, modelId: null, thinkingLevel: null };
+      expect(await tasks.update({ taskId: task.id, ...followsBot })).toMatchObject(followsBot);
+    });
+
     async function seedTaskList(overrides: Parameters<typeof makeClient>[1] = {}) {
       const seeded = await seedSpaceAndBot();
       const { ownerActor } = seeded;
