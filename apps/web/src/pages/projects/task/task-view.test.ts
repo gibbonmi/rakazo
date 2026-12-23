@@ -91,4 +91,9 @@ describe("taskView and acceptanceOf", () => {
     const leftoverStopped: DevTaskDetail = { ...leftover, phase: "stopped" };
     expect(taskView(leftoverStopped).next).toBe("continue");
   });
+
+  it("offers no go-ahead on a task stopped before it has a plan", () => {
+    const stopped: DevTaskDetail = { ...TASK_PHASE_FIXTURES.new.task, phase: "stopped" };
+    expect(taskView(stopped).next).toBe("message");
+  });
 });

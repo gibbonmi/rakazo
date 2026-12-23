@@ -426,7 +426,7 @@ export function useRecover(task: DevTaskDetail) {
       action === "reset_to_base"
         ? `recover:${action}:g${task.workspaceGeneration}`
         : keys.obtain(slot, `recover:${action}`);
-    return { slot, taskId: task.id, action, operationKey };
+    return { slot, taskId: task.id, action, operationKey, expectedVersion: task.version };
   }
 
   return {
@@ -478,6 +478,7 @@ function useCandidateAcceptanceAction(
             taskId,
             candidateId,
             operationKey,
+            expectedAcceptedAt: started.acceptedAt,
           });
         }
         pendingAcceptanceKeys.delete(slot);

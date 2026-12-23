@@ -79,6 +79,7 @@ type ThreadTurn =
   | { kind: "asking" }
   | { kind: "working" }
   | { kind: "failed"; endedAt: Date }
+  | { kind: "stopped" }
   | { kind: "idle" };
 
 const FINISHED_RUN_STATUSES = RunStatus.options.filter(isTerminal);
@@ -136,7 +137,7 @@ export async function readThreadTurns(
         ? { kind: row.active }
         : row.status === "failed" && row.updatedAt
           ? { kind: "failed", endedAt: row.completedAt ?? row.updatedAt }
-          : { kind: "idle" },
+          : { kind: row.status === "cancelled" ? "stopped" : "idle" },
     ]),
   );
 }
@@ -355,5 +356,6 @@ export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
   }
   if (candidate?.acceptedAt) return "accepted";
   if (plan) return plan.mayWrite ? "stopped" : "plan_ready";
-  return "new";
+  // After a reset, "new" is what offers the earlier plan again.
+  return turn.kind === "stopped" && facts.plans.length === 0 ? "stopped" : "new";
 }
