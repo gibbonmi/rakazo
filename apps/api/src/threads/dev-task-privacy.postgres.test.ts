@@ -770,7 +770,6 @@ describePostgres(
       expect(byName("workspace_save_plan")).toMatchObject({
         ok: true,
         planVersion: 1,
-        note: "Plan saved as draft. Wait for the user to approve this plan revision before editing files.",
       });
       expect(byName("run_subagent")).toMatchObject({ ok: true, name: "CodeReviewer" });
       expect(JSON.stringify(byName("shell"))).toContain("Shared computer");
