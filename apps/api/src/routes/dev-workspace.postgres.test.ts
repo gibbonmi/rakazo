@@ -54,6 +54,7 @@ import {
   createDb,
   createThreadEvents,
   createThreadMessage,
+  heldLeases,
   readHistory,
   runAsSystem,
   runAsTenant,
@@ -4787,6 +4788,108 @@ describePostgres(
 
       await recover("reset_to_base");
       expect(await recover("capture_drift")).toMatchObject({ phase: "new", activeCandidate: null });
+    });
+
+    it("keeps a stopped run's edit out of the task's files", async () => {
+      const { ownerActor, client, createTask, savePlan, approve, edit, send, taskRow } =
+        await seedTaskList();
+      const taskId = await createTask("Label petabyte sizes");
+      await savePlan(taskId);
+      await approve(taskId, "workspace.write");
+      await send(taskId, "Go ahead.");
+      const { threadId } = await taskRow(taskId);
+      const run = await newestRun(threadId);
+      const executor = createRunExecutor({
+        prisma: db.prisma,
+        events,
+        runtime: {
+          describe: () => ({
+            id: "writing-runtime",
+            contractVersion: "1.0.0",
+            adapterVersion: "1.0.0",
+            capabilities: { scripted: false, streaming: true, compaction: false, tools: true },
+          }),
+          async *run(request: AgentRunRequest): AsyncIterable<AgentRuntimeEvent> {
+            await request.executeTool!(
+              "workspace_write_file",
+              { path: "src/stopped.mjs", content: "// stopped\n" },
+              "write-1",
+            );
+            yield { type: "done" };
+          },
+          abort: async () => undefined,
+        },
+        sandbox: {
+          describe: () => ({ id: "fake", capabilities: { graphical: false, unavailable: true } }),
+        } as never,
+        memory,
+        memoryProviders,
+        home: {} as never,
+        artifacts,
+        secrets: [],
+        secretStore,
+        jobs,
+        dataDir,
+        devWorkspace: { authorizedRoots: [rootsDir], stateDir },
+        deploymentModelConfigured: true,
+        deploymentLabs: ["projects"],
+      });
+      const gate = gateGit(" check-ignore ", "pause");
+      try {
+        const turn = runAsTenant(ownerActor, () => executor.continueRun(run.id, "test-worker"));
+        await waitFor("the run's edit", gate.reached);
+        await runAsSystem("the person presses Stop", () =>
+          system.run.update({
+            where: { id: run.id },
+            data: { status: "cancelled", completedAt: new Date() },
+          }),
+        );
+        gate.release();
+        await turn;
+      } finally {
+        gate.close();
+      }
+      await pollUntil(
+        async () => (await heldLeases(db.prisma, [`dev-task-writer:${taskId}`])).size === 0,
+        { intervalMs: 20, timeoutMs: 10_000, waitingFor: "the stopped edit to let go of the task" },
+      );
+      const saved = await edit(taskId, 1, "// next\n", "next.mjs");
+      expect(saved).toMatchObject({ sequence: 1, changedFiles: [{ path: "src/next.mjs" }] });
+      expect((await client.devWorkspace.tasks.get({ taskId })).phase).toBe("changed");
+    });
+
+    it("keeps a stalled edit out of the files of the writer that took over", async () => {
+      const { repoPath } = createTempRepo(rootTmp, "stalled-edit");
+      const { ownerActor, client, taskId, edit } = await seedChangedTask({
+        workspaceRoots: [repoPath],
+      });
+      const gate = gateGit(" check-ignore ", "pause");
+      try {
+        const stalled = runAsTenant(ownerActor, () =>
+          applyApprovedTaskEdit(shortLease(repoPath), ownerActor, {
+            taskId,
+            planVersion: 1,
+            workspaceGeneration: 1,
+            operationKey: "stalled-edit",
+            path: "src/stalled.mjs",
+            content: "// stalled\n",
+          }),
+        ).then(() => "done", firstLine);
+        await waitFor("the first edit", gate.reached);
+        await loseLease(taskId);
+        expect(await stalled).toMatch(/lease expired/);
+        await client.devWorkspace.workspace.recover({
+          taskId,
+          action: "clear_interruption",
+          operationKey: "clear-1",
+        });
+        gate.release();
+        await waitFor("the stalled edit to go on", () => !gate.running());
+      } finally {
+        gate.close();
+      }
+      const saved = await edit(taskId, 1, "// second\n", "second.mjs");
+      expect(saved.changedFiles.map((file) => file.path)).not.toContain("src/stalled.mjs");
     });
 
     it("stops a stalled accept that wakes after another holder accepted and undid the change", async () => {
