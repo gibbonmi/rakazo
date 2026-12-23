@@ -103,7 +103,10 @@ describePostgres("queued turns share a chat one at a time (PostgreSQL)", () => {
         leaseOwner: data.status === "running" ? "worker" : null,
         leaseFence: data.status === "running" ? 1 : 0,
       },
-      include: { routine: { select: { name: true, inChat: true } } },
+      include: {
+        routine: { select: { name: true, inChat: true } },
+        thread: { select: { devTaskBotId: true } },
+      },
     });
   }
 
@@ -446,7 +449,6 @@ describePostgres("queued turns share a chat one at a time (PostgreSQL)", () => {
 
     expect(await claimRun(deps, answered, "worker-2")).toBeUndefined();
     await holdRunForChat(deps, answered);
-    // The job publisher records the wake time on the run; this double does not.
     await system.run.update({ where: { id: answered.id }, data: { wakeAt: jobs[0]!.availableAt } });
     await system.run.update({ where: { id: working.id }, data: { status: "completed" } });
     await startRunsWaitingOnChat(deps, working);

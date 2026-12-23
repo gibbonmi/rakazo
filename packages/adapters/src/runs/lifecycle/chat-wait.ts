@@ -32,6 +32,7 @@ interface ChatWaitingRun {
   wakeAt: Date | null;
   createdAt: Date;
   routine: { name: string; inChat: boolean } | null;
+  thread?: { devTaskBotId: string | null } | null;
 }
 
 function waitsForChat(run: Pick<ChatWaitingRun, "trigger" | "clientNonce">) {
@@ -52,7 +53,6 @@ export function isWaitingForFirstChatTurn(
 const UNDER_WAY: readonly string[] = ["leased", "running"] satisfies RunStatus[];
 const NOT_BACKING_OFF: Prisma.RunWhereInput = { error: null };
 
-/** Its worker died: the run still has its chat, so nothing queued there goes first. */
 function isReclaimed(run: Pick<ChatWaitingRun, "status">) {
   return UNDER_WAY.includes(run.status);
 }
@@ -66,7 +66,8 @@ function isReclaimed(run: Pick<ChatWaitingRun, "status">) {
  * routine and runs in the chat.
  *
  * Any run of a task's chat can change the task's files, so there every claim waits for the run
- * under way, also a claim that resumes an answered run.
+ * under way, also a claim that resumes an answered run. A run reclaimed from a dead worker still
+ * has its chat and goes ahead of what is queued there.
  */
 export function claimWaitsForChat(run: ClaimableRun, now: Date): Prisma.RunWhereInput {
   if (isReclaimed(run) && !isWaitingForFirstChatTurn(run)) return {};
@@ -134,6 +135,7 @@ function busyRunWhere(run: ClaimableRun, now: Date): Prisma.RunWhereInput {
  */
 export async function holdRunForChat(deps: ExecutorDeps, run: ChatWaitingRun): Promise<void> {
   if (run.status !== "queued") return;
+  if (!run.thread?.devTaskBotId && !isWaitingForFirstChatTurn(run)) return;
   // Read again: the claim saw the routine as it is now, which an edit may have changed since the
   // run was loaded.
   const current = await deps.prisma.run.findUnique({

@@ -72,6 +72,7 @@ export async function findContinuableRun(
       routine: {
         select: { name: true, inChat: true, rememberItems: true, computerPromptHash: true },
       },
+      thread: { select: { devTaskBotId: true } },
     },
   });
   if (!run) return;
