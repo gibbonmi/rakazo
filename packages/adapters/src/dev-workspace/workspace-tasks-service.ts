@@ -743,6 +743,7 @@ export async function recoverTaskWorkspace(
     taskId: string;
     action: DevRecoveryAction;
     operationKey: string;
+    expectedVersion?: number;
   },
 ): Promise<DevTaskDetail> {
   let committed = false;
@@ -763,6 +764,14 @@ export async function recoverTaskWorkspace(
       );
     }
     const { activeCandidate, expectedTree } = await readExpectedTree(deps, task);
+    const assertTaskAsSeen = () => {
+      if (input.expectedVersion !== undefined && input.expectedVersion !== task.version) {
+        throw new ClientError(
+          "CONFLICT",
+          "This task has changed since you looked at it, so nothing was recovered. Check it, then choose again.",
+        );
+      }
+    };
 
     if (input.action === "capture_drift") {
       if (!task.workspacePath || !existsSync(path.join(task.workspacePath, ".git"))) {
@@ -772,6 +781,7 @@ export async function recoverTaskWorkspace(
         where: { taskId_operationKey: { taskId: task.id, operationKey: input.operationKey } },
       });
       if (!replay) {
+        assertTaskAsSeen();
         const snapshot = await captureWorkspaceSnapshot({
           worktreePath: task.workspacePath,
           baseCommit: task.baseCommit,
@@ -816,6 +826,7 @@ export async function recoverTaskWorkspace(
       if (existingReceipt && task.workspaceGeneration >= existingReceipt.toGeneration) {
         return;
       }
+      assertTaskAsSeen();
       const nextGeneration = existingReceipt?.toGeneration ?? task.workspaceGeneration + 1;
       const nextPath = await ensureTaskWorktree({
         stateDir: deps.config.stateDir,
@@ -861,6 +872,7 @@ export async function recoverTaskWorkspace(
       committed = true;
     } else if (input.action === "clear_interruption") {
       if (existingReceipt) return;
+      assertTaskAsSeen();
       let drifted = false;
       if (task.workspacePath && existsSync(path.join(task.workspacePath, ".git"))) {
         const snap = await captureWorkspaceSnapshot({
