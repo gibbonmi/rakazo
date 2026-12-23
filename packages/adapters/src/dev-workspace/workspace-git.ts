@@ -571,20 +571,14 @@ export function restoreFileRollbackState(rollback: FileRollbackState): void {
   }
 }
 
-export async function applyWorkspaceFileEdit(input: {
+export async function prepareWorkspaceFileEdit(input: {
   worktreePath: string;
   relativePath: string;
   writeScope: readonly string[];
   content?: string;
   deleteFile?: boolean;
   extraSecrets?: readonly string[];
-  changeFiles?: <T>(change: () => T) => Promise<T>;
-}): Promise<{
-  normalizedPath: string;
-  action: "written" | "deleted";
-  rollback: FileRollbackState;
-}> {
-  const { changeFiles = async (change) => change() } = input;
+}): Promise<() => FileRollbackState> {
   const normalizedPath = normalizeRepoRelativePath(input.relativePath);
   assertPathInWriteScope(normalizedPath, input.writeScope);
   const { absolutePath } = resolveContainedPath(input.worktreePath, normalizedPath, {
@@ -593,30 +587,28 @@ export async function applyWorkspaceFileEdit(input: {
   await assertPathNotGitIgnored(input.worktreePath, normalizedPath);
 
   if (input.deleteFile) {
-    const rollback = await changeFiles(() => {
-      const before = captureFileRollbackState(input.worktreePath, absolutePath);
+    return () => {
+      const rollback = captureFileRollbackState(input.worktreePath, absolutePath);
       unlinkSync(absolutePath);
-      return before;
-    });
-    return { normalizedPath, action: "deleted", rollback };
+      return rollback;
+    };
   }
   const { content } = input;
   if (typeof content !== "string") {
     throw new ClientError("BAD_REQUEST", "File content is required when writing a file.");
   }
   assertNoCredentialsInText(content, input.extraSecrets);
-  const rollback = await changeFiles(() => {
-    const before = captureFileRollbackState(input.worktreePath, absolutePath);
+  return () => {
+    const rollback = captureFileRollbackState(input.worktreePath, absolutePath);
     try {
       mkdirSync(path.dirname(absolutePath), { recursive: true });
-      writeRegularFileBytesNoFollow(absolutePath, content, before.originalMode ?? 0o644);
+      writeRegularFileBytesNoFollow(absolutePath, content, rollback.originalMode ?? 0o644);
     } catch (error) {
-      restoreFileRollbackState(before);
+      restoreFileRollbackState(rollback);
       throw error;
     }
-    return before;
-  });
-  return { normalizedPath, action: "written", rollback };
+    return rollback;
+  };
 }
 
 /** Git writes a path holding `"`, `\` or a control character as a C string, even with quotePath off. */

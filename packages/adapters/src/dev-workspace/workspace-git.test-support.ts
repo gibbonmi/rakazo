@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { prepareWorkspaceFileEdit } from "./workspace-git.js";
 import { safeGitEnv } from "./workspace-security.js";
 
 export function commitFixture(repoPath: string, files: string[]) {
@@ -18,6 +19,13 @@ export function commitFixture(repoPath: string, files: string[]) {
   git("add", "--", ...files);
   git("commit", "-qm", "fixture");
   return { repoPath, head: git("rev-parse", "HEAD") };
+}
+
+export async function applyWorkspaceFileEdit(
+  input: Parameters<typeof prepareWorkspaceFileEdit>[0],
+) {
+  const changeFile = await prepareWorkspaceFileEdit(input);
+  return changeFile();
 }
 
 /**

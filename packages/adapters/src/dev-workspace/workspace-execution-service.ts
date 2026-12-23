@@ -15,10 +15,10 @@ import type { CandidatePublication } from "./workspace-candidates.js";
 import { publishTaskCandidateSnapshot } from "./workspace-candidates.js";
 import type { FileRollbackState } from "./workspace-git.js";
 import {
-  applyWorkspaceFileEdit,
   captureWorkspaceSnapshot,
   cleanBaseTreeDigest,
   ensureTaskWorktree,
+  prepareWorkspaceFileEdit,
   restoreFileRollbackState,
   verifyLineFeedbackAnchor,
 } from "./workspace-git.js";
@@ -43,7 +43,7 @@ import {
 
 interface TaskWriter {
   lease: HeldLease;
-  run?: { id: string; lease: RunLease };
+  run: { id: string; lease: RunLease } | null;
 }
 
 /**
@@ -141,7 +141,7 @@ async function settleFailedEditAndRestoreDisk(
   const { rollback } = input;
   if (rollback) {
     try {
-      await changeTaskFiles(prisma, { lease }, () => restoreFileRollbackState(rollback));
+      await changeTaskFiles(prisma, { lease, run: null }, () => restoreFileRollbackState(rollback));
     } catch {
       // Fall through so the post-error snapshot detects remaining drift and marks interrupted.
     }
@@ -448,7 +448,7 @@ export async function applyApprovedTaskEdit(
     deleteFile?: boolean;
     summary?: string;
     extraSecrets?: readonly string[];
-    run?: TaskWriter["run"];
+    run: TaskWriter["run"];
   },
 ): Promise<DevTaskCandidate> {
   await assertAuthorizedDevTask(deps, actor, input.taskId, {
@@ -556,20 +556,20 @@ export async function applyApprovedTaskEdit(
     lease.signal.throwIfAborted();
     await recordEditIntent(deps.prisma, lease, task.id, input.operationKey);
 
-    const writer: TaskWriter = { lease, run: input.run };
     let rollback: FileRollbackState | null = null;
     let candidate: Awaited<ReturnType<typeof commitCandidateEdit>>;
     try {
-      const editOutcome = await applyWorkspaceFileEdit({
+      const changeFile = await prepareWorkspaceFileEdit({
         worktreePath,
         relativePath: input.path,
         writeScope,
         content: input.content,
         deleteFile: input.deleteFile,
         extraSecrets: input.extraSecrets,
-        changeFiles: (change) => changeTaskFiles(deps.prisma, writer, change),
       });
-      rollback = editOutcome.rollback;
+      await changeTaskFiles(deps.prisma, { lease, run: input.run }, () => {
+        rollback = changeFile();
+      });
       const snapshot = await captureWorkspaceSnapshot({
         worktreePath,
         baseCommit: task.baseCommit,

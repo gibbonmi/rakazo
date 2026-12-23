@@ -142,7 +142,10 @@ export function devWorkspaceRoutes(ctx: RouterContext) {
           recoverTaskWorkspace(workspaceDeps(context.actor), context.actor, input),
         ),
         applyEdit: projectsEnabled.devWorkspace.workspace.applyEdit.handler(({ context, input }) =>
-          applyApprovedTaskEdit(workspaceDeps(context.actor), context.actor, input),
+          applyApprovedTaskEdit(workspaceDeps(context.actor), context.actor, {
+            ...input,
+            run: null,
+          }),
         ),
       },
       candidates: {
