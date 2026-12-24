@@ -1,4 +1,5 @@
 import type * as Db from "@rakazo/db";
+import { createLogger, createTestSink, getLogger, installLogger } from "@rakazo/logging";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 import { resolveConnectedModelKey, resolveModelKey } from "../runs/turn/run-model.js";
@@ -56,12 +57,18 @@ function setup() {
       },
       secret: { findFirst },
       organizationModelConnection: { findFirst: organizationConnection },
+      modelCreditAccount: {
+        findUnique: vi.fn(async () => ({ mode: "credits", balanceMicros: 1000000n })),
+      },
     },
     secretStore: { load },
   } as unknown as ExecutorDeps;
   return { deps, personal, load, findUnique, findFirst, organizationConnection };
 }
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 describe("explicit model credit funding", () => {
   it("uses the approved deployment connection even when a personal connection exists", async () => {
     const { deps, load } = setup();
@@ -268,6 +275,32 @@ describe("organization model funding", () => {
     expect(findUnique).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { previewModel: undefined, purpose: "run" },
+    { previewModel: { onBackup: vi.fn(), onUndecided: vi.fn() }, purpose: "selection" },
+  ])("logs an organization key read as $purpose", async ({ previewModel, purpose }) => {
+    const { deps, organizationConnection } = setup();
+    organizationConnection.mockResolvedValue({ secretId: "org-secret", ciphertext: "sealed-org" });
+    const sink = createTestSink();
+    const previous = getLogger();
+    installLogger(createLogger({ service: "test", sinks: [sink] }));
+    try {
+      await resolveModelKey(
+        { ...deps, previewModel },
+        scope.userId,
+        scope.spaceId,
+        null,
+        offering.provider,
+        offering.modelId,
+        undefined,
+        { connectionId: "organization:team-connection" },
+      );
+    } finally {
+      installLogger(previous);
+    }
+    expect(sink.events).toMatchObject([{ "model.read_purpose": purpose }]);
+  });
+
   it("refuses a stale organization selection before loading a key or routing to credits", async () => {
     const { deps, load, findUnique, organizationConnection } = setup();
     organizationConnection.mockResolvedValue(null);
@@ -286,4 +319,43 @@ describe("organization model funding", () => {
     expect(load).not.toHaveBeenCalled();
     expect(findUnique).not.toHaveBeenCalled();
   });
+});
+
+it("previews an unpriced offering without asking its endpoint for prices", async () => {
+  const { deps } = setup();
+  const unpriced = { ...offering, provider: "openai-compatible", price: undefined };
+  vi.stubEnv(
+    "MODEL_CREDIT_OFFERINGS",
+    JSON.stringify({ defaultOfferingId: unpriced.id, offerings: [unpriced] }),
+  );
+  vi.mocked(deps.prisma.userModelCredential.findUnique).mockResolvedValue({
+    id: unpriced.connectionId,
+    provider: unpriced.provider,
+    userId: "operator-example",
+    secretId: "operator-secret",
+  } as never);
+  vi.mocked(deps.secretStore.load).mockResolvedValue(
+    JSON.stringify({
+      kind: "openai_compatible",
+      baseUrl: "https://prices.example.com/v1",
+      apiKey: "fake-key",
+    }),
+  );
+  const fetchPrices = vi.fn(async () => Response.json({ data: [] }));
+  vi.stubGlobal("fetch", fetchPrices);
+  const resolve = (over: Partial<ExecutorDeps>) =>
+    resolveModelKey(
+      { ...deps, ...over },
+      scope.userId,
+      scope.spaceId,
+      null,
+      unpriced.provider,
+      unpriced.modelId,
+    );
+  await expect(
+    resolve({ previewModel: { onBackup: vi.fn(), onUndecided: vi.fn() } }),
+  ).resolves.toMatchObject({ apiKey: "fake-key" });
+  expect(fetchPrices).not.toHaveBeenCalled();
+  await resolve({});
+  expect(fetchPrices).toHaveBeenCalledOnce();
 });

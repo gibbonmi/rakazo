@@ -672,6 +672,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   );
   const routerDeps: RouterDeps = {
     realtime,
+    nextRunModels: executor.nextRunModels,
     phoneCalls: phoneCalls.service,
     organizationLoginBrowser: await organizationLoginBrowser(env.encryptionKey),
     // The server's own screen is independent of a routine's paired-computer approval.

@@ -267,6 +267,8 @@ describePostgres(
 
       const router = createRouter({
         prisma: db,
+        nextRunModels: async (_scope, followed) =>
+          followed.map(() => ({ provider: null, modelId: null, source: "none" })),
         events,
         boardEvents: { follow: async function* () {}, notify: async () => undefined } as never,
         ticketChanges: { notify: async () => undefined } as never,

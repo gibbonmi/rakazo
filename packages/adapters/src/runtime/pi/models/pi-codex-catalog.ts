@@ -66,6 +66,7 @@ export type CodexCatalogAccount = {
 };
 
 export interface CodexLiveCatalog {
+  readonly enabled?: boolean;
   read(
     userId: string,
     account: CodexCatalogAccount,
@@ -79,10 +80,12 @@ export interface CodexLiveCatalog {
  * kicking a background revalidation on a miss — safe inside a transaction).
  * `onExpiredToken` fires when the stored bearer is expired so the caller can
  * kick a detached refresh through the runtime's credential lock.
+ * `onUnanswered` fires when an enabled catalog gives no list, so "not listed" is unknown.
  */
 export type CodexLiveReadOptions = {
   waitMs?: number;
   onExpiredToken?: () => void;
+  onUnanswered?: () => void;
 };
 
 /** GET the backend's per-account model list. Failure modes are typed, never thrown. */
@@ -225,6 +228,9 @@ export class CodexCatalogCache implements CodexLiveCatalog {
   private readonly cache: LiveCatalogCache<CodexCatalogModel>;
   private readonly fetchImpl: typeof fetch;
   private readonly enabledOverride: boolean | undefined;
+  get enabled(): boolean {
+    return this.enabledOverride ?? liveModelCatalogEnabled();
+  }
   constructor(
     opts: {
       enabled?: boolean;
@@ -254,7 +260,7 @@ export class CodexCatalogCache implements CodexLiveCatalog {
     account: CodexCatalogAccount,
     opts?: { waitMs?: number },
   ): Promise<CodexCatalogModel[] | undefined> {
-    if (!(this.enabledOverride ?? liveModelCatalogEnabled())) return Promise.resolve(undefined);
+    if (!this.enabled) return Promise.resolve(undefined);
     return this.cache.read(
       `${userId}:${account.accountId}`,
       async () => {
@@ -308,6 +314,7 @@ export async function codexLiveModel(
   const account = codexAccountHandle(secret.credential, opts?.onExpiredToken);
   if (!account) return undefined;
   const models = await catalog.read(userId, account, opts).catch(() => undefined);
+  if (!models && opts?.onUnanswered && catalog.enabled !== false) opts.onUnanswered();
   return models?.find((model) => model.slug === modelId);
 }
 

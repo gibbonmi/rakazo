@@ -15,10 +15,12 @@ import os from "node:os";
 import path from "node:path";
 import { createRouterClient } from "@orpc/server";
 import type { AgentRunRequest, AgentRuntime, AgentRuntimeEvent } from "@rakazo/adapter-kit";
+import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import {
   acceptDevTaskCandidate,
   applyApprovedTaskEdit,
   assertAuthorizedDevTask,
+  CodexCatalogCache,
   createArtifactStore,
   createRunExecutor,
   createWorkspaceCheckRecoveryHandler,
@@ -26,6 +28,7 @@ import {
   InMemoryJobQueue,
   PiAgentRuntime,
   readThreadTurns,
+  resolveDeploymentModel,
   returnHelperOutcome,
   runDevTaskCheck,
   SpaceMemoryProviderResolver,
@@ -152,7 +155,12 @@ describePostgres(
     const artifacts = createArtifactStore(dataDir, db.prisma, {});
     const memory = new MarkdownMemoryStore(db.prisma);
     const secretStore = {
-      load: async () => "test-offline-openai-key",
+      load: async (ciphertext: string) => {
+        if (ciphertext === "unreadable") throw new Error("Unreadable secret");
+        if (ciphertext === "outage") throw new SecretStoreUnavailableError();
+        if (ciphertext === "hanging") await new Promise(() => undefined);
+        return ciphertext.startsWith("{") ? ciphertext : "test-offline-openai-key";
+      },
       put: async () => ({ ref: "fixture" }),
       delete: async () => undefined,
       isRemote: () => false,
@@ -312,12 +320,65 @@ describePostgres(
       });
     }
 
+    type ModelServer = Pick<
+      Parameters<typeof createRunExecutor>[0],
+      "billingEnabled" | "codexCatalog"
+    > & {
+      withDeployment?: boolean;
+    };
+
+    function modelExecutor(
+      { withDeployment = true, ...server }: ModelServer,
+      onRequest: (request: AgentRunRequest) => void = () => undefined,
+    ) {
+      return createRunExecutor({
+        prisma: db.prisma,
+        events,
+        runtime: {
+          describe: () => ({
+            id: "model-probe",
+            contractVersion: "1.0.0",
+            adapterVersion: "1.0.0",
+            capabilities: { scripted: false, streaming: true, compaction: false, tools: true },
+          }),
+          async *run(request: AgentRunRequest): AsyncIterable<AgentRuntimeEvent> {
+            onRequest(request);
+            yield { type: "text", text: "Done." };
+            yield { type: "done" };
+          },
+          abort: async () => undefined,
+        },
+        sandbox: {
+          describe: () => ({ id: "fake", capabilities: { graphical: false, unavailable: true } }),
+        } as never,
+        memory,
+        memoryProviders,
+        home: {} as never,
+        artifacts,
+        secrets: [],
+        secretStore,
+        jobs,
+        dataDir,
+        devWorkspace: { authorizedRoots: [rootsDir], stateDir },
+        deploymentModelConfigured: withDeployment,
+        deploymentModelKey: withDeployment ? "test-offline-deployment-key" : undefined,
+        deploymentLabs: ["projects"],
+        ...server,
+      });
+    }
+
     function makeClient(
       actor: Actor,
-      overrides: { workspaceRoots?: string[]; workspaceCheckImage?: string; prisma?: unknown } = {},
+      overrides: {
+        workspaceRoots?: string[];
+        workspaceCheckImage?: string;
+        prisma?: unknown;
+        modelServer?: ModelServer;
+      } = {},
     ) {
       const deps = {
         prisma: overrides.prisma ?? db.prisma,
+        nextRunModels: modelExecutor(overrides.modelServer ?? {}).nextRunModels,
         events,
         jobs,
         artifacts,
@@ -479,7 +540,7 @@ describePostgres(
       await system.userModelCredential.deleteMany({ where: { userId: ownerActor.userId } });
       const saved = {
         ...offered,
-        effectiveModel: { provider: "openai", modelId: "gpt-5.4", source: "task_override" },
+        effectiveModel: { provider: null, modelId: null, source: "none" },
       };
       expect(await tasks.get({ taskId: task.id })).toMatchObject(saved);
       expect(await tasks.create(request)).toMatchObject({ ...saved, id: task.id });
@@ -493,6 +554,17 @@ describePostgres(
       const followsBot = { modelProvider: null, modelId: null, thinkingLevel: null };
       expect(await tasks.update({ taskId: task.id, ...followsBot })).toMatchObject(followsBot);
 
+      const reconnected = await system.secret.create({
+        data: { userId: ownerActor.userId, kind: "model", ciphertext: "fixture" },
+      });
+      await system.userModelCredential.create({
+        data: {
+          userId: ownerActor.userId,
+          provider: "openai",
+          label: "OpenAI Test",
+          secretId: reconnected.id,
+        },
+      });
       const locked = { modelProvider: "openai", modelId: "gpt-5.1" };
       await system.spacePolicy.update({ where: { spaceId: ownerActor.spaceId }, data: locked });
       expect(await tasks.create({ ...start, ...unconnected, thinkingLevel: "max" })).toMatchObject({
@@ -501,6 +573,300 @@ describePostgres(
       await expect(
         tasks.create({ ...start, ...locked, thinkingLevel: "xhigh" }),
       ).rejects.toMatchObject(refusal);
+    });
+
+    describe("the model a task reports", () => {
+      const deploymentModel = resolveDeploymentModel({});
+      const deployment = { provider: deploymentModel.provider, modelId: deploymentModel.model };
+      const workspace = { provider: "openai", modelId: "gpt-5.1" };
+      const own = { provider: "openai", modelId: "gpt-5.4" };
+      const botModel = { provider: "anthropic", modelId: "claude-opus-4-8" };
+      const main = { provider: "anthropic", modelId: "claude-sonnet-5" };
+      type Model = typeof own;
+      const columns = (model?: Model) => ({
+        modelProvider: model?.provider ?? null,
+        modelId: model?.modelId ?? null,
+      });
+
+      async function seedModels(modelServer: ModelServer = {}) {
+        const ctx = await seedTaskList({ modelServer });
+        const { ownerActor, bot } = ctx;
+        const { userId, spaceId } = ownerActor;
+        const connect = (provider: string, ciphertext = "fixture") =>
+          runAsSystem("connect a model provider", async () => {
+            const secret = await system.secret.create({
+              data: { userId, kind: "model", ciphertext },
+            });
+            return system.userModelCredential.create({
+              data: { userId, provider, label: provider, secretId: secret.id },
+            });
+          });
+        const choose = (models: { workspace?: Model; bot?: Model; main?: Model[] }) =>
+          runAsSystem("choose the models", async () => {
+            await system.spacePolicy.update({
+              where: { spaceId },
+              data: columns(models.workspace),
+            });
+            await system.bot.update({
+              where: { id: bot.id },
+              data: { ...columns(models.bot), modelCredentialId: null },
+            });
+            await system.userModelRoleChoice.deleteMany({ where: { userId } });
+            await system.userModelRoleChoice.createMany({
+              data: (models.main ?? []).map((model, position) => ({
+                userId,
+                role: "main",
+                position,
+                ...model,
+              })),
+            });
+          });
+        const startTask = async (model?: Model) => {
+          const id = await ctx.createTask("Report the model");
+          await runAsSystem("choose the task's model", () =>
+            system.devTask.update({ where: { id }, data: columns(model) }),
+          );
+          return id;
+        };
+        const reported = async (taskId: string) => {
+          const { effectiveModel } = await ctx.client.devWorkspace.tasks.get({ taskId });
+          return effectiveModel;
+        };
+        /** The model the task's next turn reaches the runtime with; null when it never does. */
+        const ran = async (taskId: string) => {
+          let model: Model | null = null;
+          const executor = modelExecutor(modelServer, (request) => {
+            model = { provider: request.model.provider, modelId: request.model.id };
+          });
+          await ctx.send(taskId, "Which model is this?");
+          const { threadId } = await ctx.taskRow(taskId);
+          const run = await runAsSystem("find the task's run", () =>
+            system.run.findFirstOrThrow({ where: { threadId }, orderBy: { createdAt: "desc" } }),
+          );
+          await runAsTenant(ownerActor, () => executor.continueRun(run.id, "test-worker")).catch(
+            (error: Error) => {
+              if (error.message !== "Run setup failed; retrying") throw error;
+            },
+          );
+          return model;
+        };
+        const reportedForNewTask = async () => {
+          const { newTaskModels } = await ctx.client.devWorkspace.capabilities();
+          const { botId: _botId, ...model } = newTaskModels!.find((row) => row.botId === bot.id)!;
+          return model;
+        };
+        return { ...ctx, connect, choose, startTask, reported, reportedForNewTask, ran };
+      }
+
+      it.each([true, false])(
+        "is the one its next turn runs, whoever chose it (deployment default: %s)",
+        async (withDeployment) => {
+          const { connect, choose, startTask, reported, reportedForNewTask, ran } =
+            await seedModels({ withDeployment });
+          await connect("anthropic");
+          const either = [true, false];
+          for (const locked of either)
+            for (const taskChose of either)
+              for (const botChose of either)
+                for (const memberChose of either) {
+                  await choose({
+                    workspace: locked ? workspace : undefined,
+                    bot: botChose ? botModel : undefined,
+                    main: memberChose ? [main] : [],
+                  });
+                  const beforeTask = await reportedForNewTask();
+                  const taskId = await startTask(taskChose ? own : undefined);
+                  const expected = locked
+                    ? { ...workspace, source: "space_policy" }
+                    : taskChose
+                      ? { ...own, source: "task_override" }
+                      : botChose
+                        ? { ...botModel, source: "bot_default" }
+                        : memberChose
+                          ? { ...main, source: "member_default" }
+                          : withDeployment
+                            ? { ...deployment, source: "deployment_default" }
+                            : { provider: null, modelId: null, source: "none" };
+                  const { source: _source, ...model } = expected;
+                  const chosenBy = JSON.stringify({ locked, taskChose, botChose, memberChose });
+                  expect(await reported(taskId), chosenBy).toEqual(expected);
+                  if (!taskChose) expect(beforeTask, chosenBy).toEqual(expected);
+                  expect(await ran(taskId), chosenBy).toEqual(model.provider ? model : null);
+                }
+        },
+      );
+
+      const signedOut = JSON.stringify({ kind: "oauth", reconnectRequired: true });
+      const endpoint = JSON.stringify({
+        kind: "openai_compatible",
+        baseUrl: "https://models.example.com/v1",
+        enabledModelIds: ["listed"],
+      });
+      const unlisted = { provider: "openai-compatible", modelId: "unlisted" };
+      const unavailable = [
+        { why: "needs a new sign-in", model: main, secret: signedOut },
+        { why: "left the connection's enabled list", model: unlisted, secret: endpoint },
+        { why: "is outside the server's allowed providers", model: main, allowed: "openai" },
+        {
+          why: "has a secret that cannot be read, which stops the run before its backups",
+          model: main,
+          secret: "unreadable",
+          skipsBackups: true,
+        },
+      ];
+
+      it.each(unavailable)(
+        "is never the member's main model when it $why",
+        async ({ model, secret, allowed, skipsBackups }) => {
+          if (allowed) vi.stubEnv("RAKAZO_MODEL_PROVIDER_ALLOWLIST", allowed);
+          const { connect, choose, startTask, reported, reportedForNewTask, ran } =
+            await seedModels();
+          await connect(model.provider, secret);
+          for (const backups of [[], [own]]) {
+            await choose({ main: [model, ...backups] });
+            const beforeTask = await reportedForNewTask();
+            const taskId = await startTask();
+            const runs = skipsBackups ? null : (backups[0] ?? null);
+            const expected = runs
+              ? { ...runs, source: "member_default" }
+              : { provider: null, modelId: null, source: "none" };
+            expect(beforeTask).toEqual(expected);
+            expect(await reported(taskId)).toEqual(expected);
+            expect(await ran(taskId)).toEqual(runs);
+          }
+        },
+      );
+
+      it.each([
+        {
+          chosenBy: "the task, which keeps to its own model",
+          choice: { main: [own] },
+          task: main,
+          expected: null,
+        },
+        {
+          chosenBy: "the workspace, which locks its model",
+          choice: { workspace: main, main: [own] },
+          expected: null,
+        },
+        {
+          chosenBy: "the bot, whose turns fall back to the member's main model",
+          choice: { bot: main, main: [own] },
+          expected: { ...own, source: "member_default" },
+        },
+      ])("follows the run when nothing connects the model chosen by $chosenBy", async (row) => {
+        const { choose, startTask, reported, reportedForNewTask, ran } = await seedModels();
+        await choose(row.choice);
+        const expected = row.expected ?? { provider: null, modelId: null, source: "none" };
+        const beforeTask = await reportedForNewTask();
+        const taskId = await startTask(row.task);
+        expect(await reported(taskId)).toEqual(expected);
+        if (!row.task) expect(beforeTask).toEqual(expected);
+        expect(await ran(taskId)).toEqual(row.expected && own);
+      });
+
+      it("reports an expired sign-in's model without refreshing the sign-in", async () => {
+        const { connect, choose, reportedForNewTask } = await seedModels();
+        const refresh = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+        const credential = { type: "oauth", access: "old", refresh: "old", expires: 0 };
+        const saved = await connect("anthropic", JSON.stringify({ kind: "oauth", credential }));
+        await choose({ main: [main] });
+        expect(await reportedForNewTask()).toEqual({ ...main, source: "member_default" });
+        expect(refresh).not.toHaveBeenCalled();
+        const { ciphertext } = await runAsSystem("read the sign-in", () =>
+          system.secret.findUniqueOrThrow({ where: { id: saved.secretId } }),
+        );
+        expect(JSON.parse(ciphertext)).toEqual({ kind: "oauth", credential });
+      });
+
+      it("leaves a workspace without a credit account as it is, and says its credits run nothing", async () => {
+        const { space, choose, startTask, reported, reportedForNewTask, ran } = await seedModels({
+          billingEnabled: true,
+        });
+        const { organizationId } = space;
+        await runAsSystem("subscribe the workspace", () =>
+          system.billingAccount.create({
+            data: { organizationId, customerId: `customer-${organizationId}`, status: "active" },
+          }),
+        );
+        const accounts = () =>
+          runAsSystem("count credit accounts", () =>
+            system.modelCreditAccount.count({ where: { organizationId } }),
+          );
+        await choose({});
+        const none = { provider: null, modelId: null, source: "none" };
+        expect(await reportedForNewTask()).toEqual(none);
+        const taskId = await startTask();
+        expect(await reported(taskId)).toEqual(none);
+        expect(await accounts()).toBe(0);
+        expect(await ran(taskId)).toBeNull();
+        expect(await accounts()).toBe(1);
+      });
+
+      const signedIn = JSON.stringify({
+        kind: "oauth",
+        credential: {
+          type: "oauth",
+          access: "fixture-access",
+          refresh: "fixture-refresh",
+          expires: Date.now() + 3_600_000,
+          accountId: "fixture-account",
+        },
+      });
+      const undecided = (model: Model) => ({
+        provider: null,
+        modelId: null,
+        source: "none",
+        unconfirmed: { ...model, source: "member_default" },
+      });
+
+      it.each([
+        {
+          place: "main model",
+          model: { provider: "openai-codex", modelId: "gpt-5.3-codex-spark" },
+          choices: (model: Model) => [model, own],
+        },
+        {
+          place: "backup",
+          model: { provider: "openai-codex", modelId: "gpt-fixture-live-only" },
+          choices: (model: Model) => [main, model, own],
+        },
+      ])(
+        "names a $place as unconfirmed while the account's catalog has not answered",
+        async ({ model, choices }) => {
+          const catalog = deferred<void>();
+          const codexCatalog = new CodexCatalogCache({
+            enabled: true,
+            fetch: async () => {
+              await catalog.promise;
+              return Response.json({
+                models: [{ slug: model.modelId, visibility: "list", supported_in_api: true }],
+              });
+            },
+          });
+          const { connect, choose, startTask, reported, reportedForNewTask, ran } =
+            await seedModels({ codexCatalog });
+          await connect(model.provider, signedIn);
+          await connect(main.provider, signedOut);
+          await choose({ main: choices(model) });
+          const taskId = await startTask();
+          expect(await reportedForNewTask()).toEqual(undecided(model));
+          expect(await reported(taskId)).toEqual(undecided(model));
+          catalog.resolve();
+          expect(await ran(taskId)).toEqual(model);
+          expect(await reported(taskId)).toEqual({ ...model, source: "member_default" });
+        },
+      );
+
+      it.each(["outage", "hanging"])(
+        "names a model as unconfirmed when its secret is out of reach: %s",
+        async (secret) => {
+          const { connect, choose, reportedForNewTask } = await seedModels();
+          await connect(main.provider, secret);
+          await choose({ main: [main, own] });
+          expect(await reportedForNewTask()).toEqual(undecided(main));
+        },
+      );
     });
 
     async function seedTaskList(overrides: Parameters<typeof makeClient>[1] = {}) {

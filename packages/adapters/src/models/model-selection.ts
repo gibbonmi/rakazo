@@ -1,6 +1,6 @@
 import type { SecretStore } from "@rakazo/adapter-kit";
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
-import type { Actor, ModelSettings, ThinkingLevel } from "@rakazo/contracts";
+import type { Actor, ModelSettings } from "@rakazo/contracts";
 import {
   ConnectionSetupError,
   canonicalPiProviderId,
@@ -66,7 +66,7 @@ import {
 } from "./model-provider-allowlist.js";
 import { modelProviderDefinition } from "./model-provider-registry.js";
 import type { StoredModelSecret } from "./model-secret.js";
-import { parseModelSecret } from "./model-secret.js";
+import { cliThinkingLevels, parseModelSecret } from "./model-secret.js";
 import { connectionModelSettings } from "./model-settings.js";
 import { catalogKnowsModel, modelAcceptsImageInput } from "./model-vision.js";
 
@@ -87,6 +87,7 @@ async function credentialLiveListsModel(
   modelId: string,
   codex?: CodexLiveCatalog,
   reads?: CatalogReads,
+  live?: Pick<CodexLiveReadOptions, "onUnanswered">,
 ): Promise<boolean> {
   if (
     await providerLiveListsModel(
@@ -98,12 +99,13 @@ async function credentialLiveListsModel(
       modelId,
       undefined,
       reads,
+      live?.onUnanswered,
     )
   )
     return true;
   if (provider !== "openai-codex" || !codex || !liveCatalogEntry(provider, modelId)) return false;
   const secret = await loadModelSecret(prisma, secrets, userId, secretId, reads);
-  return secret ? codexLiveListsModel(codex, userId, secret, modelId) : false;
+  return secret ? codexLiveListsModel(codex, userId, secret, modelId, live) : false;
 }
 
 /**
@@ -689,6 +691,8 @@ export type ConnectedModelResolution = {
   preferredCredentialId?: string | null;
   hostedProvider?: string;
   codexCatalog?: CodexLiveCatalog;
+  /** The model is refused only because its provider's live catalog did not answer. */
+  onUnansweredCatalog?: () => void;
   reads?: CatalogReads;
   /** Already read by the settings picker, keyed by the account's secret row. */
   displayModelIds?: (secretId: string) => Promise<string[] | undefined>;
@@ -1063,22 +1067,6 @@ export async function prepareAllowedThinkingLevels(
 }
 
 /**
- * Thinking levels probed for `modelId` on a personal CLI connection: the model's own levels when
- * probed, `"off"` when the model was probed and offered none, and undefined when the model was
- * not probed (or the connection predates probing).
- */
-export function cliThinkingLevels(
-  secret: StoredModelSecret | undefined,
-  modelId: string,
-): ThinkingLevel[] | undefined {
-  if (secret?.kind !== "cli" || !secret.modelThinkingLevels) return undefined;
-  const key = modelId.trim();
-  if (!Object.hasOwn(secret.modelThinkingLevels, key)) return undefined;
-  const levels = secret.modelThinkingLevels[key] ?? [];
-  return levels.length > 0 ? [...levels] : ["off"];
-}
-
-/**
  * Thinking levels for `modelId` on an openai-compatible connection whose secret is
  * `plaintext`: the endpoint's levels for any enabled id, otherwise only "off".
  */
@@ -1161,6 +1149,8 @@ async function validateSelectedModelChoice(
   // Compatible catalog entries are placeholders, not evidence that this
   // connection enables that id. Only legacy connections keep that exception.
   if (provider !== OPENAI_COMPATIBLE_PROVIDER_ID) {
+    let unanswered = false;
+    const live = resolution.onUnansweredCatalog && { onUnanswered: () => (unanswered = true) };
     if (
       isCatalogModelChoice(provider, modelId) ||
       (await credentialLiveListsModel(
@@ -1172,6 +1162,7 @@ async function validateSelectedModelChoice(
         modelId,
         resolution.codexCatalog,
         resolution.reads,
+        live,
       ))
     ) {
       return undefined;
@@ -1193,6 +1184,7 @@ async function validateSelectedModelChoice(
       ];
       return enabled.includes(modelId.trim()) ? undefined : UNKNOWN_PROVIDER_MODEL;
     }
+    if (secret && unanswered) resolution.onUnansweredCatalog?.();
     return UNKNOWN_PROVIDER_MODEL;
   }
   const savedChoice = await prisma.userModelPreference.findFirst({

@@ -1,5 +1,5 @@
 import type { AgentRunModel, AgentRunRequest } from "@rakazo/adapter-kit";
-import { isModelCredentialRejected } from "@rakazo/adapter-kit";
+import { isModelCredentialRejected, SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import type { ModelRoleChoice } from "@rakazo/contracts";
 import { creditOfferingFromConnectionId, modelRoleConnectionId } from "@rakazo/contracts";
 import { MISSING_MODEL_RUN_ERROR, MODEL_ACCESS_REQUIRED_RUN_ERROR } from "@rakazo/core";
@@ -25,7 +25,7 @@ import {
 /** The run's backup models, loaded once, and the first of them that starts. */
 export function runModelBackups(
   deps: ExecutorDeps,
-  run: { id: string; userId: string; spaceId: string; modelPinned: boolean },
+  run: { id?: string; userId: string; spaceId: string; modelPinned: boolean },
   defaults: DeploymentModelDefaults,
   scripted: boolean,
   registerSecrets: (values: string[]) => void,
@@ -50,6 +50,7 @@ export function runModelBackups(
   const startOnBackup = async () => {
     if (run.modelPinned) return undefined;
     for (const choice of await load()) {
+      deps.previewModel?.onBackup(choice);
       try {
         const backup = await resolveConnectedModelKey(
           deps,
@@ -60,11 +61,12 @@ export function runModelBackups(
           true,
           modelRoleConnectionId(choice),
         );
-        getLogger().warn("model.primary_unavailable.backup_used", {
-          runId: run.id,
-          "model.provider": choice.provider,
-          "model.id": choice.modelId,
-        });
+        if (!deps.previewModel)
+          getLogger().warn("model.primary_unavailable.backup_used", {
+            runId: run.id,
+            "model.provider": choice.provider,
+            "model.id": choice.modelId,
+          });
         return {
           provider: choice.provider,
           id: choice.modelId,
@@ -72,8 +74,10 @@ export function runModelBackups(
           thinkingLevel: (choice.thinkingLevel ??
             null) as AgentRunRequest["model"]["thinkingLevel"],
           resolved: backup.resolved,
+          isBackup: true,
         };
-      } catch {
+      } catch (error) {
+        if (error instanceof SecretStoreUnavailableError) deps.previewModel?.onUndecided();
         // Resolver errors can carry credential details, so only the outcome is kept.
         unavailable.add(choice);
       }
@@ -123,6 +127,7 @@ export async function startRunModel(
         id: selected.id,
         credential: selected.credential,
         thinkingLevel: selected.thinkingLevel,
+        isBackup: false,
         resolved: pinned
           ? {
               ...pinned,

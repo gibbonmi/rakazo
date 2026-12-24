@@ -302,6 +302,7 @@ export async function providerLiveListsModel(
   modelId: string,
   cache = providerCatalogCache,
   reads?: CatalogReads,
+  onUnanswered?: () => void,
 ): Promise<boolean> {
   provider = canonicalPiProviderId(provider);
   if (
@@ -318,7 +319,10 @@ export async function providerLiveListsModel(
   );
   if (!row) return false;
   const ids = await readSecretCatalog(cache, secrets, provider, row);
-  if (!ids) return false;
+  if (!ids) {
+    onUnanswered?.();
+    return false;
+  }
   if (ids.includes(modelId)) return true;
   const selections = await readOnce(reads, `selections:${userId}`, () =>
     savedCatalogSelections(prisma, userId),

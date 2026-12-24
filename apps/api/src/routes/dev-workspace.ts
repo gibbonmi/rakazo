@@ -47,9 +47,7 @@ export function devWorkspaceRoutes(ctx: RouterContext) {
       stateDir: deps.env.workspaceStateDir ?? workspaceStateDir(deps.dataDir),
       checkRunnerImage: deps.env.workspaceCheckImage,
     },
-    deploymentModel: deps.env.deploymentModelConfigured
-      ? { provider: deps.env.defaultProvider, model: deps.env.defaultModel }
-      : null,
+    nextRunModels: deps.nextRunModels,
     modelChange: botModelValidation(actor),
   });
 
