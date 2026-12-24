@@ -15,10 +15,12 @@ import os from "node:os";
 import path from "node:path";
 import { createRouterClient } from "@orpc/server";
 import type { AgentRunRequest, AgentRuntime, AgentRuntimeEvent } from "@rakazo/adapter-kit";
+import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import {
   acceptDevTaskCandidate,
   applyApprovedTaskEdit,
   assertAuthorizedDevTask,
+  CodexCatalogCache,
   createArtifactStore,
   createRunExecutor,
   createWorkspaceCheckRecoveryHandler,
@@ -155,6 +157,8 @@ describePostgres(
     const secretStore = {
       load: async (ciphertext: string) => {
         if (ciphertext === "unreadable") throw new Error("Unreadable secret");
+        if (ciphertext === "outage") throw new SecretStoreUnavailableError();
+        if (ciphertext === "hanging") await new Promise(() => undefined);
         return ciphertext.startsWith("{") ? ciphertext : "test-offline-openai-key";
       },
       put: async () => ({ ref: "fixture" }),
@@ -316,8 +320,15 @@ describePostgres(
       });
     }
 
+    type ModelServer = Pick<
+      Parameters<typeof createRunExecutor>[0],
+      "billingEnabled" | "codexCatalog"
+    > & {
+      withDeployment?: boolean;
+    };
+
     function modelExecutor(
-      withDeployment: boolean,
+      { withDeployment = true, ...server }: ModelServer,
       onRequest: (request: AgentRunRequest) => void = () => undefined,
     ) {
       return createRunExecutor({
@@ -352,6 +363,7 @@ describePostgres(
         deploymentModelConfigured: withDeployment,
         deploymentModelKey: withDeployment ? "test-offline-deployment-key" : undefined,
         deploymentLabs: ["projects"],
+        ...server,
       });
     }
 
@@ -361,12 +373,12 @@ describePostgres(
         workspaceRoots?: string[];
         workspaceCheckImage?: string;
         prisma?: unknown;
-        withDeployment?: boolean;
+        modelServer?: ModelServer;
       } = {},
     ) {
       const deps = {
         prisma: overrides.prisma ?? db.prisma,
-        nextRunModels: modelExecutor(overrides.withDeployment ?? true).nextRunModels,
+        nextRunModels: modelExecutor(overrides.modelServer ?? {}).nextRunModels,
         events,
         jobs,
         artifacts,
@@ -576,8 +588,8 @@ describePostgres(
         modelId: model?.modelId ?? null,
       });
 
-      async function seedModels(withDeployment: boolean) {
-        const ctx = await seedTaskList({ withDeployment });
+      async function seedModels(modelServer: ModelServer = {}) {
+        const ctx = await seedTaskList({ modelServer });
         const { ownerActor, bot } = ctx;
         const { userId, spaceId } = ownerActor;
         const connect = (provider: string, ciphertext = "fixture") =>
@@ -623,7 +635,7 @@ describePostgres(
         /** The model the task's next turn reaches the runtime with; null when it never does. */
         const ran = async (taskId: string) => {
           let model: Model | null = null;
-          const executor = modelExecutor(withDeployment, (request) => {
+          const executor = modelExecutor(modelServer, (request) => {
             model = { provider: request.model.provider, modelId: request.model.id };
           });
           await ctx.send(taskId, "Which model is this?");
@@ -650,7 +662,7 @@ describePostgres(
         "is the one its next turn runs, whoever chose it (deployment default: %s)",
         async (withDeployment) => {
           const { connect, choose, startTask, reported, reportedForNewTask, ran } =
-            await seedModels(withDeployment);
+            await seedModels({ withDeployment });
           await connect("anthropic");
           const either = [true, false];
           for (const locked of either)
@@ -708,7 +720,7 @@ describePostgres(
         async ({ model, secret, allowed, skipsBackups }) => {
           if (allowed) vi.stubEnv("RAKAZO_MODEL_PROVIDER_ALLOWLIST", allowed);
           const { connect, choose, startTask, reported, reportedForNewTask, ran } =
-            await seedModels(true);
+            await seedModels();
           await connect(model.provider, secret);
           for (const backups of [[], [own]]) {
             await choose({ main: [model, ...backups] });
@@ -743,7 +755,7 @@ describePostgres(
           expected: { ...own, source: "member_default" },
         },
       ])("follows the run when nothing connects the model chosen by $chosenBy", async (row) => {
-        const { choose, startTask, reported, reportedForNewTask, ran } = await seedModels(true);
+        const { choose, startTask, reported, reportedForNewTask, ran } = await seedModels();
         await choose(row.choice);
         const expected = row.expected ?? { provider: null, modelId: null, source: "none" };
         const beforeTask = await reportedForNewTask();
@@ -754,7 +766,7 @@ describePostgres(
       });
 
       it("reports an expired sign-in's model without refreshing the sign-in", async () => {
-        const { connect, choose, reportedForNewTask } = await seedModels(true);
+        const { connect, choose, reportedForNewTask } = await seedModels();
         const refresh = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
         const credential = { type: "oauth", access: "old", refresh: "old", expires: 0 };
         const saved = await connect("anthropic", JSON.stringify({ kind: "oauth", credential }));
@@ -766,6 +778,95 @@ describePostgres(
         );
         expect(JSON.parse(ciphertext)).toEqual({ kind: "oauth", credential });
       });
+
+      it("leaves a workspace without a credit account as it is, and says its credits run nothing", async () => {
+        const { space, choose, startTask, reported, reportedForNewTask, ran } = await seedModels({
+          billingEnabled: true,
+        });
+        const { organizationId } = space;
+        await runAsSystem("subscribe the workspace", () =>
+          system.billingAccount.create({
+            data: { organizationId, customerId: `customer-${organizationId}`, status: "active" },
+          }),
+        );
+        const accounts = () =>
+          runAsSystem("count credit accounts", () =>
+            system.modelCreditAccount.count({ where: { organizationId } }),
+          );
+        await choose({});
+        const none = { provider: null, modelId: null, source: "none" };
+        expect(await reportedForNewTask()).toEqual(none);
+        const taskId = await startTask();
+        expect(await reported(taskId)).toEqual(none);
+        expect(await accounts()).toBe(0);
+        expect(await ran(taskId)).toBeNull();
+        expect(await accounts()).toBe(1);
+      });
+
+      const signedIn = JSON.stringify({
+        kind: "oauth",
+        credential: {
+          type: "oauth",
+          access: "fixture-access",
+          refresh: "fixture-refresh",
+          expires: Date.now() + 3_600_000,
+          accountId: "fixture-account",
+        },
+      });
+      const undecided = (model: Model) => ({
+        provider: null,
+        modelId: null,
+        source: "none",
+        unconfirmed: { ...model, source: "member_default" },
+      });
+
+      it.each([
+        {
+          place: "main model",
+          model: { provider: "openai-codex", modelId: "gpt-5.3-codex-spark" },
+          choices: (model: Model) => [model, own],
+        },
+        {
+          place: "backup",
+          model: { provider: "openai-codex", modelId: "gpt-fixture-live-only" },
+          choices: (model: Model) => [main, model, own],
+        },
+      ])(
+        "names a $place as unconfirmed while the account's catalog has not answered",
+        async ({ model, choices }) => {
+          const catalog = deferred<void>();
+          const codexCatalog = new CodexCatalogCache({
+            enabled: true,
+            fetch: async () => {
+              await catalog.promise;
+              return Response.json({
+                models: [{ slug: model.modelId, visibility: "list", supported_in_api: true }],
+              });
+            },
+          });
+          const { connect, choose, startTask, reported, reportedForNewTask, ran } =
+            await seedModels({ codexCatalog });
+          await connect(model.provider, signedIn);
+          await connect(main.provider, signedOut);
+          await choose({ main: choices(model) });
+          const taskId = await startTask();
+          expect(await reportedForNewTask()).toEqual(undecided(model));
+          expect(await reported(taskId)).toEqual(undecided(model));
+          catalog.resolve();
+          expect(await ran(taskId)).toEqual(model);
+          expect(await reported(taskId)).toEqual({ ...model, source: "member_default" });
+        },
+      );
+
+      it.each(["outage", "hanging"])(
+        "names a model as unconfirmed when its secret is out of reach: %s",
+        async (secret) => {
+          const { connect, choose, reportedForNewTask } = await seedModels();
+          await connect(main.provider, secret);
+          await choose({ main: [main, own] });
+          expect(await reportedForNewTask()).toEqual(undecided(main));
+        },
+      );
     });
 
     async function seedTaskList(overrides: Parameters<typeof makeClient>[1] = {}) {
