@@ -52,7 +52,7 @@ export function requiredSkillRefusal(skill: string, problem: RequiredSkillProble
 
 type PromptPlan = DevPlanRevision & { standing: PlanStanding };
 
-export function planLine(plan: PromptPlan): string {
+function planLine(plan: PromptPlan): string {
   if (plan.standing === "before_reset") {
     return `No current plan. Plan v${plan.version} was for the workspace before it was reset: ${plan.summary}`;
   }

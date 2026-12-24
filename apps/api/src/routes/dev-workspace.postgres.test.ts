@@ -2431,9 +2431,9 @@ describePostgres(
       );
       await plan.whileAsking(ctx);
       const resumed = await ctx.answerThenWrite();
-      expect(
-        resumed.told.match(/(?:No current|Current) plan.*?sizes|Current plan.*formatter/)?.[0],
-      ).toBe(plan.told);
+      expect(resumed.told).toContain(
+        `Task status from Rakazo, separate from the user's answer. ${plan.told}`,
+      );
       expect(resumed.wrote).toEqual(plan.write);
     });
 
