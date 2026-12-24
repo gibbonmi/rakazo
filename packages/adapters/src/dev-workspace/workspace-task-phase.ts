@@ -283,7 +283,17 @@ export interface TaskPhaseFacts {
   turn: ThreadTurn;
 }
 
-function currentPlan({ task, plans, grants }: TaskPhaseFacts) {
+type PlanFacts = Pick<TaskPhaseFacts, "plans" | "grants"> & {
+  task: Pick<
+    TaskPhaseFacts["task"],
+    | "workspaceGeneration"
+    | "activePlanVersion"
+    | "approvedPlanVersion"
+    | "approvedWorkspaceGeneration"
+  >;
+};
+
+function currentPlan({ task, plans, grants }: PlanFacts) {
   const plan = plans.find(
     (revision) =>
       revision.version === task.activePlanVersion &&
@@ -310,6 +320,14 @@ function currentPlan({ task, plans, grants }: TaskPhaseFacts) {
     approvedAt: approvals.map((grant) => grant.grantedAt),
     writeApprovedAt,
   };
+}
+
+export type PlanStanding = "approved" | "draft" | "before_reset";
+
+export function planStanding(facts: PlanFacts): PlanStanding {
+  const plan = currentPlan(facts);
+  if (!plan) return "before_reset";
+  return plan.mayWrite ? "approved" : "draft";
 }
 
 function movedOnSince(

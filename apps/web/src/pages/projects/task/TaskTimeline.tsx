@@ -20,7 +20,7 @@ import { Notice } from "../../../components/Notice";
 import { toolStepCount } from "../../../lib/chat/tool-activity-view";
 import { useQueryUserId } from "../../../lib/query/query";
 import { threadRunError } from "../../../lib/query/thread-events";
-import { approvedCurrentPlan } from "../plan-state";
+import { approvedCurrentPlan, hasActiveGrant } from "../plan-state";
 import type { PlanDecision, useApprovePlan } from "../screen/task-actions";
 import { useRefusal } from "../screen/task-refusals";
 import type { TaskThread } from "../screen/use-task-thread";
@@ -75,32 +75,32 @@ function Message({
       );
     case "ask": {
       const runId = message.runId ?? "";
-      const approvedAt = task.phase === "asking" ? approvedCurrentPlan(task)?.approvedAt : null;
+      const plan = approvedCurrentPlan(task);
       const approvedSince =
+        task.phase === "asking" &&
         block.status === "pending" &&
-        approvedAt != null &&
-        Date.parse(approvedAt) > Date.parse(message.createdAt);
-      const card = (
-        <AskCard
-          block={block}
-          canAnswer={block.status === "pending"}
-          canDismiss={block.status === "pending"}
-          onAnswer={(answer, fields, remember) =>
-            thread.answer(runId, message.id, answer, {
-              ...(fields ? { fields } : {}),
-              ...(remember === false ? { remember: false } : {}),
-            })
-          }
-          onDismiss={() => thread.answer(runId, message.id, "", { dismiss: true })}
-        />
-      );
-      if (!approvedSince) return card;
+        plan?.approvedAt != null &&
+        hasActiveGrant(task, plan, "workspace.write") &&
+        Date.parse(plan.approvedAt) > Date.parse(message.createdAt);
       return (
         <div className="space-y-2">
-          {card}
-          <p className="text-body-sm text-muted-foreground">
-            <Trans>Plan approved. Answer this to continue.</Trans>
-          </p>
+          <AskCard
+            block={block}
+            canAnswer={block.status === "pending"}
+            canDismiss={block.status === "pending"}
+            onAnswer={(answer, fields, remember) =>
+              thread.answer(runId, message.id, answer, {
+                ...(fields ? { fields } : {}),
+                ...(remember === false ? { remember: false } : {}),
+              })
+            }
+            onDismiss={() => thread.answer(runId, message.id, "", { dismiss: true })}
+          />
+          {approvedSince ? (
+            <p className="text-body-sm text-muted-foreground">
+              <Trans>Plan approved. Answer this to continue.</Trans>
+            </p>
+          ) : null}
         </div>
       );
     }

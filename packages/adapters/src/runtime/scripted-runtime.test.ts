@@ -7,6 +7,7 @@ import {
 } from "@rakazo/core";
 import { describe, expect, it, vi } from "vitest";
 import { devTaskSystemContext } from "../dev-workspace/dev-workspace.prompt.js";
+import type { PlanStanding } from "../dev-workspace/workspace-task-phase.js";
 import { helperPrompt, resultPrompt } from "../tasks/background-helpers.prompt.js";
 import { withoutRunningSubagents } from "./scripted-prompt-blocks.js";
 import { inferScript, ScriptedAgentRuntime } from "./scripted-runtime.js";
@@ -118,12 +119,8 @@ describe("inferScript development tasks", () => {
   };
   const taskTurn = (
     message: string,
-    activePlan: DevPlanRevision | null,
-    overrides?: {
-      workspaceGeneration?: number;
-      approvedPlanVersion?: number | null;
-      approvedWorkspaceGeneration?: number | null;
-    },
+    plan: DevPlanRevision | null,
+    standing: PlanStanding = "approved",
   ) =>
     `<dev_workspace>\n${devTaskSystemContext({
       projectName: "Fixture",
@@ -134,10 +131,7 @@ describe("inferScript development tasks", () => {
       baseCommit: "0".repeat(40),
       workspaceGeneration: 1,
       isHelper: false,
-      activePlan,
-      approvedPlanVersion: activePlan?.status === "approved" ? activePlan.version : null,
-      approvedWorkspaceGeneration: activePlan?.status === "approved" ? 1 : null,
-      ...overrides,
+      latestPlan: plan && { ...plan, standing },
       checkCommands: [{ name: "patch-whitespace", command: "builtin", args: ["patch-whitespace"] }],
       projectPreferences: [],
       taskPreferences: [],
@@ -158,17 +152,11 @@ describe("inferScript development tasks", () => {
         },
       },
     ]);
-    const draftPlan = { ...approvedPlan, status: "draft" as const };
-    expect(inferScript(taskTurn("Go ahead.", draftPlan))[0]?.toolCalls).toBeUndefined();
-    expect(
-      inferScript(
-        taskTurn("Go ahead.", approvedPlan, {
-          workspaceGeneration: 2,
-          approvedPlanVersion: null,
-          approvedWorkspaceGeneration: null,
-        }),
-      ),
-    ).toEqual([{ assistant: "Waiting for you to approve the plan.", complete: true }]);
+    for (const standing of ["draft", "before_reset"] as const) {
+      expect(inferScript(taskTurn("Go ahead.", approvedPlan, standing))).toEqual([
+        { assistant: "Waiting for you to approve the plan.", complete: true },
+      ]);
+    }
     expect(
       inferScript(taskTurn("Plan v1 is approved. Continue implementing.", approvedPlan))[0]
         ?.toolCalls,

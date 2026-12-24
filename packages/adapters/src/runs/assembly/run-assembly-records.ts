@@ -32,6 +32,7 @@ import {
 import { privateChatComputer } from "../../computers/member-computers.js";
 import { formatAgentEnvironmentInstruction } from "../../computers/sandbox/agent-environment.prompt.js";
 import { credentialProxyInstruction } from "../../credential-proxy/credential-proxy.prompt.js";
+import { taskPhaseGrantRead } from "../../dev-workspace/workspace-task-phase.js";
 import {
   connectedContext,
   loadLivePlugins,
@@ -353,6 +354,7 @@ export async function loadRunRecords(
         include: {
           project: true,
           plans: { orderBy: { version: "desc" }, take: 1 },
+          grants: taskPhaseGrantRead,
         },
       })
     : null;

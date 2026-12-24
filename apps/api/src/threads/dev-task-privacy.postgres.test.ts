@@ -900,9 +900,9 @@ describePostgres(
       const postResetReq = capturedRequests.at(-1)!;
       expect(postResetReq.prompt).toContain("(workspace generation 2)");
       expect(postResetReq.prompt).toContain(
-        "Current plan v2 (draft, revised by user): Add triple helper per user review",
+        "No current plan. Plan v2 was for the workspace before it was reset: Add triple helper per user review",
       );
-      expect(postResetReq.prompt).not.toContain("Current plan v2 (approved,");
+      expect(postResetReq.prompt).not.toContain("Current plan v2");
       expect(JSON.stringify(byName("post-reset:workspace_write_file"))).toContain(
         "workspace generation",
       );
