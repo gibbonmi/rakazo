@@ -2220,6 +2220,50 @@ describe("Approving a plan", () => {
     expect(host.textContent).not.toContain("offline");
   });
 
+  const askingWithDraft: DevTaskDetail = {
+    ...plannedTask,
+    phase: "asking",
+    planApprovalWhileAsking: { replyToMessageId: "msg-ask" },
+  };
+
+  it("approves a draft plan beside the open question and answers it with the go-ahead", async () => {
+    servePlanned(askingWithDraft);
+    await open();
+
+    await click("Approve");
+
+    expect(operations()).toEqual(["workspace.write", "workspace.check"]);
+    expect(sentTo("threads/send")).toMatchObject([
+      { clientNonce: "continue:approve:v1:g1:write", replyToMessageId: "msg-ask" },
+    ]);
+  });
+
+  it("offers no approval beside a question unless the server says the plan can be approved", async () => {
+    servePlanned({ ...askingWithDraft, planApprovalWhileAsking: undefined });
+    await open();
+    expect(control("Approve")).toBeUndefined();
+  });
+
+  it("keeps a lost go-ahead's error while the question it answers is still open", async () => {
+    const server = servePlanned(askingWithDraft);
+    dropNext("threads/send");
+    answer("threads/get", { ...sampleSnapshot, messages: [userMessage(4)] });
+    const approve = reads["devWorkspace/plans/approve"]!;
+    answer("devWorkspace/plans/approve", async (input: Input) => {
+      const approved = await approve(input);
+      server.task = { ...server.task, phase: "asking", planApprovalWhileAsking: undefined };
+      return approved;
+    });
+    await open();
+
+    await click("Approve");
+    expect(host.textContent).toContain("offline");
+
+    server.task = { ...server.task, phase: "working" };
+    await signal("runs");
+    expect(host.textContent).not.toContain("offline");
+  });
+
   it("sends nothing more when the plan changed, and shows the plan there is now", async () => {
     const server = servePlanned();
     await open();

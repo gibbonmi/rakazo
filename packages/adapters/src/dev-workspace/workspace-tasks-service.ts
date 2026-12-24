@@ -69,6 +69,7 @@ import {
   isUnfinishedCheck,
   liveCheckStatus,
   readAnsweredThreads,
+  readPlanApprovalWhileAsking,
   readThreadTurns,
   taskPhase,
   taskPhaseGrantRead,
@@ -483,7 +484,7 @@ export async function getDevTaskDetail(
   const writerActive =
     [...checks, ...phaseChecks].some(isUnfinishedCheck) &&
     (await isTaskWriterActive(deps.prisma, task.id));
-  const phase = taskPhase({
+  const phaseFacts = {
     task: freshTask,
     plans,
     grants: freshTask.grants,
@@ -491,13 +492,17 @@ export async function getDevTaskDetail(
     checks: phaseChecks,
     writerActive,
     turn,
-  });
-  const answers = await readAnsweredThreads(
-    deps.prisma,
-    actor,
-    [{ threadId: task.threadId, botId: task.botId, phase }],
-    turns,
-  );
+  };
+  const phase = taskPhase(phaseFacts);
+  const [answers, planApprovalWhileAsking] = await Promise.all([
+    readAnsweredThreads(
+      deps.prisma,
+      actor,
+      [{ threadId: task.threadId, botId: task.botId, phase }],
+      turns,
+    ),
+    readPlanApprovalWhileAsking(deps.prisma, actor, task, phaseFacts),
+  ]);
   const repoPath = task.project.repositoryPath;
   const branches = candidates.some((row) => row.acceptedRef) ? await readBranches(repoPath) : [];
   const mappedCandidates = candidates.map((row) => ({
@@ -557,6 +562,7 @@ export async function getDevTaskDetail(
     pinnedSkills: parsePinnedSkills(freshTask.id, freshTask.pinnedSkills),
     taskPreferences: parseTaskPreferences(freshTask.id, freshTask.taskPreferences),
     effectiveModel,
+    planApprovalWhileAsking,
     plans: plans.map(mapPlanRevision),
     grants: grants.map(mapPlanGrant),
     candidates: mappedCandidates,

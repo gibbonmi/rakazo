@@ -2309,34 +2309,61 @@ describePostgres(
       expect((await asked()).ask).toMatchObject({ answer: "The formatter." });
     });
 
-    it.each(["drifted", "interrupted", "a new workspace", "a click"])(
-      "offers no approval beside a question when the task has or needs %s",
-      async (reason) => {
-        const ctx = await seedDraftAndQuestion();
-        const { taskId, run, offered, expectPhase } = ctx;
-        expect(await offered()).toBeTruthy();
-        if (reason === "drifted") await ctx.editOnDisk(taskId);
-        else
-          await runAsSystem("change what stands behind the question", async () => {
-            if (reason === "interrupted")
-              await system.devTask.update({ where: { id: taskId }, data: { status: reason } });
-            else if (reason === "a new workspace")
-              await system.devTask.update({
-                where: { id: taskId },
-                data: { workspaceGeneration: 2 },
-              });
-            else
-              await system.message.updateMany({
-                where: { runId: run.id, role: "bot" },
-                data: {
-                  blocks: [{ kind: "ask", text: "Token", input: "secret", status: "pending" }],
-                },
-              });
-          });
-        await expectPhase(taskId, "asking");
-        expect(await offered()).toBeUndefined();
-      },
-    );
+    it.each([
+      { behind: "an interrupted workspace", task: { status: "interrupted" } },
+      { behind: "a plan for an earlier workspace", task: { workspaceGeneration: 2 } },
+    ])("offers no approval beside a question with $behind", async ({ task }) => {
+      const { taskId, offered, expectPhase } = await seedDraftAndQuestion();
+      expect(await offered()).toBeTruthy();
+      await runAsSystem("change what stands behind the question", () =>
+        system.devTask.update({ where: { id: taskId }, data: task }),
+      );
+      await expectPhase(taskId, "asking");
+      expect(await offered()).toBeUndefined();
+    });
+
+    it("offers no approval beside a question while a check runs or once the files drifted", async () => {
+      const ctx = await seedChangedTask();
+      const { taskId, client, candidate, send, savePlan, taskRow, expectPhase } = ctx;
+      const offered = async () =>
+        (await client.devWorkspace.tasks.get({ taskId })).planApprovalWhileAsking;
+      await send(taskId, "Also label exabytes.");
+      await savePlan(taskId, []);
+      await askPerson(await newestRun((await taskRow(taskId)).threadId));
+      expect(await offered()).toBeTruthy();
+
+      await ctx.recordCheck(taskId, candidate.id, "patch-whitespace", "running");
+      const lease = { key: `dev-task-writer:${taskId}`, fence: 99n };
+      await runAsSystem("a writer runs the check", () =>
+        system.lease.upsert({
+          where: { key: lease.key },
+          create: { ...lease, expiresAt: new Date(Date.now() + 60_000) },
+          update: { expiresAt: new Date(Date.now() + 60_000) },
+        }),
+      );
+      expect(await offered()).toBeUndefined();
+      await runAsSystem("the writer lets go", () =>
+        system.lease.update({ where: { key: lease.key }, data: { expiresAt: new Date(0) } }),
+      );
+      expect(await offered()).toBeTruthy();
+
+      await ctx.editOnDisk(taskId);
+      await expectPhase(taskId, "asking");
+      expect(await offered()).toBeUndefined();
+    });
+
+    it("offers no approval beside a request that typed text cannot answer", async () => {
+      const { taskId, asked, offered, expectPhase } = await seedDraftAndQuestion();
+      const { messageId } = await asked();
+      await runAsSystem("ask for a secret instead", () =>
+        system.message.update({
+          where: { id: messageId },
+          data: { blocks: [{ kind: "ask", text: "Token", input: "secret", status: "pending" }] },
+        }),
+      );
+      await expectPhase(taskId, "asking");
+      expect(await offered()).toBeUndefined();
+    });
 
     it.each([
       { change: "a new plan", workspaceGeneration: 1 },

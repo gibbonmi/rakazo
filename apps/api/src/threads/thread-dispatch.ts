@@ -449,7 +449,8 @@ export async function sendThreadMessage(
             routine: { select: { inChat: true } },
           },
         });
-        if (goAhead) await assertGoAhead(tx, goAhead, activeRuns);
+        const targetedRunId = targetedQuestionRun(activeRuns);
+        if (goAhead) await assertGoAhead(tx, goAhead, activeRuns, targetedRunId);
         if (wakeBot && input.imageHandling === "confirm") {
           await assertImageRecipients(tx, actor, target, text, attachmentBlocks, {
             botId: target.botId,
@@ -510,7 +511,6 @@ export async function sendThreadMessage(
           throw new ORPCError("BAD_REQUEST", { message: MODEL_REQUIRED_SEND_ERROR });
         }
         const answered: typeof activeRuns = [];
-        const targetedRunId = targetedQuestionRun(activeRuns);
         // Someone else's question stays on its card; this message starts the sender's own run.
         for (const run of activeRuns.filter(
           (run) =>

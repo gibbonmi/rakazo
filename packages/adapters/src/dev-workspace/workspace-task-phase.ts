@@ -1,9 +1,12 @@
-import type { DevTaskPhase, MessageBlock } from "@rakazo/contracts";
+import type { DevTaskDetail, DevTaskPhase, MessageBlock } from "@rakazo/contracts";
 import { RunStatus } from "@rakazo/contracts";
 import {
+  ACTIVE_RUN_STATUSES,
   BACKGROUND_HELPER_TRIGGER,
   BACKGROUND_RUN_TRIGGERS,
   isBackgroundRunTrigger,
+  isRunWaitingOnUser,
+  isRunWorking,
   isTerminal,
   userVisibleMessages,
   visibleTranscriptBlock,
@@ -11,7 +14,7 @@ import {
   WORKING_RUN_STATUSES,
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import { contentEncryptionOf, readMessageBlocks } from "@rakazo/db";
+import { contentEncryptionOf, findTextAnswerableAsk, readMessageBlocks } from "@rakazo/db";
 import { parsePlanStringList } from "./workspace-service-shared.js";
 
 type CheckReceipt = { checkName: string; status: string; createdAt: Date };
@@ -357,4 +360,29 @@ export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
   if (candidate?.acceptedAt) return "accepted";
   if (plan) return plan.mayWrite ? "stopped" : "plan_ready";
   return turn.kind === "stopped" && facts.plans.length === 0 ? "stopped" : "new";
+}
+
+export async function readPlanApprovalWhileAsking(
+  prisma: PrismaClient,
+  actor: { userId: string },
+  { threadId, botId }: { threadId: string; botId: string },
+  facts: TaskPhaseFacts,
+): Promise<DevTaskDetail["planApprovalWhileAsking"]> {
+  if (facts.turn.kind !== "asking") return undefined;
+  if (taskPhase({ ...facts, turn: { kind: "idle" } }) !== "plan_ready") return undefined;
+  const runs = await prisma.run.findMany({
+    where: { threadId, botId, status: { in: [...ACTIVE_RUN_STATUSES] } },
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    select: { id: true, status: true, trigger: true, userId: true },
+  });
+  if (runs.some((run) => isRunWorking(run.status) && !isBackgroundRunTrigger(run.trigger)))
+    return undefined;
+  const waiting = runs.filter((run) => isRunWaitingOnUser(run.status));
+  if (waiting.length === 0) return { replyToMessageId: null };
+  for (const run of waiting) {
+    if (run.status !== "waiting_input" || run.userId !== actor.userId) continue;
+    const question = await findTextAnswerableAsk(prisma, { threadId, runId: run.id });
+    if (question) return { replyToMessageId: question.messageId };
+  }
+  return undefined;
 }
