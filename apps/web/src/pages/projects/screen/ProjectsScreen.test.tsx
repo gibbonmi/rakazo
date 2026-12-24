@@ -2275,7 +2275,10 @@ describe("Approving a plan", () => {
       blocks: [{ kind: "ask", text: "Registry token", input: "secret", status: "pending" }],
     });
     await open();
-    await settle();
+    await vi.waitFor(async () => {
+      await settle();
+      expect(field('input[type="password"]')).not.toBeNull();
+    });
     const typed = await enterText('input[type="password"]', "fake-token");
 
     await click("Approve plan", planCard());
