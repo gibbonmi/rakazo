@@ -2223,10 +2223,10 @@ describe("Approving a plan", () => {
 
   const planCard = () => document.body.querySelector('section[aria-label="Plan"]')!;
 
-  it("approves a draft plan beside an open question and leaves the question to the person", async () => {
+  function serveAskingBesideDraft(ask = ASKING_BESIDE_PLAN.draft.snapshot.messages.at(-1)!) {
     const { task, snapshot } = ASKING_BESIDE_PLAN.draft;
     const server = servePlanned(task);
-    answer("threads/get", snapshot);
+    answer("threads/get", { ...snapshot, messages: [...snapshot.messages.slice(0, -1), ask] });
     const approve = reads["devWorkspace/plans/approve"]!;
     answer("devWorkspace/plans/approve", async (input: Input) => {
       const approved = await approve(input);
@@ -2238,6 +2238,10 @@ describe("Approving a plan", () => {
       };
       return approved;
     });
+  }
+
+  it("approves a draft plan beside an open question and leaves the question to the person", async () => {
+    serveAskingBesideDraft();
     await open();
     expect(host.textContent).not.toContain("Answer this to continue");
 
@@ -2249,6 +2253,36 @@ describe("Approving a plan", () => {
     expect(host.textContent).toContain("Plan approved. Answer this to continue.");
     await click("Revise the plan");
     expect(sentTo("threads/answer")).toMatchObject([{ messageId: "msg-3", answer: "revise" }]);
+  });
+
+  it("keeps an answer the person is typing when they approve the plan", async () => {
+    serveAskingBesideDraft();
+    await open();
+    await click("Something else");
+    const typed = await enterText('input[aria-label="Something else"]', "Only after the release");
+
+    await click("Approve plan", planCard());
+
+    expect(host.textContent).toContain("Plan approved. Answer this to continue.");
+    expect(field('input[aria-label="Something else"]')).toBe(typed);
+    expect(typed.value).toBe("Only after the release");
+  });
+
+  it("keeps a secret the person is typing when they approve the plan", async () => {
+    const ask = ASKING_BESIDE_PLAN.draft.snapshot.messages.at(-1)!;
+    serveAskingBesideDraft({
+      ...ask,
+      blocks: [{ kind: "ask", text: "Registry token", input: "secret", status: "pending" }],
+    });
+    await open();
+    await settle();
+    const typed = await enterText('input[type="password"]', "fake-token");
+
+    await click("Approve plan", planCard());
+
+    expect(host.textContent).toContain("Plan approved. Answer this to continue.");
+    expect(field('input[type="password"]')).toBe(typed);
+    expect(typed.value).toBe("fake-token");
   });
 
   it("offers no approval beside a question unless the server says the plan can be approved", async () => {

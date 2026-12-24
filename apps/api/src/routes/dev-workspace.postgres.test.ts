@@ -2293,36 +2293,23 @@ describePostgres(
         operationKey: "approve:v1:g1:write",
       });
 
-    it.each([
+    const draftPlanCall: BotCall = [
+      "workspace_save_plan",
       {
-        question: "Approve plan v1?",
-        options: ["Approve plan v1", "Revise the plan"],
-        approves: true,
+        summary: "Label petabyte sizes",
+        steps: [{ id: "s1", title: "Edit the formatter" }],
+        write_scope: ["src/"],
       },
-      { question: "Delete the old formatter?", options: ["Delete it", "Keep it"], approves: true },
-      {
-        question: "Approve plan v1?",
-        options: ["Approve plan v1", "Revise the plan"],
-        approves: false,
-      },
-    ])("keeps $question the person's to answer, plan approved: $approves", async (asks) => {
-      const { question, options, approves } = asks;
+    ];
+
+    async function seedAskingTurn(question: string, options: string[], ...before: BotCall[]) {
       const ctx = await seedTaskList();
-      const { ownerActor, client, expectPhase } = ctx;
+      const { ownerActor, client } = ctx;
       const taskId = await ctx.createTask("Label petabyte sizes");
       await ctx.send(taskId, "Label petabyte sizes.");
       const run = await newestRun((await ctx.taskRow(taskId)).threadId);
       await runBotTurn(ownerActor, run.id, [
-        [
-          [
-            "workspace_save_plan",
-            {
-              summary: "Label petabyte sizes",
-              steps: [{ id: "s1", title: "Edit the formatter" }],
-              write_scope: ["src/"],
-            },
-          ],
-        ],
+        ...before.map((call) => [call]),
         [["ask_user", { question, options }]],
       ]);
       const asked = async () => {
@@ -2331,36 +2318,133 @@ describePostgres(
         const ask = message.blocks.find(({ kind }) => kind === "ask");
         return { messageId: message.id, ask, messages: messages.length };
       };
+      await ctx.expectPhase(taskId, "asking");
+      const answerThenWrite = async () => {
+        await client.threads.answer({
+          devTaskId: taskId,
+          runId: run.id,
+          messageId: (await asked()).messageId,
+          answer: options[0]!,
+        });
+        const { results, toolReplies } = await runBotTurn(ownerActor, run.id, [
+          [["workspace_write_file", { path: "src/resumed.mjs", content: "// resumed\n" }]],
+        ]);
+        const told = JSON.parse(toolReplies[0]!);
+        return { wrote: results[0], told: typeof told === "string" ? told : JSON.stringify(told) };
+      };
+      return { ...ctx, taskId, asked, answerThenWrite };
+    }
+
+    const wrote = expect.objectContaining({ ok: true });
+    const writeRefused = { error: expect.stringMatching(/approv/i) };
+
+    it.each([
+      { question: "Approve plan v1?", options: ["Approve plan v1", "Revise the plan"] },
+      { question: "Delete the old formatter?", options: ["Delete it", "Keep it"] },
+    ])("leaves $question to the person when they approve the plan", async (asks) => {
+      const { question, options } = asks;
+      const ctx = await seedAskingTurn(question, options, draftPlanCall);
+      const { taskId, asked, answerThenWrite, expectPhase } = ctx;
       const before = await asked();
       expect(before.ask).toMatchObject({ text: question, status: "pending" });
-      await expectPhase(taskId, "asking");
       expect(await offersApproval(ctx, taskId)).toBe(true);
 
-      if (approves) {
-        await approveDraft(ctx, taskId);
-        expect(await offersApproval(ctx, taskId)).toBeUndefined();
-        expect(await asked()).toEqual(before);
-        await expectPhase(taskId, "asking");
-      }
+      await approveDraft(ctx, taskId);
+      expect(await offersApproval(ctx, taskId)).toBeUndefined();
+      expect(await asked()).toEqual(before);
+      await expectPhase(taskId, "asking");
 
-      const answer = options[0]!;
-      await client.threads.answer({
-        devTaskId: taskId,
-        runId: run.id,
-        messageId: before.messageId,
-        answer,
+      const resumed = await answerThenWrite();
+      expect(resumed).toEqual({ wrote, told: expect.stringContaining(options[0]!) });
+      await expectPhase(taskId, "changed");
+    });
+
+    type AskingTurn = Awaited<ReturnType<typeof seedAskingTurn>>;
+    const recoverTask = (
+      { client, taskId }: AskingTurn,
+      action: "reset_to_base" | "capture_drift",
+    ) => client.devWorkspace.workspace.recover({ taskId, action, operationKey: randomUUID() });
+
+    it.each<{
+      state: string;
+      whileAsking: (ctx: AskingTurn) => Promise<unknown>;
+      told: string;
+      write: unknown;
+    }>([
+      {
+        state: "still a draft",
+        whileAsking: async () => undefined,
+        told: "Current plan v1 (draft, revised by bot): Label petabyte sizes",
+        write: writeRefused,
+      },
+      {
+        state: "approved",
+        whileAsking: (ctx) => approveDraft(ctx, ctx.taskId),
+        told: "Current plan v1 (approved, revised by bot): Label petabyte sizes",
+        write: wrote,
+      },
+      {
+        state: "replaced after its approval",
+        whileAsking: async (ctx) => {
+          await approveDraft(ctx, ctx.taskId);
+          await ctx.savePlan(ctx.taskId, []);
+        },
+        told: "Current plan v2 (draft, revised by user): Change the formatter",
+        write: writeRefused,
+      },
+      {
+        state: "approved, and the approval withdrawn since",
+        whileAsking: async (ctx) => {
+          await approveDraft(ctx, ctx.taskId);
+          const { projects } = ctx.client.devWorkspace;
+          await projects.archive({ projectId: ctx.project.id });
+          await projects.archive({ projectId: ctx.project.id, archived: false });
+        },
+        told: "Current plan v1 (draft, revised by bot): Label petabyte sizes",
+        write: writeRefused,
+      },
+      {
+        state: "for a workspace that was reset",
+        whileAsking: async (ctx) => {
+          await approveDraft(ctx, ctx.taskId);
+          await recoverTask(ctx, "reset_to_base");
+        },
+        told: "No current plan. Plan v1 was for the workspace before it was reset: Label petabyte sizes",
+        write: writeRefused,
+      },
+      {
+        state: "approved, with drifted files captured",
+        whileAsking: async (ctx) => {
+          await approveDraft(ctx, ctx.taskId);
+          await ctx.edit(ctx.taskId, 1, cleanEdit);
+          await ctx.editOnDisk(ctx.taskId);
+          await recoverTask(ctx, "capture_drift");
+        },
+        told: "Current plan v1 (approved, revised by bot): Label petabyte sizes",
+        write: wrote,
+      },
+    ])("tells a resumed agent the truth about a plan that is $state", async (plan) => {
+      const ctx = await seedAskingTurn(
+        "Which file?",
+        ["The formatter", "The parser"],
+        draftPlanCall,
+      );
+      await plan.whileAsking(ctx);
+      const resumed = await ctx.answerThenWrite();
+      expect(
+        resumed.told.match(/(?:No current|Current) plan.*?sizes|Current plan.*formatter/)?.[0],
+      ).toBe(plan.told);
+      expect(resumed.wrote).toEqual(plan.write);
+    });
+
+    it("tells a resumed agent nothing about a plan when none was saved", async () => {
+      const ctx = await seedAskingTurn("Which file?", ["The formatter", "The parser"]);
+      expect(await offersApproval(ctx, ctx.taskId)).toBeUndefined();
+      const resumed = await ctx.answerThenWrite();
+      expect(resumed).toEqual({
+        wrote: writeRefused,
+        told: "Selected choice choice-1: The formatter",
       });
-      const { results, toolReplies } = await runBotTurn(ownerActor, run.id, [
-        [["workspace_write_file", { path: "src/formatter.mjs", content: cleanEdit }]],
-      ]);
-      expect(toolReplies[0]).toContain(answer);
-      expect(toolReplies[0]).toContain(`Current plan v1 (${approves ? "approved" : "draft"}`);
-      expect(results).toEqual([
-        approves
-          ? expect.objectContaining({ ok: true })
-          : { error: expect.stringContaining("approved current plan") },
-      ]);
-      await expectPhase(taskId, approves ? "changed" : "plan_ready");
     });
 
     async function seedDraftAndQuestion() {
