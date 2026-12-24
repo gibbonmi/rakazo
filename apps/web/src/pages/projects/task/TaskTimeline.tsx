@@ -20,6 +20,7 @@ import { Notice } from "../../../components/Notice";
 import { toolStepCount } from "../../../lib/chat/tool-activity-view";
 import { useQueryUserId } from "../../../lib/query/query";
 import { threadRunError } from "../../../lib/query/thread-events";
+import { approvedCurrentPlan } from "../plan-state";
 import type { PlanDecision, useApprovePlan } from "../screen/task-actions";
 import { useRefusal } from "../screen/task-refusals";
 import type { TaskThread } from "../screen/use-task-thread";
@@ -74,7 +75,12 @@ function Message({
       );
     case "ask": {
       const runId = message.runId ?? "";
-      return (
+      const approvedAt = task.phase === "asking" ? approvedCurrentPlan(task)?.approvedAt : null;
+      const approvedSince =
+        block.status === "pending" &&
+        approvedAt != null &&
+        Date.parse(approvedAt) > Date.parse(message.createdAt);
+      const card = (
         <AskCard
           block={block}
           canAnswer={block.status === "pending"}
@@ -87,6 +93,15 @@ function Message({
           }
           onDismiss={() => thread.answer(runId, message.id, "", { dismiss: true })}
         />
+      );
+      if (!approvedSince) return card;
+      return (
+        <div className="space-y-2">
+          {card}
+          <p className="text-body-sm text-muted-foreground">
+            <Trans>Plan approved. Answer this to continue.</Trans>
+          </p>
+        </div>
       );
     }
     case "tool_question":
@@ -137,7 +152,7 @@ function TimelineRow({
           task={task}
           item={item}
           approve={
-            view.next === "approve" || view.phase === "failed" || task.planApprovalWhileAsking
+            view.next === "approve" || view.phase === "failed" || task.planApprovableWhileAsking
               ? { ...approval, primary: view.next === "approve" }
               : null
           }

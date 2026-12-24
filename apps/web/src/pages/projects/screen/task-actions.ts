@@ -199,6 +199,7 @@ export function useApprovePlan(task: DevTaskDetail, thread: TaskThread, phase: T
             ...grant,
           });
         }
+        if (clicked.phase === "asking") return;
         sending = true;
         const input = { planVersion };
         await client.threads.send({

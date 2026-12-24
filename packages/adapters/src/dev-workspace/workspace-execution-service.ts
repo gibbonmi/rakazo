@@ -23,7 +23,7 @@ import {
   verifyLineFeedbackAnchor,
 } from "./workspace-git.js";
 import type { DevPlanOperation } from "./workspace-plan-grants.js";
-import { resolveApprovedPlanOperation } from "./workspace-plan-grants.js";
+import { approvablePlan, resolveApprovedPlanOperation } from "./workspace-plan-grants.js";
 import { assertPathInWriteScope, resolveAuthorizedRepository } from "./workspace-security.js";
 import type { DevWorkspaceDeps, WorkspaceActor } from "./workspace-service-shared.js";
 import {
@@ -313,7 +313,10 @@ export async function approveDevPlanRevision(
     return deps.prisma.$transaction(async (tx) => {
       await assertLeaseHeld(tx, lease);
       await tx.$queryRaw`SELECT id FROM dev_tasks WHERE id = ${task.id} FOR UPDATE`;
-      const latest = await tx.devTask.findUniqueOrThrow({ where: { id: task.id } });
+      const latest = await tx.devTask.findUniqueOrThrow({
+        where: { id: task.id },
+        include: { project: { select: { archivedAt: true } } },
+      });
       const existingGrant = await tx.devPlanGrant.findUnique({
         where: { taskId_operationKey: { taskId: task.id, operationKey: input.operationKey } },
       });
@@ -344,36 +347,12 @@ export async function approveDevPlanRevision(
         });
         return { plan: existingPlan, grant: existingGrant };
       }
-      if (latest.activeOperationKey || latest.status === "interrupted") {
-        throw new ClientError(
-          "CONFLICT",
-          "Cannot approve a plan while a workspace operation is active or interrupted. Reconcile first.",
-        );
-      }
-      if (latest.workspaceGeneration !== input.workspaceGeneration) {
-        throw new ClientError(
-          "CONFLICT",
-          `Approval targets workspace generation ${input.workspaceGeneration}, but task is at generation ${latest.workspaceGeneration}.`,
-        );
-      }
-      if (latest.activePlanVersion !== input.planVersion) {
-        throw new ClientError(
-          "CONFLICT",
-          `Approval targets plan v${input.planVersion}, but current plan is v${latest.activePlanVersion}.`,
-        );
-      }
-      const plan = await tx.devPlanRevision.findUnique({
-        where: { taskId_version: { taskId: task.id, version: input.planVersion } },
+      const plans = await tx.devPlanRevision.findMany({
+        where: { taskId: task.id, version: input.planVersion },
       });
-      if (!plan || plan.workspaceGeneration !== latest.workspaceGeneration) {
-        throw new ClientError("CONFLICT", "The requested plan revision is stale or missing.");
-      }
-      if (plan.status === "superseded" || plan.status === "invalidated") {
-        throw new ClientError(
-          "CONFLICT",
-          "This plan revision was superseded and cannot be approved.",
-        );
-      }
+      const approvable = approvablePlan(latest, plans, input);
+      if ("refusal" in approvable) throw new ClientError("CONFLICT", approvable.refusal);
+      const { plan } = approvable;
       const now = new Date();
       const updatedPlan = await tx.devPlanRevision.update({
         where: { id: plan.id },

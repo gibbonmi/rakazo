@@ -209,6 +209,7 @@ function modelTurnRequest(
     runtimeHistory,
     resumeHistoryMessageIds,
     resumeAnswerReplyContexts,
+    resumePlanLine,
     taskPrompt,
     taughtSkillsLine,
     turnCheckpoint,
@@ -425,7 +426,10 @@ function modelTurnRequest(
     },
     resumeToolResult: {
       historyMessageIds: resumeHistoryMessageIds,
-      content: [{ type: "text", text: takeoverResume?.promptNote ?? taskPrompt }],
+      content: [
+        { type: "text", text: takeoverResume?.promptNote ?? taskPrompt },
+        ...(resumePlanLine ? [{ type: "text" as const, text: resumePlanLine }] : []),
+      ],
     },
     script,
     allowSilentEmpty: allowSilentEmptyRun,

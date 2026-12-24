@@ -38,6 +38,7 @@ import {
   resolveBaseCommit,
   taskStateDirectory,
 } from "./workspace-git.js";
+import { approvablePlan } from "./workspace-plan-grants.js";
 import { resolveAuthorizedRepository, resolveProjectRepository } from "./workspace-security.js";
 import type {
   AuthorizedDevTask,
@@ -68,8 +69,8 @@ import {
   everyNamedCheckPassed,
   isUnfinishedCheck,
   liveCheckStatus,
+  planReadyBehindQuestion,
   readAnsweredThreads,
-  readPlanApprovalWhileAsking,
   readThreadTurns,
   taskPhase,
   taskPhaseGrantRead,
@@ -494,15 +495,19 @@ export async function getDevTaskDetail(
     turn,
   };
   const phase = taskPhase(phaseFacts);
-  const [answers, planApprovalWhileAsking] = await Promise.all([
-    readAnsweredThreads(
-      deps.prisma,
-      actor,
-      [{ threadId: task.threadId, botId: task.botId, phase }],
-      turns,
-    ),
-    readPlanApprovalWhileAsking(deps.prisma, actor, task, phaseFacts),
-  ]);
+  const planApprovable =
+    planReadyBehindQuestion(phaseFacts) &&
+    "plan" in
+      approvablePlan({ ...freshTask, project: task.project }, plans, {
+        planVersion: freshTask.activePlanVersion,
+        workspaceGeneration: freshTask.workspaceGeneration,
+      });
+  const answers = await readAnsweredThreads(
+    deps.prisma,
+    actor,
+    [{ threadId: task.threadId, botId: task.botId, phase }],
+    turns,
+  );
   const repoPath = task.project.repositoryPath;
   const branches = candidates.some((row) => row.acceptedRef) ? await readBranches(repoPath) : [];
   const mappedCandidates = candidates.map((row) => ({
@@ -562,7 +567,7 @@ export async function getDevTaskDetail(
     pinnedSkills: parsePinnedSkills(freshTask.id, freshTask.pinnedSkills),
     taskPreferences: parseTaskPreferences(freshTask.id, freshTask.taskPreferences),
     effectiveModel,
-    planApprovalWhileAsking,
+    ...(planApprovable && { planApprovableWhileAsking: true as const }),
     plans: plans.map(mapPlanRevision),
     grants: grants.map(mapPlanGrant),
     candidates: mappedCandidates,

@@ -49,6 +49,23 @@ export function requiredSkillRefusal(skill: string, problem: RequiredSkillProble
   return `The plan was not saved. This project requires the skill ${name}, and you had not read it in this turn when you sent the plan. Call skill_read with name ${name} and no file, wait for its text, follow it, then call workspace_save_plan again. You can send the same plan.`;
 }
 
+export function currentPlanLine(
+  plan: DevPlanRevision,
+  task: {
+    workspaceGeneration: number;
+    approvedPlanVersion: number | null;
+    approvedWorkspaceGeneration: number | null;
+  },
+): string {
+  const planApproved =
+    task.approvedPlanVersion === plan.version &&
+    task.approvedWorkspaceGeneration === task.workspaceGeneration &&
+    plan.workspaceGeneration === task.workspaceGeneration &&
+    plan.status === "approved";
+  const planStatus = planApproved ? "approved" : plan.status === "approved" ? "draft" : plan.status;
+  return `Current plan v${plan.version} (${planStatus}, revised by ${plan.createdByActor}): ${plan.summary}`;
+}
+
 export function devTaskSystemContext(input: {
   projectName: string;
   repositoryKey: string;
@@ -76,19 +93,7 @@ export function devTaskSystemContext(input: {
       : "Access mode: task-isolated native executor. Propose or revise a plan with workspace_save_plan before editing files. File edits only succeed after the user approves the current plan revision and within its write scope.",
   ];
   if (input.activePlan) {
-    const planApproved =
-      input.approvedPlanVersion === input.activePlan.version &&
-      input.approvedWorkspaceGeneration === input.workspaceGeneration &&
-      input.activePlan.workspaceGeneration === input.workspaceGeneration &&
-      input.activePlan.status === "approved";
-    const planStatus = planApproved
-      ? "approved"
-      : input.activePlan.status === "approved"
-        ? "draft"
-        : input.activePlan.status;
-    lines.push(
-      `Current plan v${input.activePlan.version} (${planStatus}, revised by ${input.activePlan.createdByActor}): ${input.activePlan.summary}`,
-    );
+    lines.push(currentPlanLine(input.activePlan, input));
     if (input.activePlan.planSteps.length > 0) {
       lines.push("Plan steps:");
       for (const [index, step] of input.activePlan.planSteps.entries()) {

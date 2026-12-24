@@ -22,7 +22,7 @@ import { bestEffort } from "@rakazo/logging";
 import * as z from "zod";
 import { loadBotGroupDirectory } from "../../bots/group-handoff.js";
 import { parsePlaybook } from "../../bots/teaching-session.js";
-import { devTaskSystemContext } from "../../dev-workspace/dev-workspace.prompt.js";
+import { currentPlanLine, devTaskSystemContext } from "../../dev-workspace/dev-workspace.prompt.js";
 import { mapPlanRevision } from "../../dev-workspace/workspace-service.js";
 import type { RunMediaSources } from "../../media/media-sources.js";
 import { shownRecalledMemory } from "../../memory/recalled-memory.js";
@@ -595,6 +595,11 @@ export async function buildTurnPrompt(
         requiredSkill: parts.records.devTask.project.requiredSkill,
       })}\n</dev_workspace>`
     : undefined;
+  const activePlan = parts.records.devTask?.plans[0];
+  const resumePlanLine =
+    parts.records.devTask && activePlan
+      ? currentPlanLine(mapPlanRevision(activePlan), parts.records.devTask)
+      : undefined;
   const prompt = [
     devTaskNote,
     replyContext,
@@ -724,6 +729,7 @@ export async function buildTurnPrompt(
     runtimeHistory,
     resumeHistoryMessageIds: resumeHistory?.representedMessageIds,
     resumeAnswerReplyContexts: resumeHistory?.answerReplyContexts,
+    resumePlanLine,
     botDirectory,
     turnCheckpoint,
   };

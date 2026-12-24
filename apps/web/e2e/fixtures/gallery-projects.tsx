@@ -6,7 +6,7 @@ import type { TaskPhase } from "../../src/pages/projects/task-phase";
 import { TASK_PHASES } from "../../src/pages/projects/task-phase";
 import type { SetupState } from "./projects-fixtures";
 import {
-  ASKING_BESIDE_DRAFT_FIXTURE,
+  ASKING_BESIDE_PLAN,
   openSpacePolicy,
   SETUP_FIXTURES,
   sampleBot,
@@ -109,9 +109,9 @@ function taskScenario(phase: TaskPhase): PageScenario {
   return taskScreen(`projects-task-${phase}`, task, snapshot);
 }
 
-function askingBesideDraftScenario(): PageScenario {
-  const { task, snapshot } = ASKING_BESIDE_DRAFT_FIXTURE;
-  return taskScreen("projects-task-asking-beside-draft", task, snapshot);
+function askingBesidePlanScenario(plan: keyof typeof ASKING_BESIDE_PLAN): PageScenario {
+  const { task, snapshot } = ASKING_BESIDE_PLAN[plan];
+  return taskScreen(`projects-task-asking-beside-${plan}-plan`, task, snapshot);
 }
 
 function acceptedBranchScenario(state: "moved" | "gone"): PageScenario {
@@ -216,7 +216,8 @@ function setupScenario(id: `projects-setup-${SetupState}`): PageScenario {
 
 export const projectsScenarios: PageScenario[] = [
   ...TASK_PHASES.map(taskScenario),
-  askingBesideDraftScenario(),
+  askingBesidePlanScenario("draft"),
+  askingBesidePlanScenario("approved"),
   acceptedBranchScenario("moved"),
   acceptedBranchScenario("gone"),
   leftoverBranchScenario(),

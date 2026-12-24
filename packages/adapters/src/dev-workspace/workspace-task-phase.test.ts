@@ -141,7 +141,7 @@ it.each<[string, Facts, DevTaskPhase]>([
     amend({
       checks: [check("test", "running", 6)],
       writerActive: true,
-      turn: { kind: "asking" },
+      turn: { kind: "asking", alsoWorking: false },
     }),
     "asking",
   ],
@@ -343,7 +343,7 @@ describe("every combination of a task's facts", () => {
   };
   const checkStatuses = ["none", "queued", "running", "failed", "interrupted", "passed"];
   const turns: Record<string, Facts["turn"]> = {
-    asking: { kind: "asking" },
+    asking: { kind: "asking", alsoWorking: false },
     working: { kind: "working" },
     "failed before the last action": failedAt(0),
     "failed after it": failedAt(30),

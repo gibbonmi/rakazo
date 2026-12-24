@@ -1,12 +1,9 @@
-import type { DevTaskDetail, DevTaskPhase, MessageBlock } from "@rakazo/contracts";
+import type { DevTaskPhase, MessageBlock } from "@rakazo/contracts";
 import { RunStatus } from "@rakazo/contracts";
 import {
-  ACTIVE_RUN_STATUSES,
   BACKGROUND_HELPER_TRIGGER,
   BACKGROUND_RUN_TRIGGERS,
   isBackgroundRunTrigger,
-  isRunWaitingOnUser,
-  isRunWorking,
   isTerminal,
   userVisibleMessages,
   visibleTranscriptBlock,
@@ -14,7 +11,7 @@ import {
   WORKING_RUN_STATUSES,
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import { contentEncryptionOf, findTextAnswerableAsk, readMessageBlocks } from "@rakazo/db";
+import { contentEncryptionOf, readMessageBlocks } from "@rakazo/db";
 import { parsePlanStringList } from "./workspace-service-shared.js";
 
 type CheckReceipt = { checkName: string; status: string; createdAt: Date };
@@ -79,7 +76,7 @@ export const taskPhaseGrantRead = {
 } satisfies Prisma.DevPlanGrantFindManyArgs;
 
 type ThreadTurn =
-  | { kind: "asking" }
+  | { kind: "asking"; alsoWorking: boolean }
   | { kind: "working" }
   | { kind: "failed"; endedAt: Date }
   | { kind: "stopped" }
@@ -97,29 +94,28 @@ export async function readThreadTurns(
   const rows = await prisma.$queryRaw<
     Array<{
       threadId: string;
-      active: "asking" | "working" | null;
+      asking: boolean;
+      working: boolean;
       status: string | null;
       completedAt: Date | null;
       updatedAt: Date | null;
     }>
   >`SELECT t.id AS "threadId",
-      CASE
-        WHEN EXISTS (
-          SELECT 1 FROM runs r
-          WHERE r."threadId" = t.id AND r."botId" = t."botId"
-            AND r.status = ANY(${[...WAITING_ON_USER_RUN_STATUSES]}::text[])
-        ) OR EXISTS (
-          SELECT 1 FROM runs h JOIN messages m ON m.id = h."sourceMessageId"
-          WHERE m."threadId" = t.id AND h."botId" = t."botId"
-            AND h.trigger = ${BACKGROUND_HELPER_TRIGGER} AND h.status = ${HELPER_ASKING_STATUS}
-        ) THEN 'asking'
-        WHEN EXISTS (
-          SELECT 1 FROM runs r
-          WHERE r."threadId" = t.id AND r."botId" = t."botId"
-            AND r.status = ANY(${[...WORKING_RUN_STATUSES]}::text[])
-            AND r.trigger <> ALL(${background}::text[])
-        ) THEN 'working'
-      END AS active,
+      EXISTS (
+        SELECT 1 FROM runs r
+        WHERE r."threadId" = t.id AND r."botId" = t."botId"
+          AND r.status = ANY(${[...WAITING_ON_USER_RUN_STATUSES]}::text[])
+      ) OR EXISTS (
+        SELECT 1 FROM runs h JOIN messages m ON m.id = h."sourceMessageId"
+        WHERE m."threadId" = t.id AND h."botId" = t."botId"
+          AND h.trigger = ${BACKGROUND_HELPER_TRIGGER} AND h.status = ${HELPER_ASKING_STATUS}
+      ) AS asking,
+      EXISTS (
+        SELECT 1 FROM runs r
+        WHERE r."threadId" = t.id AND r."botId" = t."botId"
+          AND r.status = ANY(${[...WORKING_RUN_STATUSES]}::text[])
+          AND r.trigger <> ALL(${background}::text[])
+      ) AS working,
       finished.status, finished."completedAt", finished."updatedAt"
     FROM unnest(
       ${threads.map((thread) => thread.threadId)}::text[],
@@ -136,11 +132,13 @@ export async function readThreadTurns(
   return new Map(
     rows.map((row): [string, ThreadTurn] => [
       row.threadId,
-      row.active
-        ? { kind: row.active }
-        : row.status === "failed" && row.updatedAt
-          ? { kind: "failed", endedAt: row.completedAt ?? row.updatedAt }
-          : { kind: row.status === "cancelled" ? "stopped" : "idle" },
+      row.asking
+        ? { kind: "asking", alsoWorking: row.working }
+        : row.working
+          ? { kind: "working" }
+          : row.status === "failed" && row.updatedAt
+            ? { kind: "failed", endedAt: row.completedAt ?? row.updatedAt }
+            : { kind: row.status === "cancelled" ? "stopped" : "idle" },
     ]),
   );
 }
@@ -362,27 +360,8 @@ export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
   return turn.kind === "stopped" && facts.plans.length === 0 ? "stopped" : "new";
 }
 
-export async function readPlanApprovalWhileAsking(
-  prisma: PrismaClient,
-  actor: { userId: string },
-  { threadId, botId }: { threadId: string; botId: string },
-  facts: TaskPhaseFacts,
-): Promise<DevTaskDetail["planApprovalWhileAsking"]> {
-  if (facts.turn.kind !== "asking") return undefined;
-  if (taskPhase({ ...facts, turn: { kind: "idle" } }) !== "plan_ready") return undefined;
-  const runs = await prisma.run.findMany({
-    where: { threadId, botId, status: { in: [...ACTIVE_RUN_STATUSES] } },
-    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-    select: { id: true, status: true, trigger: true, userId: true },
-  });
-  if (runs.some((run) => isRunWorking(run.status) && !isBackgroundRunTrigger(run.trigger)))
-    return undefined;
-  const waiting = runs.filter((run) => isRunWaitingOnUser(run.status));
-  if (waiting.length === 0) return { replyToMessageId: null };
-  for (const run of waiting) {
-    if (run.status !== "waiting_input" || run.userId !== actor.userId) continue;
-    const question = await findTextAnswerableAsk(prisma, { threadId, runId: run.id });
-    if (question) return { replyToMessageId: question.messageId };
-  }
-  return undefined;
+export function planReadyBehindQuestion(facts: TaskPhaseFacts): boolean {
+  if (facts.turn.kind !== "asking") return false;
+  const turn: ThreadTurn = { kind: facts.turn.alsoWorking ? "working" : "idle" };
+  return taskPhase({ ...facts, turn }) === "plan_ready";
 }
