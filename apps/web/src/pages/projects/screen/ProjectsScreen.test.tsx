@@ -10,6 +10,7 @@ import { createRoot } from "react-dom/client";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ASKING_BESIDE_PLAN,
   now,
   openSpacePolicy,
   sampleBot,
@@ -2218,6 +2219,81 @@ describe("Approving a plan", () => {
     expect(host.textContent).toContain("Plan v1 is approved.");
     expect(control("Continue")).toBeTruthy();
     expect(host.textContent).not.toContain("offline");
+  });
+
+  const planCard = () => document.body.querySelector('section[aria-label="Plan"]')!;
+
+  function serveAskingBesideDraft(ask = ASKING_BESIDE_PLAN.draft.snapshot.messages.at(-1)!) {
+    const { task, snapshot } = ASKING_BESIDE_PLAN.draft;
+    const server = servePlanned(task);
+    answer("threads/get", { ...snapshot, messages: [...snapshot.messages.slice(0, -1), ask] });
+    const approve = reads["devWorkspace/plans/approve"]!;
+    answer("devWorkspace/plans/approve", async (input: Input) => {
+      const approved = await approve(input);
+      server.task = {
+        ...server.task,
+        phase: "asking",
+        planApprovableWhileAsking: undefined,
+        plans: [{ ...server.task.plans[0]!, approvedAt: "2027-01-01T00:00:00.000Z" }],
+      };
+      return approved;
+    });
+  }
+
+  it("approves a draft plan beside an open question and leaves the question to the person", async () => {
+    serveAskingBesideDraft();
+    await open();
+    expect(host.textContent).not.toContain("Answer this to continue");
+
+    await click("Approve plan", planCard());
+
+    expect(operations()).toEqual(["workspace.write", "workspace.check"]);
+    expect(sentTo("threads/send")).toEqual([]);
+    expect(sentTo("threads/answer")).toEqual([]);
+    expect(host.textContent).toContain("Plan approved. Answer this to continue.");
+    await click("Revise the plan");
+    expect(sentTo("threads/answer")).toMatchObject([{ messageId: "msg-3", answer: "revise" }]);
+  });
+
+  it("keeps an answer the person is typing when they approve the plan", async () => {
+    serveAskingBesideDraft();
+    await open();
+    await click("Something else");
+    const typed = await enterText('input[aria-label="Something else"]', "Only after the release");
+
+    await click("Approve plan", planCard());
+
+    expect(host.textContent).toContain("Plan approved. Answer this to continue.");
+    expect(field('input[aria-label="Something else"]')).toBe(typed);
+    expect(typed.value).toBe("Only after the release");
+  });
+
+  it("keeps a secret the person is typing when they approve the plan", async () => {
+    const ask = ASKING_BESIDE_PLAN.draft.snapshot.messages.at(-1)!;
+    serveAskingBesideDraft({
+      ...ask,
+      blocks: [{ kind: "ask", text: "Registry token", input: "secret", status: "pending" }],
+    });
+    await open();
+    await vi.waitFor(async () => {
+      await settle();
+      expect(field('input[type="password"]')).not.toBeNull();
+    });
+    const typed = await enterText('input[type="password"]', "fake-token");
+
+    await click("Approve plan", planCard());
+
+    expect(host.textContent).toContain("Plan approved. Answer this to continue.");
+    expect(field('input[type="password"]')).toBe(typed);
+    expect(typed.value).toBe("fake-token");
+  });
+
+  it("offers no approval beside a question unless the server says the plan can be approved", async () => {
+    const { task, snapshot } = ASKING_BESIDE_PLAN.draft;
+    servePlanned({ ...task, planApprovableWhileAsking: undefined });
+    answer("threads/get", snapshot);
+    await open();
+    expect(control("Approve plan", planCard())).toBeUndefined();
   });
 
   it("sends nothing more when the plan changed, and shows the plan there is now", async () => {

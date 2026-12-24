@@ -2206,6 +2206,333 @@ describePostgres(
       expect(await unsent.question()).toMatchObject({ status: "pending" });
     });
 
+    type BotCall = [name: string, args: Record<string, unknown>];
+
+    const modelResponse = (calls: BotCall[]) => {
+      const tool_calls = calls.map(([name, args], index) => ({
+        index,
+        id: randomUUID(),
+        type: "function",
+        function: { name, arguments: JSON.stringify(args) },
+      }));
+      const chunks = [
+        { delta: calls.length ? { tool_calls } : { content: "Done." }, finish_reason: null },
+        { delta: {}, finish_reason: calls.length ? "tool_calls" : "stop" },
+      ].map((choice) => JSON.stringify({ choices: [{ index: 0, ...choice }] }));
+      return new Response([...chunks, "[DONE]"].map((data) => `data: ${data}\n\n`).join(""), {
+        headers: { "content-type": "text/event-stream" },
+      });
+    };
+
+    async function runBotTurn(ownerActor: Actor, runId: string, responses: BotCall[][]) {
+      const results: unknown[] = [];
+      const toolReplies: string[] = [];
+      const pi = new PiAgentRuntime({
+        modelFetch: async (_url, init) => {
+          const { messages } = JSON.parse(String(init?.body));
+          const last = messages.at(-1);
+          toolReplies.push(last.role === "tool" ? JSON.stringify(last.content) : "");
+          return modelResponse(responses.shift() ?? []);
+        },
+      });
+      const executor = createRunExecutor({
+        prisma: db.prisma,
+        events,
+        runtime: {
+          describe: () => pi.describe(),
+          abort: (id) => pi.abort(id),
+          run: (request, context) =>
+            pi.run(
+              {
+                ...request,
+                model: {
+                  provider: "openai-compatible",
+                  id: "fixture",
+                  baseUrl: "http://127.0.0.1:9/v1",
+                  allowPrivateEndpoint: true,
+                },
+                executeTool: async (...call) => {
+                  const result = await request.executeTool!(...call);
+                  results.push(result);
+                  return result;
+                },
+              },
+              context,
+            ),
+        },
+        sandbox: {
+          describe: () => ({ id: "fake", capabilities: { graphical: false, unavailable: true } }),
+        } as never,
+        memory,
+        memoryProviders,
+        home: {} as never,
+        artifacts,
+        secrets: [],
+        secretStore,
+        jobs,
+        dataDir,
+        devWorkspace: { authorizedRoots: [rootsDir], stateDir },
+        deploymentModelConfigured: true,
+        deploymentLabs: ["projects"],
+      });
+      await runAsTenant(ownerActor, () => executor.continueRun(runId, "test-worker"));
+      return { results, toolReplies };
+    }
+
+    const offersApproval = async (
+      { client }: Awaited<ReturnType<typeof seedTaskList>>,
+      taskId: string,
+    ) => (await client.devWorkspace.tasks.get({ taskId })).planApprovableWhileAsking;
+
+    const approveDraft = ({ client }: Awaited<ReturnType<typeof seedTaskList>>, taskId: string) =>
+      client.devWorkspace.plans.approve({
+        taskId,
+        planVersion: 1,
+        workspaceGeneration: 1,
+        operation: "workspace.write",
+        operationKey: "approve:v1:g1:write",
+      });
+
+    const draftPlanCall: BotCall = [
+      "workspace_save_plan",
+      {
+        summary: "Label petabyte sizes",
+        steps: [{ id: "s1", title: "Edit the formatter" }],
+        write_scope: ["src/"],
+      },
+    ];
+
+    async function seedAskingTurn(question: string, options: string[], ...before: BotCall[]) {
+      const ctx = await seedTaskList();
+      const { ownerActor, client } = ctx;
+      const taskId = await ctx.createTask("Label petabyte sizes");
+      await ctx.send(taskId, "Label petabyte sizes.");
+      const run = await newestRun((await ctx.taskRow(taskId)).threadId);
+      await runBotTurn(ownerActor, run.id, [
+        ...before.map((call) => [call]),
+        [["ask_user", { question, options }]],
+      ]);
+      const asked = async () => {
+        const { messages } = await client.threads.get({ devTaskId: taskId });
+        const message = messages.find(({ blocks }) => blocks.some(({ kind }) => kind === "ask"))!;
+        const ask = message.blocks.find(({ kind }) => kind === "ask");
+        return { messageId: message.id, ask, messages: messages.length };
+      };
+      await ctx.expectPhase(taskId, "asking");
+      const answerThenWrite = async () => {
+        await client.threads.answer({
+          devTaskId: taskId,
+          runId: run.id,
+          messageId: (await asked()).messageId,
+          answer: options[0]!,
+        });
+        const { results, toolReplies } = await runBotTurn(ownerActor, run.id, [
+          [["workspace_write_file", { path: "src/resumed.mjs", content: "// resumed\n" }]],
+        ]);
+        const told = JSON.parse(toolReplies[0]!);
+        return { wrote: results[0], told: typeof told === "string" ? told : JSON.stringify(told) };
+      };
+      return { ...ctx, taskId, asked, answerThenWrite };
+    }
+
+    const wrote = expect.objectContaining({ ok: true });
+    const writeRefused = { error: expect.stringMatching(/approv/i) };
+
+    it.each([
+      { question: "Approve plan v1?", options: ["Approve plan v1", "Revise the plan"] },
+      { question: "Delete the old formatter?", options: ["Delete it", "Keep it"] },
+    ])("leaves $question to the person when they approve the plan", async (asks) => {
+      const { question, options } = asks;
+      const ctx = await seedAskingTurn(question, options, draftPlanCall);
+      const { taskId, asked, answerThenWrite, expectPhase } = ctx;
+      const before = await asked();
+      expect(before.ask).toMatchObject({ text: question, status: "pending" });
+      expect(await offersApproval(ctx, taskId)).toBe(true);
+
+      await approveDraft(ctx, taskId);
+      expect(await offersApproval(ctx, taskId)).toBeUndefined();
+      expect(await asked()).toEqual(before);
+      await expectPhase(taskId, "asking");
+
+      const resumed = await answerThenWrite();
+      expect(resumed).toEqual({ wrote, told: expect.stringContaining(options[0]!) });
+      await expectPhase(taskId, "changed");
+    });
+
+    type AskingTurn = Awaited<ReturnType<typeof seedAskingTurn>>;
+    const recoverTask = (
+      { client, taskId }: AskingTurn,
+      action: "reset_to_base" | "capture_drift",
+    ) => client.devWorkspace.workspace.recover({ taskId, action, operationKey: randomUUID() });
+
+    it.each<{
+      state: string;
+      whileAsking: (ctx: AskingTurn) => Promise<unknown>;
+      told: string;
+      write: unknown;
+    }>([
+      {
+        state: "still a draft",
+        whileAsking: async () => undefined,
+        told: "Current plan v1 (draft, revised by bot): Label petabyte sizes",
+        write: writeRefused,
+      },
+      {
+        state: "approved",
+        whileAsking: (ctx) => approveDraft(ctx, ctx.taskId),
+        told: "Current plan v1 (approved, revised by bot): Label petabyte sizes",
+        write: wrote,
+      },
+      {
+        state: "replaced after its approval",
+        whileAsking: async (ctx) => {
+          await approveDraft(ctx, ctx.taskId);
+          await ctx.savePlan(ctx.taskId, []);
+        },
+        told: "Current plan v2 (draft, revised by user): Change the formatter",
+        write: writeRefused,
+      },
+      {
+        state: "approved, and the approval withdrawn since",
+        whileAsking: async (ctx) => {
+          await approveDraft(ctx, ctx.taskId);
+          const { projects } = ctx.client.devWorkspace;
+          await projects.archive({ projectId: ctx.project.id });
+          await projects.archive({ projectId: ctx.project.id, archived: false });
+        },
+        told: "Current plan v1 (draft, revised by bot): Label petabyte sizes",
+        write: writeRefused,
+      },
+      {
+        state: "for a workspace that was reset",
+        whileAsking: async (ctx) => {
+          await approveDraft(ctx, ctx.taskId);
+          await recoverTask(ctx, "reset_to_base");
+        },
+        told: "No current plan. Plan v1 was for the workspace before it was reset: Label petabyte sizes",
+        write: writeRefused,
+      },
+      {
+        state: "approved, with drifted files captured",
+        whileAsking: async (ctx) => {
+          await approveDraft(ctx, ctx.taskId);
+          await ctx.edit(ctx.taskId, 1, cleanEdit);
+          await ctx.editOnDisk(ctx.taskId);
+          await recoverTask(ctx, "capture_drift");
+        },
+        told: "Current plan v1 (approved, revised by bot): Label petabyte sizes",
+        write: wrote,
+      },
+    ])("tells a resumed agent the truth about a plan that is $state", async (plan) => {
+      const ctx = await seedAskingTurn(
+        "Which file?",
+        ["The formatter", "The parser"],
+        draftPlanCall,
+      );
+      await plan.whileAsking(ctx);
+      const resumed = await ctx.answerThenWrite();
+      expect(
+        resumed.told.match(/(?:No current|Current) plan.*?sizes|Current plan.*formatter/)?.[0],
+      ).toBe(plan.told);
+      expect(resumed.wrote).toEqual(plan.write);
+    });
+
+    it("tells a resumed agent nothing about a plan when none was saved", async () => {
+      const ctx = await seedAskingTurn("Which file?", ["The formatter", "The parser"]);
+      expect(await offersApproval(ctx, ctx.taskId)).toBeUndefined();
+      const resumed = await ctx.answerThenWrite();
+      expect(resumed).toEqual({
+        wrote: writeRefused,
+        told: "Selected choice choice-1: The formatter",
+      });
+    });
+
+    async function seedDraftAndQuestion() {
+      const ctx = await seedTaskList();
+      const taskId = await ctx.createTask("Label petabyte sizes");
+      await ctx.send(taskId, "Label petabyte sizes.");
+      const { threadId } = await ctx.taskRow(taskId);
+      const run = await newestRun(threadId);
+      await ctx.savePlan(taskId, []);
+      await askPerson(run);
+      expect(await offersApproval(ctx, taskId)).toBe(true);
+      return { ...ctx, taskId, threadId, run };
+    }
+
+    it("refuses a go-ahead while the agent asks, even one that replies to its question", async () => {
+      const ctx = await seedDraftAndQuestion();
+      const { taskId, client } = ctx;
+      await approveDraft(ctx, taskId);
+      const { messages } = await client.threads.get({ devTaskId: taskId });
+      await refusedGoAhead(
+        client.threads.send({
+          devTaskId: taskId,
+          text: "Plan v1 is approved.",
+          clientNonce: "continue:approve:v1:g1:write",
+          replyToMessageId: messages.at(-1)!.id,
+        }),
+      );
+      expect((await client.threads.get({ devTaskId: taskId })).messages).toEqual(messages);
+    });
+
+    it("offers approval beside a helper's question only while the task's own agent is not working", async () => {
+      const ctx = await seedDraftAndQuestion();
+      const { taskId, threadId, run, send, expectPhase } = ctx;
+      await send(taskId, "The formatter.");
+      const helper = await startHelper(ctx, threadId, "queued", run.id);
+      await askPerson(helper, threadId);
+      await expectPhase(taskId, "asking");
+      expect(await offersApproval(ctx, taskId)).toBeUndefined();
+      await ctx.settleRun(taskId, "completed");
+      await expectPhase(taskId, "asking");
+      expect(await offersApproval(ctx, taskId)).toBe(true);
+    });
+
+    it.each([
+      { behind: "an interrupted workspace", task: { status: "interrupted" } },
+      { behind: "an unfinished workspace change", task: { activeOperationKey: "edit:1" } },
+      { behind: "a plan for an earlier workspace", task: { workspaceGeneration: 2 } },
+      { behind: "an archived project", task: { project: { update: { archivedAt: new Date() } } } },
+    ])("offers no approval, and refuses one, beside a question with $behind", async ({ task }) => {
+      const ctx = await seedDraftAndQuestion();
+      const { taskId } = ctx;
+      await runAsSystem("change what stands behind the question", () =>
+        system.devTask.update({ where: { id: taskId }, data: task }),
+      );
+      expect((await ctx.client.devWorkspace.tasks.get({ taskId })).phase).toBe("asking");
+      expect(await offersApproval(ctx, taskId)).toBeUndefined();
+      await expect(approveDraft(ctx, taskId)).rejects.toThrow();
+    });
+
+    it("offers no approval beside a question while a check runs or once the files drifted", async () => {
+      const ctx = await seedChangedTask();
+      const { taskId, candidate, send, savePlan, taskRow, expectPhase } = ctx;
+      const offered = () => offersApproval(ctx, taskId);
+      await send(taskId, "Also label exabytes.");
+      await savePlan(taskId, []);
+      await askPerson(await newestRun((await taskRow(taskId)).threadId));
+      expect(await offered()).toBe(true);
+
+      await ctx.recordCheck(taskId, candidate.id, "patch-whitespace", "running");
+      const lease = { key: `dev-task-writer:${taskId}`, fence: 99n };
+      await runAsSystem("a writer runs the check", () =>
+        system.lease.upsert({
+          where: { key: lease.key },
+          create: { ...lease, expiresAt: new Date(Date.now() + 60_000) },
+          update: { expiresAt: new Date(Date.now() + 60_000) },
+        }),
+      );
+      expect(await offered()).toBeUndefined();
+      await runAsSystem("the writer lets go", () =>
+        system.lease.update({ where: { key: lease.key }, data: { expiresAt: new Date(0) } }),
+      );
+      expect(await offered()).toBe(true);
+
+      await ctx.editOnDisk(taskId);
+      await expectPhase(taskId, "asking");
+      expect(await offered()).toBeUndefined();
+    });
+
     it.each([
       { change: "a new plan", workspaceGeneration: 1 },
       { change: "a workspace reset", workspaceGeneration: 2 },
@@ -2604,7 +2931,6 @@ describePostgres(
     }, 180_000);
 
     describe("a project that requires a skill for plans", () => {
-      type BotCall = [name: string, args: Record<string, unknown>];
       const loadSkill: BotCall = ["skill_read", { name: "poteto-mode" }];
       const loadPlaybook: BotCall = [
         "skill_read",
@@ -2618,22 +2944,6 @@ describePostgres(
           write_scope: ["src/"],
         },
       ];
-
-      const modelResponse = (calls: BotCall[]) => {
-        const tool_calls = calls.map(([name, args], index) => ({
-          index,
-          id: randomUUID(),
-          type: "function",
-          function: { name, arguments: JSON.stringify(args) },
-        }));
-        const chunks = [
-          { delta: calls.length ? { tool_calls } : { content: "Done." }, finish_reason: null },
-          { delta: {}, finish_reason: calls.length ? "tool_calls" : "stop" },
-        ].map((choice) => JSON.stringify({ choices: [{ index: 0, ...choice }] }));
-        return new Response([...chunks, "[DONE]"].map((data) => `data: ${data}\n\n`).join(""), {
-          headers: { "content-type": "text/event-stream" },
-        });
-      };
 
       async function seedSkillProject() {
         const ctx = await seedTaskList();
@@ -2655,55 +2965,7 @@ describePostgres(
         const turn = async (taskId: string, ...responses: BotCall[][]) => {
           await send(taskId, "Plan this change.");
           const run = await newestRun((await taskRow(taskId)).threadId);
-          const results: unknown[] = [];
-          const pi = new PiAgentRuntime({
-            modelFetch: async () => modelResponse(responses.shift() ?? []),
-          });
-          const executor = createRunExecutor({
-            prisma: db.prisma,
-            events,
-            runtime: {
-              describe: () => pi.describe(),
-              abort: (runId) => pi.abort(runId),
-              run: (request, context) =>
-                pi.run(
-                  {
-                    ...request,
-                    model: {
-                      provider: "openai-compatible",
-                      id: "fixture",
-                      baseUrl: "http://127.0.0.1:9/v1",
-                      allowPrivateEndpoint: true,
-                    },
-                    executeTool: async (...call) => {
-                      const result = await request.executeTool!(...call);
-                      results.push(result);
-                      return result;
-                    },
-                  },
-                  context,
-                ),
-            },
-            sandbox: {
-              describe: () => ({
-                id: "fake",
-                capabilities: { graphical: false, unavailable: true },
-              }),
-            } as never,
-            memory,
-            memoryProviders,
-            home: {} as never,
-            artifacts,
-            secrets: [],
-            secretStore,
-            jobs,
-            dataDir,
-            devWorkspace: { authorizedRoots: [rootsDir], stateDir },
-            deploymentModelConfigured: true,
-            deploymentLabs: ["projects"],
-          });
-          await runAsTenant(ownerActor, () => executor.continueRun(run.id, "test-worker"));
-          return results;
+          return (await runBotTurn(ownerActor, run.id, responses)).results;
         };
         const requireSkill = (requiredSkill: string | null) =>
           client.devWorkspace.projects.update({ projectId: project.id, requiredSkill });

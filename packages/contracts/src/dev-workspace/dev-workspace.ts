@@ -337,6 +337,11 @@ export const DevTaskDetailSchema = DevTaskSummarySchema.extend({
   taskPreferences: z.array(TaskPreferenceSchema),
   /** The model the task's next turn starts on; none when that turn would fail for want of one. */
   effectiveModel: NextRunModelSchema,
+  /**
+   * Present only in phase "asking", when plans.approve would accept the current draft plan.
+   * Approving answers no question, so send no go-ahead: the agent goes on once it has its answer.
+   */
+  planApprovableWhileAsking: z.literal(true).optional(),
   plans: z.array(DevPlanRevisionSchema),
   grants: z.array(DevPlanGrantSchema),
   candidates: z.array(DevTaskCandidateSchema),

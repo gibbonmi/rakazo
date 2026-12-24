@@ -57,6 +57,23 @@ for (const theme of ["dark", "light"] as const) {
       expect(errors, scenario).toEqual([]);
     }
 
+    const approveButton = page.getByRole("button", { name: "Approve plan", exact: true });
+    const stillAsking = page.getByText("Plan approved. Answer this to continue.", { exact: true });
+
+    await open(page, "projects-task-asking-beside-draft-plan", theme);
+    await expect(approveButton).toBeVisible();
+    await expect(stillAsking).toHaveCount(0);
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-asking-beside-draft-plan", theme);
+    expect(errors, "projects-task-asking-beside-draft-plan").toEqual([]);
+
+    await open(page, "projects-task-asking-beside-approved-plan", theme);
+    await expect(stillAsking).toBeVisible();
+    await expect(approveButton).toHaveCount(0);
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-asking-beside-approved-plan", theme);
+    expect(errors, "projects-task-asking-beside-approved-plan").toEqual([]);
+
     await open(page, "projects-task-accepted-moved", theme);
     await expect(
       page.locator("main header").getByText("Accepted, branch moved", { exact: true }),

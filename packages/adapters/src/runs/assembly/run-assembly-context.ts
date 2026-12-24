@@ -22,8 +22,9 @@ import { bestEffort } from "@rakazo/logging";
 import * as z from "zod";
 import { loadBotGroupDirectory } from "../../bots/group-handoff.js";
 import { parsePlaybook } from "../../bots/teaching-session.js";
-import { devTaskSystemContext } from "../../dev-workspace/dev-workspace.prompt.js";
+import { devTaskSystemContext, planLine } from "../../dev-workspace/dev-workspace.prompt.js";
 import { mapPlanRevision } from "../../dev-workspace/workspace-service.js";
+import { planStanding } from "../../dev-workspace/workspace-task-phase.js";
 import type { RunMediaSources } from "../../media/media-sources.js";
 import { shownRecalledMemory } from "../../memory/recalled-memory.js";
 import { firstRoutineOfferOpen } from "../../routines/first-routine-offer.js";
@@ -547,6 +548,18 @@ export async function buildTurnPrompt(
     (run.trigger === "user" || run.trigger === "messaging") && !speakers
       ? history.findLast((m) => m.role === "user" && m.id !== currentTurnMessage?.id)
       : undefined;
+  const [latestRevision] = parts.records.devTask?.plans ?? [];
+  const latestPlan =
+    parts.records.devTask && latestRevision
+      ? {
+          ...mapPlanRevision(latestRevision),
+          standing: planStanding({
+            task: parts.records.devTask,
+            plans: [latestRevision],
+            grants: parts.records.devTask.grants,
+          }),
+        }
+      : null;
   const devTaskNote = parts.records.devTask
     ? `<dev_workspace>\n${devTaskSystemContext({
         projectName: parts.records.devTask.project.name,
@@ -557,11 +570,7 @@ export async function buildTurnPrompt(
         baseCommit: parts.records.devTask.baseCommit,
         workspaceGeneration: parts.records.devTask.workspaceGeneration,
         isHelper: run.trigger === BACKGROUND_HELPER_TRIGGER,
-        activePlan: parts.records.devTask.plans[0]
-          ? mapPlanRevision(parts.records.devTask.plans[0])
-          : null,
-        approvedPlanVersion: parts.records.devTask.approvedPlanVersion,
-        approvedWorkspaceGeneration: parts.records.devTask.approvedWorkspaceGeneration,
+        latestPlan,
         checkCommands: readJsonColumn(
           z.array(ProjectCheckCommandSchema),
           parts.records.devTask.project.checkCommands,
@@ -724,6 +733,7 @@ export async function buildTurnPrompt(
     runtimeHistory,
     resumeHistoryMessageIds: resumeHistory?.representedMessageIds,
     resumeAnswerReplyContexts: resumeHistory?.answerReplyContexts,
+    resumePlanLine: latestPlan ? planLine(latestPlan) : undefined,
     botDirectory,
     turnCheckpoint,
   };

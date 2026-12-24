@@ -38,6 +38,7 @@ import {
   resolveBaseCommit,
   taskStateDirectory,
 } from "./workspace-git.js";
+import { approvablePlan } from "./workspace-plan-grants.js";
 import { resolveAuthorizedRepository, resolveProjectRepository } from "./workspace-security.js";
 import type {
   AuthorizedDevTask,
@@ -68,6 +69,7 @@ import {
   everyNamedCheckPassed,
   isUnfinishedCheck,
   liveCheckStatus,
+  planReadyBehindQuestion,
   readAnsweredThreads,
   readThreadTurns,
   taskPhase,
@@ -483,7 +485,7 @@ export async function getDevTaskDetail(
   const writerActive =
     [...checks, ...phaseChecks].some(isUnfinishedCheck) &&
     (await isTaskWriterActive(deps.prisma, task.id));
-  const phase = taskPhase({
+  const phaseFacts = {
     task: freshTask,
     plans,
     grants: freshTask.grants,
@@ -491,7 +493,15 @@ export async function getDevTaskDetail(
     checks: phaseChecks,
     writerActive,
     turn,
-  });
+  };
+  const phase = taskPhase(phaseFacts);
+  const planApprovable =
+    planReadyBehindQuestion(phaseFacts) &&
+    "plan" in
+      approvablePlan({ ...freshTask, project: task.project }, plans, {
+        planVersion: freshTask.activePlanVersion,
+        workspaceGeneration: freshTask.workspaceGeneration,
+      });
   const answers = await readAnsweredThreads(
     deps.prisma,
     actor,
@@ -557,6 +567,7 @@ export async function getDevTaskDetail(
     pinnedSkills: parsePinnedSkills(freshTask.id, freshTask.pinnedSkills),
     taskPreferences: parseTaskPreferences(freshTask.id, freshTask.taskPreferences),
     effectiveModel,
+    ...(planApprovable && { planApprovableWhileAsking: true as const }),
     plans: plans.map(mapPlanRevision),
     grants: grants.map(mapPlanGrant),
     candidates: mappedCandidates,

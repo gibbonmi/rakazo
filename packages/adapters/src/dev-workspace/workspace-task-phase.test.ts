@@ -1,8 +1,8 @@
 import type { DevTaskPhase } from "@rakazo/contracts";
 import { DEV_TASK_PHASE_TURN, DevTaskStatusSchema } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
-import type { TaskPhaseFacts } from "./workspace-task-phase.js";
-import { taskPhase } from "./workspace-task-phase.js";
+import type { PlanStanding, TaskPhaseFacts } from "./workspace-task-phase.js";
+import { planStanding, taskPhase } from "./workspace-task-phase.js";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 19, 12, minute));
 
@@ -141,7 +141,7 @@ it.each<[string, Facts, DevTaskPhase]>([
     amend({
       checks: [check("test", "running", 6)],
       writerActive: true,
-      turn: { kind: "asking" },
+      turn: { kind: "asking", alsoWorking: false },
     }),
     "asking",
   ],
@@ -294,6 +294,19 @@ it.each<[string, Facts, DevTaskPhase]>([
   expect(taskPhase(facts)).toBe(phase);
 });
 
+it.each<[string, Facts, PlanStanding]>([
+  ["approved for edits", changed, "approved"],
+  ["whose approval was withdrawn", amend({ grants: [] }), "draft"],
+  [
+    "approved only for checks",
+    amend({ grants: changed.grants.filter(({ operation }) => operation === "workspace.check") }),
+    "draft",
+  ],
+  ["approved before a reset", amend({}, { workspaceGeneration: 2 }), "before_reset"],
+])("reports the standing of a plan %s", (_state, facts, standing) => {
+  expect(planStanding(facts)).toBe(standing);
+});
+
 describe("every combination of a task's facts", () => {
   const writeGrant = { planVersion: 2, workspaceGeneration: 1, operation: "workspace.write" };
   const checkGrant = { planVersion: 2, workspaceGeneration: 1, operation: "workspace.check" };
@@ -343,7 +356,7 @@ describe("every combination of a task's facts", () => {
   };
   const checkStatuses = ["none", "queued", "running", "failed", "interrupted", "passed"];
   const turns: Record<string, Facts["turn"]> = {
-    asking: { kind: "asking" },
+    asking: { kind: "asking", alsoWorking: false },
     working: { kind: "working" },
     "failed before the last action": failedAt(0),
     "failed after it": failedAt(30),

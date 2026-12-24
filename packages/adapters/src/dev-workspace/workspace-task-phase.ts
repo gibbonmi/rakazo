@@ -76,7 +76,7 @@ export const taskPhaseGrantRead = {
 } satisfies Prisma.DevPlanGrantFindManyArgs;
 
 type ThreadTurn =
-  | { kind: "asking" }
+  | { kind: "asking"; alsoWorking: boolean }
   | { kind: "working" }
   | { kind: "failed"; endedAt: Date }
   | { kind: "stopped" }
@@ -94,29 +94,28 @@ export async function readThreadTurns(
   const rows = await prisma.$queryRaw<
     Array<{
       threadId: string;
-      active: "asking" | "working" | null;
+      asking: boolean;
+      working: boolean;
       status: string | null;
       completedAt: Date | null;
       updatedAt: Date | null;
     }>
   >`SELECT t.id AS "threadId",
-      CASE
-        WHEN EXISTS (
-          SELECT 1 FROM runs r
-          WHERE r."threadId" = t.id AND r."botId" = t."botId"
-            AND r.status = ANY(${[...WAITING_ON_USER_RUN_STATUSES]}::text[])
-        ) OR EXISTS (
-          SELECT 1 FROM runs h JOIN messages m ON m.id = h."sourceMessageId"
-          WHERE m."threadId" = t.id AND h."botId" = t."botId"
-            AND h.trigger = ${BACKGROUND_HELPER_TRIGGER} AND h.status = ${HELPER_ASKING_STATUS}
-        ) THEN 'asking'
-        WHEN EXISTS (
-          SELECT 1 FROM runs r
-          WHERE r."threadId" = t.id AND r."botId" = t."botId"
-            AND r.status = ANY(${[...WORKING_RUN_STATUSES]}::text[])
-            AND r.trigger <> ALL(${background}::text[])
-        ) THEN 'working'
-      END AS active,
+      EXISTS (
+        SELECT 1 FROM runs r
+        WHERE r."threadId" = t.id AND r."botId" = t."botId"
+          AND r.status = ANY(${[...WAITING_ON_USER_RUN_STATUSES]}::text[])
+      ) OR EXISTS (
+        SELECT 1 FROM runs h JOIN messages m ON m.id = h."sourceMessageId"
+        WHERE m."threadId" = t.id AND h."botId" = t."botId"
+          AND h.trigger = ${BACKGROUND_HELPER_TRIGGER} AND h.status = ${HELPER_ASKING_STATUS}
+      ) AS asking,
+      EXISTS (
+        SELECT 1 FROM runs r
+        WHERE r."threadId" = t.id AND r."botId" = t."botId"
+          AND r.status = ANY(${[...WORKING_RUN_STATUSES]}::text[])
+          AND r.trigger <> ALL(${background}::text[])
+      ) AS working,
       finished.status, finished."completedAt", finished."updatedAt"
     FROM unnest(
       ${threads.map((thread) => thread.threadId)}::text[],
@@ -133,11 +132,13 @@ export async function readThreadTurns(
   return new Map(
     rows.map((row): [string, ThreadTurn] => [
       row.threadId,
-      row.active
-        ? { kind: row.active }
-        : row.status === "failed" && row.updatedAt
-          ? { kind: "failed", endedAt: row.completedAt ?? row.updatedAt }
-          : { kind: row.status === "cancelled" ? "stopped" : "idle" },
+      row.asking
+        ? { kind: "asking", alsoWorking: row.working }
+        : row.working
+          ? { kind: "working" }
+          : row.status === "failed" && row.updatedAt
+            ? { kind: "failed", endedAt: row.completedAt ?? row.updatedAt }
+            : { kind: row.status === "cancelled" ? "stopped" : "idle" },
     ]),
   );
 }
@@ -282,7 +283,17 @@ export interface TaskPhaseFacts {
   turn: ThreadTurn;
 }
 
-function currentPlan({ task, plans, grants }: TaskPhaseFacts) {
+type PlanFacts = Pick<TaskPhaseFacts, "plans" | "grants"> & {
+  task: Pick<
+    TaskPhaseFacts["task"],
+    | "workspaceGeneration"
+    | "activePlanVersion"
+    | "approvedPlanVersion"
+    | "approvedWorkspaceGeneration"
+  >;
+};
+
+function currentPlan({ task, plans, grants }: PlanFacts) {
   const plan = plans.find(
     (revision) =>
       revision.version === task.activePlanVersion &&
@@ -309,6 +320,14 @@ function currentPlan({ task, plans, grants }: TaskPhaseFacts) {
     approvedAt: approvals.map((grant) => grant.grantedAt),
     writeApprovedAt,
   };
+}
+
+export type PlanStanding = "approved" | "draft" | "before_reset";
+
+export function planStanding(facts: PlanFacts): PlanStanding {
+  const plan = currentPlan(facts);
+  if (!plan) return "before_reset";
+  return plan.mayWrite ? "approved" : "draft";
 }
 
 function movedOnSince(
@@ -357,4 +376,10 @@ export function taskPhase(facts: TaskPhaseFacts): DevTaskPhase {
   if (candidate?.acceptedAt) return "accepted";
   if (plan) return plan.mayWrite ? "stopped" : "plan_ready";
   return turn.kind === "stopped" && facts.plans.length === 0 ? "stopped" : "new";
+}
+
+export function planReadyBehindQuestion(facts: TaskPhaseFacts): boolean {
+  if (facts.turn.kind !== "asking") return false;
+  const turn: ThreadTurn = { kind: facts.turn.alsoWorking ? "working" : "idle" };
+  return taskPhase({ ...facts, turn }) === "plan_ready";
 }

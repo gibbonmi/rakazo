@@ -4,6 +4,7 @@ import type {
   ProjectPreference,
   TaskPreference,
 } from "@rakazo/contracts";
+import type { PlanStanding } from "./workspace-task-phase.js";
 
 export const DEV_TASK_COMPUTER_DISABLED_REASON =
   "Shared computer and host shell tools are disabled inside development tasks. Use the task workspace tools instead.";
@@ -49,6 +50,15 @@ export function requiredSkillRefusal(skill: string, problem: RequiredSkillProble
   return `The plan was not saved. This project requires the skill ${name}, and you had not read it in this turn when you sent the plan. Call skill_read with name ${name} and no file, wait for its text, follow it, then call workspace_save_plan again. You can send the same plan.`;
 }
 
+type PromptPlan = DevPlanRevision & { standing: PlanStanding };
+
+export function planLine(plan: PromptPlan): string {
+  if (plan.standing === "before_reset") {
+    return `No current plan. Plan v${plan.version} was for the workspace before it was reset: ${plan.summary}`;
+  }
+  return `Current plan v${plan.version} (${plan.standing}, revised by ${plan.createdByActor}): ${plan.summary}`;
+}
+
 export function devTaskSystemContext(input: {
   projectName: string;
   repositoryKey: string;
@@ -58,9 +68,7 @@ export function devTaskSystemContext(input: {
   baseCommit: string;
   workspaceGeneration: number;
   isHelper: boolean;
-  activePlan: DevPlanRevision | null;
-  approvedPlanVersion: number | null;
-  approvedWorkspaceGeneration: number | null;
+  latestPlan: PromptPlan | null;
   checkCommands: readonly ProjectCheckCommand[];
   projectPreferences: readonly ProjectPreference[];
   taskPreferences: readonly TaskPreference[];
@@ -75,23 +83,11 @@ export function devTaskSystemContext(input: {
       ? "Access mode: read-only helper snapshot for this task only."
       : "Access mode: task-isolated native executor. Propose or revise a plan with workspace_save_plan before editing files. File edits only succeed after the user approves the current plan revision and within its write scope.",
   ];
-  if (input.activePlan) {
-    const planApproved =
-      input.approvedPlanVersion === input.activePlan.version &&
-      input.approvedWorkspaceGeneration === input.workspaceGeneration &&
-      input.activePlan.workspaceGeneration === input.workspaceGeneration &&
-      input.activePlan.status === "approved";
-    const planStatus = planApproved
-      ? "approved"
-      : input.activePlan.status === "approved"
-        ? "draft"
-        : input.activePlan.status;
-    lines.push(
-      `Current plan v${input.activePlan.version} (${planStatus}, revised by ${input.activePlan.createdByActor}): ${input.activePlan.summary}`,
-    );
-    if (input.activePlan.planSteps.length > 0) {
+  if (input.latestPlan) {
+    lines.push(planLine(input.latestPlan));
+    if (input.latestPlan.planSteps.length > 0) {
       lines.push("Plan steps:");
-      for (const [index, step] of input.activePlan.planSteps.entries()) {
+      for (const [index, step] of input.latestPlan.planSteps.entries()) {
         lines.push(
           step.detail
             ? `${index + 1}. ${step.title}: ${step.detail}`
@@ -99,11 +95,11 @@ export function devTaskSystemContext(input: {
         );
       }
     }
-    if (input.activePlan.writeScope.length > 0) {
-      lines.push(`Approved/proposed write scope: ${input.activePlan.writeScope.join(", ")}`);
+    if (input.latestPlan.writeScope.length > 0) {
+      lines.push(`Approved/proposed write scope: ${input.latestPlan.writeScope.join(", ")}`);
     }
-    if (input.activePlan.namedChecks.length > 0) {
-      lines.push(`Planned checks: ${input.activePlan.namedChecks.join(", ")}`);
+    if (input.latestPlan.namedChecks.length > 0) {
+      lines.push(`Planned checks: ${input.latestPlan.namedChecks.join(", ")}`);
     }
   } else {
     lines.push(
