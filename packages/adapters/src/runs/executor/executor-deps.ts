@@ -83,6 +83,11 @@ export interface ExecutorDeps {
   deploymentModelKey?: string;
   /** The deployment default model can run; see resolveDeploymentModel. */
   deploymentModelConfigured?: boolean;
+  /**
+   * Only report whether a model would start: take a saved sign-in as it is, without refreshing it
+   * or waiting for a run that holds it.
+   */
+  previewModel?: true;
   dataDir?: string;
   /** A run's Space uses its entry in `authorizedRootsBySpace` in place of `authorizedRoots`. */
   devWorkspace?: DevWorkspaceConfig & {

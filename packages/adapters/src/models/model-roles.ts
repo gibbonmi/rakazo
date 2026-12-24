@@ -258,17 +258,19 @@ export async function resolveMemberMainModel(
   return { ...primary, credential };
 }
 
-/** Select configuration without loading secrets or applying a runtime-specific fallback. */
-export function selectConfiguredModel(input: {
+type ConfiguredModelInput = {
   /** The bot's or the run's own model; null follows the main model. */
   override: ModelChoice | null;
   hostedProvider?: string;
   overrideCredential: ModelCredential;
   main: MemberMainModel | null;
   defaults: DeploymentModelDefaults;
-}) {
+};
+
+export function configuredModelSource(
+  input: ConfiguredModelInput,
+): "override" | "main" | "deployment" {
   const { override: bot, overrideCredential, main } = input;
-  const hasOverride = Boolean(bot?.modelProvider && usableModelId(bot.modelId));
   // A model runs on its own connection, or on the deployment's for its funded provider.
   const runnable = (
     provider: string | null | undefined,
@@ -284,12 +286,29 @@ export function selectConfiguredModel(input: {
             : provider === input.hostedProvider)),
     );
   // The override provider, model and credential must win together.
-  const useOverride = hasOverride && runnable(bot?.modelProvider, overrideCredential, bot?.modelId);
-  const useMain =
-    !useOverride &&
-    main !== null &&
-    (Boolean(main.credentialId || main.creditOfferingId || main.organizationConnectionId) ||
-      runnable(main.provider, main.credential, main.modelId));
+  if (
+    bot?.modelProvider &&
+    usableModelId(bot.modelId) &&
+    runnable(bot.modelProvider, overrideCredential, bot.modelId)
+  )
+    return "override";
+  if (
+    main &&
+    (main.credentialId ||
+      main.creditOfferingId ||
+      main.organizationConnectionId ||
+      runnable(main.provider, main.credential, main.modelId))
+  )
+    return "main";
+  return "deployment";
+}
+
+/** Select configuration without loading secrets or applying a runtime-specific fallback. */
+export function selectConfiguredModel(input: ConfiguredModelInput) {
+  const { override: bot, overrideCredential, main } = input;
+  const hasOverride = Boolean(bot?.modelProvider && usableModelId(bot.modelId));
+  const source = configuredModelSource(input);
+  const useOverride = source === "override";
   const fallback = deploymentModelRole("main", input.defaults).primary;
   const selected = useOverride
     ? {
@@ -297,7 +316,7 @@ export function selectConfiguredModel(input: {
         id: usableModelId(bot!.modelId),
         credential: overrideCredential,
       }
-    : useMain
+    : source === "main" && main
       ? {
           provider: main.provider,
           id: main.modelId,

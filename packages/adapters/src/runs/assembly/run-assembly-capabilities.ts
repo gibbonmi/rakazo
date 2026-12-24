@@ -28,18 +28,7 @@ import { checkpointRunComputerWorkspace } from "../../computers/computer-workspa
 import { sandboxKindCapabilities } from "../../computers/sandbox/sandbox-kind-capabilities.js";
 import { grantedPhones } from "../../devices/registry/paired-phones.js";
 import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
-import { approvedModelCreditOffering } from "../../model-credits/offerings.js";
-import { resolveDeploymentModel } from "../../models/deployment-model.js";
-import {
-  memberHoldsUnspentCreditGrant,
-  ORGANIZATION_MODEL_CONNECTION_PREFIX,
-  selectConfiguredModel,
-} from "../../models/model-roles.js";
-import {
-  findConnectedModelCredential,
-  PINNED_PROVIDER_NOT_CONNECTED,
-  pinnedModelCredentialError,
-} from "../../models/model-selection.js";
+import { findConnectedModelCredential } from "../../models/model-selection.js";
 import { modelAcceptsImageInput } from "../../models/model-vision.js";
 import { paymentWalletConnected } from "../../payments/payment-wallets.js";
 import { backOffRoutineAfterAccountError } from "../../routines/routine-backoff.js";
@@ -66,12 +55,12 @@ import {
   USER_COMPUTER_SHELL_TOOL,
   userComputerOwner,
 } from "../tools/run-tools-user-computer.js";
+import { resolvedModelRunFields } from "../turn/run-model.js";
 import {
-  modelCreditBillingEnabled,
-  resolvedModelRunFields,
-  runtimeFallbackModel,
-} from "../turn/run-model.js";
-import { runModelBackups, startRunModel } from "../turn/run-model-start.js";
+  runModelDefaults,
+  selectRunModel,
+  startSelectedRunModel,
+} from "../turn/run-model-choice.js";
 import { RECENT_TURN_IMAGE_TURNS } from "../turn/run-turn-images.js";
 import { refreshTakeoverContinuePlan } from "../turn/takeover-resume.js";
 import type { ThreadHistory, TurnContext } from "./run-assembly-history.js";
@@ -94,47 +83,7 @@ export async function startTurnModel(
   const { pinnedTurnFailure, pinnedTurnModels } = parts.saved;
   const { bot, main, modelChoice, modelLocked, lockedTurnError, overrideCredential, settings } =
     parts.records;
-  const runDeployment = deps.deploymentModelConfigured ? resolveDeploymentModel() : null;
-  const defaults = {
-    settings,
-    deployment: runDeployment,
-    unspentCreditGrant:
-      (await modelCreditBillingEnabled(deps)) &&
-      (await memberHoldsUnspentCreditGrant(deps.prisma, run)),
-  };
-  const runtimeFallback = runtimeFallbackModel(deps.runtime);
-  const pinError =
-    !pinnedTurnModels &&
-    (run.modelPinned || modelLocked) &&
-    !(
-      (await modelCreditBillingEnabled(deps)) &&
-      (modelChoice.modelProvider === runDeployment?.provider ||
-        (modelChoice.modelProvider &&
-          modelChoice.modelId &&
-          approvedModelCreditOffering(modelChoice.modelProvider, modelChoice.modelId)))
-    )
-      ? pinnedModelCredentialError(modelChoice, overrideCredential)
-      : undefined;
-  const selected = pinnedTurnModels
-    ? {
-        provider: pinnedTurnModels.main.provider,
-        id: pinnedTurnModels.main.id,
-        thinkingLevel: pinnedTurnModels.main.thinkingLevel,
-        credential: null,
-        connectionId: pinnedTurnModels.main.connectionId,
-        fixedPersonalConnection: pinnedTurnModels.main.fixedPersonalConnection,
-      }
-    : selectConfiguredModel({
-        override: modelChoice,
-        overrideCredential,
-        main,
-        hostedProvider: (await modelCreditBillingEnabled(deps))
-          ? resolveDeploymentModel().provider
-          : undefined,
-        defaults,
-      });
-  const selectedProvider = selected.provider ?? runtimeFallback?.provider;
-  const selectedModelId = selected.id ?? runtimeFallback?.id;
+  const defaults = await runModelDefaults(deps, run, settings);
   // A missing or refused connection of the user's own fails every scheduled run alike.
   const failRunBeforeModel = async (message: string, accountFailure = false) => {
     const failed = await failRunBeforeTurn(
@@ -159,45 +108,32 @@ export async function startTurnModel(
     await failRunBeforeModel((pinnedTurnFailure ?? lockedTurnError)!, !lockedTurnError);
     return;
   }
-  if (pinError) {
-    await failRunBeforeModel(pinError, pinError === PINNED_PROVIDER_NOT_CONNECTED);
+  const { selected, refusal } = pinnedTurnModels
+    ? {
+        selected: {
+          provider: pinnedTurnModels.main.provider,
+          id: pinnedTurnModels.main.id,
+          thinkingLevel: pinnedTurnModels.main.thinkingLevel,
+          credential: null,
+          connectionId: pinnedTurnModels.main.connectionId,
+          fixedPersonalConnection: pinnedTurnModels.main.fixedPersonalConnection,
+        },
+      }
+    : await selectRunModel(
+        deps,
+        { modelChoice, fixed: run.modelPinned || modelLocked, overrideCredential, main },
+        defaults,
+      );
+  if (!selected) {
+    await failRunBeforeModel(refusal.message, refusal.accountFailure);
     return;
   }
-  if (
-    !pinnedTurnModels &&
-    (run.modelPinned || modelLocked) &&
-    (selected.provider !== modelChoice.modelProvider || selected.id !== modelChoice.modelId)
-  ) {
-    await failRunBeforeModel(PINNED_PROVIDER_NOT_CONNECTED, true);
-    return;
-  }
-  const scripted = deps.runtime.describe().capabilities.scripted;
-  const registerRunSecrets = (values: string[]) => runSecrets.push(...values);
-  const backups = runModelBackups(
-    deps,
-    { ...run, modelPinned: run.modelPinned || modelLocked },
-    defaults,
-    scripted,
-    registerRunSecrets,
-    modelLocked ||
-      selected.fixedPersonalConnection ||
-      selected.connectionId?.startsWith(ORGANIZATION_MODEL_CONNECTION_PREFIX),
-  );
-  const started = await startRunModel(
+  const { scripted, backups, started } = await startSelectedRunModel(
     deps,
     run,
-    {
-      provider: selectedProvider,
-      id: selectedModelId,
-      credential: selected.credential,
-      connectionId: selected.connectionId,
-      fixedPersonalConnection: selected.fixedPersonalConnection,
-      adminSettings: settings,
-      thinkingLevel: selected.thinkingLevel,
-    },
-    pinnedTurnModels,
-    backups,
-    registerRunSecrets,
+    { selected, modelLocked, restored: pinnedTurnModels },
+    defaults,
+    (values) => runSecrets.push(...values),
   );
   if (started.failure) {
     await failRunBeforeModel(started.failure.message, started.failure.accountFailure);

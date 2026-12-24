@@ -25,7 +25,7 @@ import {
 /** The run's backup models, loaded once, and the first of them that starts. */
 export function runModelBackups(
   deps: ExecutorDeps,
-  run: { id: string; userId: string; spaceId: string; modelPinned: boolean },
+  run: { id?: string; userId: string; spaceId: string; modelPinned: boolean },
   defaults: DeploymentModelDefaults,
   scripted: boolean,
   registerSecrets: (values: string[]) => void,
@@ -60,11 +60,12 @@ export function runModelBackups(
           true,
           modelRoleConnectionId(choice),
         );
-        getLogger().warn("model.primary_unavailable.backup_used", {
-          runId: run.id,
-          "model.provider": choice.provider,
-          "model.id": choice.modelId,
-        });
+        if (!deps.previewModel)
+          getLogger().warn("model.primary_unavailable.backup_used", {
+            runId: run.id,
+            "model.provider": choice.provider,
+            "model.id": choice.modelId,
+          });
         return {
           provider: choice.provider,
           id: choice.modelId,
@@ -72,6 +73,7 @@ export function runModelBackups(
           thinkingLevel: (choice.thinkingLevel ??
             null) as AgentRunRequest["model"]["thinkingLevel"],
           resolved: backup.resolved,
+          isBackup: true,
         };
       } catch {
         // Resolver errors can carry credential details, so only the outcome is kept.
@@ -123,6 +125,7 @@ export async function startRunModel(
         id: selected.id,
         credential: selected.credential,
         thinkingLevel: selected.thinkingLevel,
+        isBackup: false,
         resolved: pinned
           ? {
               ...pinned,

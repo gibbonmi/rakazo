@@ -316,17 +316,57 @@ describePostgres(
       });
     }
 
+    function modelExecutor(
+      withDeployment: boolean,
+      onRequest: (request: AgentRunRequest) => void = () => undefined,
+    ) {
+      return createRunExecutor({
+        prisma: db.prisma,
+        events,
+        runtime: {
+          describe: () => ({
+            id: "model-probe",
+            contractVersion: "1.0.0",
+            adapterVersion: "1.0.0",
+            capabilities: { scripted: false, streaming: true, compaction: false, tools: true },
+          }),
+          async *run(request: AgentRunRequest): AsyncIterable<AgentRuntimeEvent> {
+            onRequest(request);
+            yield { type: "text", text: "Done." };
+            yield { type: "done" };
+          },
+          abort: async () => undefined,
+        },
+        sandbox: {
+          describe: () => ({ id: "fake", capabilities: { graphical: false, unavailable: true } }),
+        } as never,
+        memory,
+        memoryProviders,
+        home: {} as never,
+        artifacts,
+        secrets: [],
+        secretStore,
+        jobs,
+        dataDir,
+        devWorkspace: { authorizedRoots: [rootsDir], stateDir },
+        deploymentModelConfigured: withDeployment,
+        deploymentModelKey: withDeployment ? "test-offline-deployment-key" : undefined,
+        deploymentLabs: ["projects"],
+      });
+    }
+
     function makeClient(
       actor: Actor,
       overrides: {
         workspaceRoots?: string[];
         workspaceCheckImage?: string;
         prisma?: unknown;
-        deploymentModel?: { provider: string; model: string } | null;
+        withDeployment?: boolean;
       } = {},
     ) {
       const deps = {
         prisma: overrides.prisma ?? db.prisma,
+        nextRunModels: modelExecutor(overrides.withDeployment ?? true).nextRunModels,
         events,
         jobs,
         artifacts,
@@ -341,9 +381,9 @@ describePostgres(
         pushTokens: { list: async () => [] },
         env: {
           agentRuntime: "scripted",
-          defaultProvider: overrides.deploymentModel?.provider ?? "openai",
-          defaultModel: overrides.deploymentModel?.model ?? "gpt-default-base",
-          deploymentModelConfigured: overrides.deploymentModel !== null,
+          defaultProvider: "openai",
+          defaultModel: "gpt-default-base",
+          deploymentModelConfigured: true,
           webOrigin: "http://127.0.0.1:5173",
           screenProxySecret: "test-screen-secret",
           invitationRecipientKey: "test-invite-key",
@@ -488,7 +528,7 @@ describePostgres(
       await system.userModelCredential.deleteMany({ where: { userId: ownerActor.userId } });
       const saved = {
         ...offered,
-        effectiveModel: { provider: "openai", modelId: "gpt-5.4", source: "task_override" },
+        effectiveModel: { provider: null, modelId: null, source: "none" },
       };
       expect(await tasks.get({ taskId: task.id })).toMatchObject(saved);
       expect(await tasks.create(request)).toMatchObject({ ...saved, id: task.id });
@@ -502,6 +542,17 @@ describePostgres(
       const followsBot = { modelProvider: null, modelId: null, thinkingLevel: null };
       expect(await tasks.update({ taskId: task.id, ...followsBot })).toMatchObject(followsBot);
 
+      const reconnected = await system.secret.create({
+        data: { userId: ownerActor.userId, kind: "model", ciphertext: "fixture" },
+      });
+      await system.userModelCredential.create({
+        data: {
+          userId: ownerActor.userId,
+          provider: "openai",
+          label: "OpenAI Test",
+          secretId: reconnected.id,
+        },
+      });
       const locked = { modelProvider: "openai", modelId: "gpt-5.1" };
       await system.spacePolicy.update({ where: { spaceId: ownerActor.spaceId }, data: locked });
       expect(await tasks.create({ ...start, ...unconnected, thinkingLevel: "max" })).toMatchObject({
@@ -526,9 +577,7 @@ describePostgres(
       });
 
       async function seedModels(withDeployment: boolean) {
-        const ctx = await seedTaskList({
-          deploymentModel: withDeployment ? deploymentModel : null,
-        });
+        const ctx = await seedTaskList({ withDeployment });
         const { ownerActor, bot } = ctx;
         const { userId, spaceId } = ownerActor;
         const connect = (provider: string, ciphertext = "fixture") =>
@@ -574,57 +623,34 @@ describePostgres(
         /** The model the task's next turn reaches the runtime with; null when it never does. */
         const ran = async (taskId: string) => {
           let model: Model | null = null;
-          const executor = createRunExecutor({
-            prisma: db.prisma,
-            events,
-            runtime: {
-              describe: () => ({
-                id: "model-probe",
-                contractVersion: "1.0.0",
-                adapterVersion: "1.0.0",
-                capabilities: { scripted: false, streaming: true, compaction: false, tools: true },
-              }),
-              async *run(request: AgentRunRequest): AsyncIterable<AgentRuntimeEvent> {
-                model = { provider: request.model.provider, modelId: request.model.id };
-                yield { type: "text", text: "Done." };
-                yield { type: "done" };
-              },
-              abort: async () => undefined,
-            },
-            sandbox: {
-              describe: () => ({
-                id: "fake",
-                capabilities: { graphical: false, unavailable: true },
-              }),
-            } as never,
-            memory,
-            memoryProviders,
-            home: {} as never,
-            artifacts,
-            secrets: [],
-            secretStore,
-            jobs,
-            dataDir,
-            devWorkspace: { authorizedRoots: [rootsDir], stateDir },
-            deploymentModelConfigured: withDeployment,
-            deploymentModelKey: withDeployment ? "test-offline-deployment-key" : undefined,
-            deploymentLabs: ["projects"],
+          const executor = modelExecutor(withDeployment, (request) => {
+            model = { provider: request.model.provider, modelId: request.model.id };
           });
           await ctx.send(taskId, "Which model is this?");
           const { threadId } = await ctx.taskRow(taskId);
           const run = await runAsSystem("find the task's run", () =>
             system.run.findFirstOrThrow({ where: { threadId }, orderBy: { createdAt: "desc" } }),
           );
-          await runAsTenant(ownerActor, () => executor.continueRun(run.id, "test-worker"));
+          await runAsTenant(ownerActor, () => executor.continueRun(run.id, "test-worker")).catch(
+            (error: Error) => {
+              if (error.message !== "Run setup failed; retrying") throw error;
+            },
+          );
           return model;
         };
-        return { ...ctx, connect, choose, startTask, reported, ran };
+        const reportedForNewTask = async () => {
+          const { newTaskModels } = await ctx.client.devWorkspace.capabilities();
+          const { botId: _botId, ...model } = newTaskModels!.find((row) => row.botId === bot.id)!;
+          return model;
+        };
+        return { ...ctx, connect, choose, startTask, reported, reportedForNewTask, ran };
       }
 
       it.each([true, false])(
         "is the one its next turn runs, whoever chose it (deployment default: %s)",
         async (withDeployment) => {
-          const { connect, choose, startTask, reported, ran } = await seedModels(withDeployment);
+          const { connect, choose, startTask, reported, reportedForNewTask, ran } =
+            await seedModels(withDeployment);
           await connect("anthropic");
           const either = [true, false];
           for (const locked of either)
@@ -636,6 +662,7 @@ describePostgres(
                     bot: botChose ? botModel : undefined,
                     main: memberChose ? [main] : [],
                   });
+                  const beforeTask = await reportedForNewTask();
                   const taskId = await startTask(taskChose ? own : undefined);
                   const expected = locked
                     ? { ...workspace, source: "space_policy" }
@@ -651,10 +678,94 @@ describePostgres(
                   const { source: _source, ...model } = expected;
                   const chosenBy = JSON.stringify({ locked, taskChose, botChose, memberChose });
                   expect(await reported(taskId), chosenBy).toEqual(expected);
+                  if (!taskChose) expect(beforeTask, chosenBy).toEqual(expected);
                   expect(await ran(taskId), chosenBy).toEqual(model.provider ? model : null);
                 }
         },
       );
+
+      const signedOut = JSON.stringify({ kind: "oauth", reconnectRequired: true });
+      const endpoint = JSON.stringify({
+        kind: "openai_compatible",
+        baseUrl: "https://models.example.com/v1",
+        enabledModelIds: ["listed"],
+      });
+      const unlisted = { provider: "openai-compatible", modelId: "unlisted" };
+      const unavailable = [
+        { why: "needs a new sign-in", model: main, secret: signedOut },
+        { why: "left the connection's enabled list", model: unlisted, secret: endpoint },
+        { why: "is outside the server's allowed providers", model: main, allowed: "openai" },
+        {
+          why: "has a secret that cannot be read, which stops the run before its backups",
+          model: main,
+          secret: "unreadable",
+          skipsBackups: true,
+        },
+      ];
+
+      it.each(unavailable)(
+        "is never the member's main model when it $why",
+        async ({ model, secret, allowed, skipsBackups }) => {
+          if (allowed) vi.stubEnv("RAKAZO_MODEL_PROVIDER_ALLOWLIST", allowed);
+          const { connect, choose, startTask, reported, reportedForNewTask, ran } =
+            await seedModels(true);
+          await connect(model.provider, secret);
+          for (const backups of [[], [own]]) {
+            await choose({ main: [model, ...backups] });
+            const beforeTask = await reportedForNewTask();
+            const taskId = await startTask();
+            const runs = skipsBackups ? null : (backups[0] ?? null);
+            const expected = runs
+              ? { ...runs, source: "member_default" }
+              : { provider: null, modelId: null, source: "none" };
+            expect(beforeTask).toEqual(expected);
+            expect(await reported(taskId)).toEqual(expected);
+            expect(await ran(taskId)).toEqual(runs);
+          }
+        },
+      );
+
+      it.each([
+        {
+          chosenBy: "the task, which keeps to its own model",
+          choice: { main: [own] },
+          task: main,
+          expected: null,
+        },
+        {
+          chosenBy: "the workspace, which locks its model",
+          choice: { workspace: main, main: [own] },
+          expected: null,
+        },
+        {
+          chosenBy: "the bot, whose turns fall back to the member's main model",
+          choice: { bot: main, main: [own] },
+          expected: { ...own, source: "member_default" },
+        },
+      ])("follows the run when nothing connects the model chosen by $chosenBy", async (row) => {
+        const { choose, startTask, reported, reportedForNewTask, ran } = await seedModels(true);
+        await choose(row.choice);
+        const expected = row.expected ?? { provider: null, modelId: null, source: "none" };
+        const beforeTask = await reportedForNewTask();
+        const taskId = await startTask(row.task);
+        expect(await reported(taskId)).toEqual(expected);
+        if (!row.task) expect(beforeTask).toEqual(expected);
+        expect(await ran(taskId)).toEqual(row.expected && own);
+      });
+
+      it("reports an expired sign-in's model without refreshing the sign-in", async () => {
+        const { connect, choose, reportedForNewTask } = await seedModels(true);
+        const refresh = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+        const credential = { type: "oauth", access: "old", refresh: "old", expires: 0 };
+        const saved = await connect("anthropic", JSON.stringify({ kind: "oauth", credential }));
+        await choose({ main: [main] });
+        expect(await reportedForNewTask()).toEqual({ ...main, source: "member_default" });
+        expect(refresh).not.toHaveBeenCalled();
+        const { ciphertext } = await runAsSystem("read the sign-in", () =>
+          system.secret.findUniqueOrThrow({ where: { id: saved.secretId } }),
+        );
+        expect(JSON.parse(ciphertext)).toEqual({ kind: "oauth", credential });
+      });
     });
 
     async function seedTaskList(overrides: Parameters<typeof makeClient>[1] = {}) {

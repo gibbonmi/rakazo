@@ -9,8 +9,8 @@ import type {
   DevProject,
   DevTaskCandidate,
   DevTaskCheck,
-  DevTaskDetail,
   DevTaskFeedback,
+  NextRunModel,
   PinnedTaskSkill,
   ProjectCheckCommand,
   ProjectPreference,
@@ -40,6 +40,8 @@ import {
   withLease,
 } from "@rakazo/db";
 import * as z from "zod";
+import type { ModelChoice } from "../models/model-selection.js";
+import type { NextRunModels } from "../runs/turn/run-model-choice.js";
 import { interruptChecksLeftByEarlierWriter } from "./workspace-check-recovery.js";
 import type { WorkspaceRoot } from "./workspace-security.js";
 import {
@@ -62,7 +64,8 @@ export interface DevWorkspaceDeps {
   prisma: PrismaClient;
   events?: Pick<ThreadEvents, "publishSpaceChange">;
   config: DevWorkspaceConfig;
-  deploymentModel?: { provider: string; model: string } | null;
+  /** Asks the run executor what a turn would run; left out inside a run, whose tools never read it. */
+  nextRunModels?: NextRunModels;
 }
 
 const StringArraySchema = z.array(z.string());
@@ -481,6 +484,7 @@ export async function assertAuthorizedDevTask(
           archivedAt: true,
           modelProvider: true,
           modelId: true,
+          modelCredentialId: true,
           thinkingLevel: true,
         },
       },
@@ -517,34 +521,11 @@ export async function assertAuthorizedDevTask(
 
 export async function resolveEffectiveModelForTask(
   deps: DevWorkspaceDeps,
-  task: {
-    spaceId: string;
-    modelProvider: string | null;
-    modelId: string | null;
-    bot: { modelProvider: string | null; modelId: string | null };
-  },
-): Promise<DevTaskDetail["effectiveModel"]> {
-  const policy = await deps.prisma.spacePolicy.findUnique({
-    where: { spaceId: task.spaceId },
-    select: { modelProvider: true, modelId: true },
-  });
-  if (policy?.modelProvider && policy.modelId) {
-    return { provider: policy.modelProvider, modelId: policy.modelId, source: "space_policy" };
-  }
-  if (task.modelProvider && task.modelId) {
-    return { provider: task.modelProvider, modelId: task.modelId, source: "task_override" };
-  }
-  if (task.bot.modelProvider && task.bot.modelId) {
-    return { provider: task.bot.modelProvider, modelId: task.bot.modelId, source: "bot_default" };
-  }
-  if (deps.deploymentModel?.provider && deps.deploymentModel.model) {
-    return {
-      provider: deps.deploymentModel.provider,
-      modelId: deps.deploymentModel.model,
-      source: "deployment_default",
-    };
-  }
-  return { provider: null, modelId: null, source: "none" };
+  task: ModelChoice & { spaceId: string; ownerUserId: string; bot: ModelChoice },
+): Promise<NextRunModel> {
+  const scope = { spaceId: task.spaceId, userId: task.ownerUserId };
+  const [model] = (await deps.nextRunModels?.(scope, [{ task, bot: task.bot }])) ?? [];
+  return model ?? { provider: null, modelId: null, source: "none" };
 }
 
 export async function captureBotPinnedSkills(

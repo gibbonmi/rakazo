@@ -33,6 +33,7 @@ import type {
   MemoryProviderResolver,
   MessagingDelivery,
   MessagingInstallations,
+  NextRunModels,
   PersonalCliHostCheck,
   PersonalCliProber,
   PersonalLinqInstallations,
@@ -125,6 +126,7 @@ export interface RouterDeps {
   userDevices?: Pick<UserDeviceGateway, "pairedSince">;
   browserEgressEnabled?: boolean;
   prisma: PrismaClient;
+  nextRunModels: NextRunModels;
   events: ThreadEvents;
   realtime?: RealtimeFanout;
   boardEvents: BoardEvents;

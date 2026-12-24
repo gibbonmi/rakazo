@@ -40,11 +40,7 @@ import {
 } from "../../integrations/connection-context.js";
 import { loadBotMessageContext } from "../../messaging/bot-messages.js";
 import { resolveMemberMainModel } from "../../models/model-roles.js";
-import {
-  findConnectedModelCredential,
-  runModelChoice,
-  UNKNOWN_PROVIDER_MODEL,
-} from "../../models/model-selection.js";
+import { UNKNOWN_PROVIDER_MODEL } from "../../models/model-selection.js";
 import { loadPurchaseRedactions } from "../../payments/purchase-service.js";
 import {
   mergeConnectedPlugins,
@@ -75,6 +71,7 @@ import {
   loadRunOrigin,
   RunOriginUnauthorizedError,
 } from "../lifecycle/run-origin.js";
+import { requestedModelCredential, requestedRunModel } from "../turn/run-model-choice.js";
 import { runReplaysToolHistory } from "../turn/tool-step-calls.js";
 import type { HistoryReach } from "./run-instructions.prompt.js";
 import { loadMessagingHistoryScope } from "./run-messaging-history.js";
@@ -461,34 +458,9 @@ export async function loadRunRecords(
       ? credentialProxyInstruction(credentialProxy.displayName)
       : undefined;
   const policy = await readSpacePolicy(deps.prisma, run.spaceId);
-  // modelPinned distinguishes the captured choice from an attempt's recorded model. A model the
-  // Space locks wins over both, keeping the bot's thinking level unless it was for another model.
-  const taskModel = devTaskRecord?.modelProvider && devTaskRecord.modelId ? devTaskRecord : bot;
-  const ownChoice = runModelChoice(run, taskModel);
-  const modelChoice = policy.model
-    ? {
-        modelProvider: policy.model.provider,
-        modelId: policy.model.modelId,
-        thinkingLevel:
-          !ownChoice.modelProvider ||
-          (ownChoice.modelProvider === policy.model.provider &&
-            ownChoice.modelId === policy.model.modelId)
-            ? ownChoice.thinkingLevel
-            : null,
-      }
-    : ownChoice;
-  const hasModelOverride = Boolean(modelChoice.modelProvider && modelChoice.modelId);
+  const modelChoice = requestedRunModel(policy.model, run, devTaskRecord, bot);
   const [overrideCredential, privateMemberUserId] = await Promise.all([
-    !pinnedTurnModels && hasModelOverride && modelChoice.modelProvider
-      ? findConnectedModelCredential(
-          deps.prisma,
-          deps.secretStore,
-          run,
-          modelChoice.modelProvider,
-          modelChoice.modelId,
-          { preferredCredentialId: modelChoice.modelCredentialId },
-        )
-      : Promise.resolve(null),
+    pinnedTurnModels ? null : requestedModelCredential(deps, run, modelChoice),
     privateMemberOfRun(deps.prisma, run, thread),
   ]);
   const memberComputer =

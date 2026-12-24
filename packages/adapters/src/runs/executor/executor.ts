@@ -24,6 +24,7 @@ import {
 } from "../lifecycle/run-attempt.js";
 import { retryRunSetup, runEndedForThisWorker } from "../lifecycle/run-lifecycle.js";
 import { resolveConnectedRunModel, resolveRunModel } from "../turn/run-model.js";
+import { nextRunModels } from "../turn/run-model-choice.js";
 import { runModelTurn } from "../turn/run-model-turn.js";
 import type { ExecutorDeps } from "./executor-deps.js";
 
@@ -79,6 +80,7 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
     resolveConnectedModel,
     contextStrategy,
     resolveModel: resolveRunModel.bind(undefined, baseDeps),
+    nextRunModels: nextRunModels.bind(undefined, baseDeps),
     wakeRoutine: wakeRoutine.bind(undefined, baseDeps),
     notifyRoutineRetryAttemptsExhausted: notifyRoutineRetryAttemptsExhausted.bind(
       undefined,

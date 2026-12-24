@@ -157,6 +157,7 @@ function operatorModelKey(deps: ExecutorDeps, provider: string) {
  * Still bounded well under the fetch's own abort timeout.
  */
 const CODEX_LIVE_RUN_WAIT_MS = 8_000;
+const BEFORE_ANY_REFRESH_IS_DUE = Number.NEGATIVE_INFINITY;
 
 // Listed connections serve enabled ids and their space default; legacy connections serve any id.
 function assertCompatibleModelEnabled(
@@ -445,7 +446,7 @@ async function resolveModelKeyMaterial(
       throw new UnavailableModelForAuthError("Model connection does not match provider");
     if (!modelProviderAllowed(modelProviderAllowlist(), credential.provider))
       throw new UnavailableModelForAuthError(MODEL_PROVIDER_NOT_ALLOWED_ERROR);
-    return withModelCredentialLock(credential.secretId, async () => {
+    const resolve = async () => {
       const row = await deps.prisma.secret.findFirst({
         where: { id: credential.secretId, userId, spaceId: null },
       });
@@ -462,7 +463,12 @@ async function resolveModelKeyMaterial(
         cloudflareProviderEnv({ provider });
         return { apiKey: operatorModelKey(deps, provider), redact: [] };
       }
-      const plaintext = await readModelCredential(deps.secretStore, row.ciphertext, row.id, "run");
+      const plaintext = await readModelCredential(
+        deps.secretStore,
+        row.ciphertext,
+        row.id,
+        deps.previewModel ? "selection" : "run",
+      );
       registerSecrets?.(secretValuesToRedact(parseModelSecret(plaintext)));
       const retire = retireToReconnectMarker(
         deps.prisma,
@@ -478,6 +484,7 @@ async function resolveModelKeyMaterial(
           credential,
           plaintext,
           credential.provider,
+          deps.previewModel ? { now: BEFORE_ANY_REFRESH_IS_DUE } : {},
         );
       let resolved: Awaited<ReturnType<typeof resolveAuth>> | undefined;
       let liveCodex: Awaited<ReturnType<typeof codexLiveModel>> | undefined;
@@ -489,15 +496,20 @@ async function resolveModelKeyMaterial(
         // first — rotating a stale token the way any run would — then ask.
         if (deps.codexCatalog && parseModelSecret(plaintext).kind === "oauth") {
           resolved = await resolveAuth();
-          liveCodex = await codexLiveModel(deps.codexCatalog, userId, resolved.secret, modelId, {
-            waitMs: CODEX_LIVE_RUN_WAIT_MS,
-          });
+          liveCodex = await codexLiveModel(
+            deps.codexCatalog,
+            userId,
+            resolved.secret,
+            modelId,
+            deps.previewModel ? undefined : { waitMs: CODEX_LIVE_RUN_WAIT_MS },
+          );
         }
         if (!liveCodex) throw new UnavailableModelForAuthError(authError);
       }
       resolved ??= await resolveAuth();
       if (
         !liveCodex &&
+        !deps.previewModel &&
         deps.codexCatalog &&
         provider === CHATGPT_OAUTH_PROVIDER &&
         resolved.secret.kind === "oauth"
@@ -543,14 +555,15 @@ async function resolveModelKeyMaterial(
             )
           : undefined,
         retireOAuth: retire,
-        ownCredential: true,
+        ownCredential: true as const,
         ...(resolved.secret.kind === "cli" ? { cliConnection: true as const } : {}),
         billing: modelBilling({ secret: resolved.secret }),
         redact: [...secretValuesToRedact(resolved.secret), resolved.apiKey].filter(
           (value): value is string => Boolean(value),
         ),
       };
-    });
+    };
+    return deps.previewModel ? resolve() : withModelCredentialLock(credential.secretId, resolve);
   }
   if (requireStoredSecret)
     throw new ModelConnectionGoneError("Backup model credential is no longer available");

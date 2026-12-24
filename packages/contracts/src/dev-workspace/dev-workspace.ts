@@ -309,15 +309,27 @@ export const DevWorkspaceReconciliationSchema = z.object({
 });
 export type DevWorkspaceReconciliation = z.infer<typeof DevWorkspaceReconciliationSchema>;
 
+const NextRunModelSchema = z.object({
+  provider: z.string().nullable(),
+  modelId: z.string().nullable(),
+  /** Who chose it. "member_default" is the person's own main model, or a backup standing in. */
+  source: z.enum([
+    "task_override",
+    "bot_default",
+    "space_policy",
+    "member_default",
+    "deployment_default",
+    "none",
+  ]),
+});
+export type NextRunModel = z.infer<typeof NextRunModelSchema>;
+
 export const DevTaskDetailSchema = DevTaskSummarySchema.extend({
   project: DevProjectSchema,
   pinnedSkills: z.array(PinnedTaskSkillSchema),
   taskPreferences: z.array(TaskPreferenceSchema),
-  effectiveModel: z.object({
-    provider: z.string().nullable(),
-    modelId: z.string().nullable(),
-    source: z.enum(["task_override", "bot_default", "space_policy", "deployment_default", "none"]),
-  }),
+  /** The model the task's next turn starts on; none when that turn would fail for want of one. */
+  effectiveModel: NextRunModelSchema,
   plans: z.array(DevPlanRevisionSchema),
   grants: z.array(DevPlanGrantSchema),
   candidates: z.array(DevTaskCandidateSchema),
@@ -333,5 +345,7 @@ export const DevWorkspaceCapabilitiesSchema = z.object({
   spaceAllowed: z.boolean(),
   workspaceConfigured: z.boolean(),
   authorizedRepositories: z.array(AuthorizedRepositorySchema),
+  /** For each bot, the model a new task runs on when it names none itself. */
+  newTaskModels: z.array(NextRunModelSchema.extend({ botId: Id })).optional(),
 });
 export type DevWorkspaceCapabilities = z.infer<typeof DevWorkspaceCapabilitiesSchema>;

@@ -7,7 +7,13 @@ import type {
 } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import type { Prisma } from "@rakazo/db";
-import { IsolationError, isUniqueViolation, requireSpaceOwner } from "@rakazo/db";
+import {
+  IsolationError,
+  isUniqueViolation,
+  requireSpaceOwner,
+  safeIsSpaceOwner,
+  visibleBotWhere,
+} from "@rakazo/db";
 import { skillReadFromTool } from "../tools/skill-tools.js";
 import { isCommitAncestor } from "./workspace-accept-git.js";
 import { resolveBaseCommit } from "./workspace-git.js";
@@ -48,15 +54,45 @@ export async function getDevWorkspaceCapabilities(
   ]);
   if (!membership) throw new IsolationError();
   const spaceAllowed = policy?.allowDevWorkspaces === true;
-  const authorized = spaceAllowed
-    ? await listAuthorizedRepositories(deps.config.authorizedRoots)
-    : [];
+  const [authorized, newTaskModels] = spaceAllowed
+    ? await Promise.all([
+        listAuthorizedRepositories(deps.config.authorizedRoots),
+        readNewTaskModels(deps, actor),
+      ])
+    : [[], []];
   return {
     enabled: spaceAllowed,
     spaceAllowed,
     workspaceConfigured: deps.config.authorizedRoots.length > 0,
     authorizedRepositories: authorized.map(({ canonicalPath: _hidden, ...repo }) => repo),
+    newTaskModels,
   };
+}
+
+async function readNewTaskModels(
+  deps: DevWorkspaceDeps,
+  actor: WorkspaceActor,
+): Promise<DevWorkspaceCapabilities["newTaskModels"]> {
+  if (!deps.nextRunModels) return undefined;
+  const bots = await deps.prisma.bot.findMany({
+    where: {
+      spaceId: actor.spaceId,
+      archivedAt: null,
+      ...visibleBotWhere(actor.userId, await safeIsSpaceOwner(deps.prisma, actor)),
+    },
+    select: {
+      id: true,
+      modelProvider: true,
+      modelId: true,
+      modelCredentialId: true,
+      thinkingLevel: true,
+    },
+  });
+  const models = await deps.nextRunModels(
+    actor,
+    bots.map((bot) => ({ bot })),
+  );
+  return models.map((model, index) => ({ ...model, botId: bots[index]!.id }));
 }
 
 export async function listDevProjects(
