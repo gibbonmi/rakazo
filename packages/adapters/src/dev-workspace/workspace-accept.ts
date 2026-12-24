@@ -44,6 +44,7 @@ interface AcceptanceInput {
   taskId: string;
   candidateId: string;
   operationKey: string;
+  expectedAcceptedAt?: string | null;
 }
 
 const AcceptReceiptSchema = z.object({
@@ -128,6 +129,15 @@ async function changeAcceptance<T>(
       }
       return false as const;
     }
+    if (
+      input.expectedAcceptedAt !== undefined &&
+      input.expectedAcceptedAt !== (candidate.acceptedAt?.toISOString() ?? null)
+    ) {
+      throw new ClientError(
+        "CONFLICT",
+        "This change was accepted or undone since you looked at it, so it was left as it is. Check it, then choose again.",
+      );
+    }
     writeAcceptReceipt(receiptsPath, receipts, input.operationKey, {
       candidateId: candidate.id,
       action,
@@ -141,6 +151,10 @@ async function changeAcceptance<T>(
           data,
         });
         if (count !== 1) throw new Error("The acceptance record changed under the task's lease.");
+        await tx.devTask.update({
+          where: { id: task.id },
+          data: { version: { increment: 1 } },
+        });
       });
     };
     return change({ task, candidate, save, lease });

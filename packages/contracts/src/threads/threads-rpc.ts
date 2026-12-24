@@ -178,7 +178,14 @@ export const threadsRpc = {
     skipImage: oc
       .input(chatTarget.safeExtend({ messageId: Id, artifactId: Id }))
       .output(z.object({ ok: z.literal(true) })),
-    stop: oc.input(chatTarget).output(z.object({ ok: z.literal(true) })),
+    stop: oc
+      .input(
+        chatTarget.safeExtend({
+          /** The run the person saw. Refused if it ended and work it did not start is going on. */
+          expectedRunId: Id.optional(),
+        }),
+      )
+      .output(z.object({ ok: z.literal(true) })),
     /** Runs a failed reply again from the message that started it. */
     retry: oc.input(chatTarget.safeExtend({ runId: Id })).output(z.object({ runId: Id })),
     // Its own route, so a server without it refuses rather than stopping the whole chat.

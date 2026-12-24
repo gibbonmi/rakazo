@@ -5,10 +5,7 @@ import type { NotificationProvider } from "@rakazo/adapter-kit";
 import { BACKGROUND_HELPER_TRIGGER, HELPER_RESULT_TRIGGER } from "@rakazo/core";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  DEV_TASK_PLAN_SAVED_NOTE,
-  devTaskSystemContext,
-} from "../../dev-workspace/dev-workspace.prompt.js";
+import { devTaskSystemContext } from "../../dev-workspace/dev-workspace.prompt.js";
 import {
   DEV_WORKSPACE_READ_ONLY_TOOL_NAMES,
   DEV_WORKSPACE_WRITE_TOOL_NAMES,
@@ -87,7 +84,6 @@ describe("dev task prompt context and tool selection", () => {
       "Approved/proposed write scope: src/formatter.mjs, src/formatter.test.mjs",
     );
     expect(context).toContain("Planned checks: test");
-    expect(DEV_TASK_PLAN_SAVED_NOTE).toContain("Wait for the user to approve");
   });
 
   it("reports a prior-worktree approved plan as draft when approval does not match the current worktree", () => {

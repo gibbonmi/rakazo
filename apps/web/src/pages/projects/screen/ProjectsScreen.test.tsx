@@ -1492,7 +1492,23 @@ describe("The open task", () => {
     await click("Redo", document.body);
     await click("Start over");
     await click("Start over", document.body.querySelector('[role="alertdialog"]')!);
-    expect(sentTo("devWorkspace/workspace/recover")[0]).toMatchObject({ action: "reset_to_base" });
+    expect(sentTo("devWorkspace/workspace/recover")[0]).toMatchObject({
+      action: "reset_to_base",
+      expectedVersion: sampleTaskDetail.version,
+    });
+  });
+
+  it("starts over from the task the person saw when the question opened", async () => {
+    await open();
+    await click("Redo", document.body);
+    await click("Start over");
+    serveTasks({ ...sampleTaskDetail, version: sampleTaskDetail.version + 1 });
+    await signal("projects");
+
+    await click("Start over", document.body.querySelector('[role="alertdialog"]')!);
+    expect(sentTo("devWorkspace/workspace/recover")[0]).toMatchObject({
+      expectedVersion: sampleTaskDetail.version,
+    });
   });
 
   it("offers the plan again after starting over, and saves it for the new worktree on approval", async () => {
@@ -2834,6 +2850,17 @@ describe("Watching a run", () => {
 
     await click("Stop", composerForm());
 
+    expect(sentTo("threads/stop")).toEqual([{ devTaskId: "task-1", expectedRunId: "run-1" }]);
+  });
+
+  it("still offers Stop when the chat never loads", async () => {
+    serveTasks(working);
+    answer("threads/get", () => deferred<ThreadSnapshot>().promise);
+    answer("threads/stop", { ok: true });
+    await open();
+
+    await click("Stop", composerForm());
+
     expect(sentTo("threads/stop")).toEqual([{ devTaskId: "task-1" }]);
   });
 
@@ -3201,6 +3228,7 @@ describe("Accepting, redoing, and undoing a change", () => {
         taskId: acceptedTask.id,
         candidateId: acceptedTask.activeCandidate!.id,
         operationKey: expect.any(String),
+        expectedAcceptedAt: acceptedTask.activeCandidate!.acceptedAt,
       },
     ]);
     expect(header().textContent).not.toContain("Accepted");

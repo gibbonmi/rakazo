@@ -420,18 +420,18 @@ export function useRecover(task: DevTaskDetail) {
     },
   });
 
-  function submission(action: DevRecoveryAction) {
-    const slot = `${task.id}:${task.version}:${task.workspaceGeneration}:${action}`;
+  function submission(action: DevRecoveryAction, seen: DevTaskDetail) {
+    const slot = `${seen.id}:${seen.version}:${seen.workspaceGeneration}:${action}`;
     const operationKey =
       action === "reset_to_base"
-        ? `recover:${action}:g${task.workspaceGeneration}`
+        ? `recover:${action}:g${seen.workspaceGeneration}`
         : keys.obtain(slot, `recover:${action}`);
-    return { slot, taskId: task.id, action, operationKey };
+    return { slot, taskId: seen.id, action, operationKey, expectedVersion: seen.version };
   }
 
   return {
     pending: recover.pending,
-    run: (action: DevRecoveryAction) => recover.run(submission(action)),
+    run: (action: DevRecoveryAction, seen = task) => recover.run(submission(action, seen)),
   };
 }
 
@@ -478,6 +478,7 @@ function useCandidateAcceptanceAction(
             taskId,
             candidateId,
             operationKey,
+            expectedAcceptedAt: started.acceptedAt,
           });
         }
         pendingAcceptanceKeys.delete(slot);
