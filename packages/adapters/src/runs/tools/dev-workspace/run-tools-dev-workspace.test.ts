@@ -5,7 +5,7 @@ import type { NotificationProvider } from "@rakazo/adapter-kit";
 import { BACKGROUND_HELPER_TRIGGER, HELPER_RESULT_TRIGGER } from "@rakazo/core";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { devTaskSystemContext } from "../../dev-workspace/dev-workspace.prompt.js";
+import { devTaskSystemContext } from "../../../dev-workspace/dev-workspace.prompt.js";
 import {
   DEV_WORKSPACE_READ_ONLY_TOOL_NAMES,
   DEV_WORKSPACE_WRITE_TOOL_NAMES,
@@ -14,19 +14,19 @@ import {
   WORKSPACE_SAVE_PLAN_TOOL,
   WORKSPACE_STATUS_TOOL,
   WORKSPACE_WRITE_FILE_TOOL,
-} from "../../dev-workspace/dev-workspace.tool-definition.js";
-import { commitFixture } from "../../dev-workspace/workspace-git.test-support.js";
-import type { RunContext } from "../assembly/run-context.js";
-import type { ExecutorDeps } from "../executor/executor-deps.js";
+} from "../../../dev-workspace/dev-workspace.tool-definition.js";
+import { commitFixture } from "../../../dev-workspace/workspace-git.test-support.js";
+import type { RunContext } from "../../assembly/run-context.js";
+import type { ExecutorDeps } from "../../executor/executor-deps.js";
 import {
   notifyMemberMessage,
   notifyRun,
   runNotificationsEnabled,
-} from "../lifecycle/run-notifications.js";
-import { findRunRecoveryBlockers } from "../lifecycle/run-recovery.js";
-import { reconcileStuckWork } from "../lifecycle/stuck-work.js";
-import type { ToolCall } from "./run-tool-gate.js";
-import { dispatchToolName, selectDevTaskBuiltinTools } from "./run-tool-selection.js";
+} from "../../lifecycle/run-notifications.js";
+import { findRunRecoveryBlockers } from "../../lifecycle/run-recovery.js";
+import { reconcileStuckWork } from "../../lifecycle/stuck-work.js";
+import type { ToolCall } from "../run-tool-gate.js";
+import { dispatchToolName, selectDevTaskBuiltinTools } from "../run-tool-selection.js";
 import { devWorkspaceTools } from "./run-tools-dev-workspace.js";
 
 describe("dev task prompt context and tool selection", () => {

@@ -664,7 +664,7 @@ code-b
         assistant: "handing this off in the group thread.",
         toolCalls: [
           {
-            name: "handoff_to_bot",
+            name: "message_group",
             args: {
               confirm_name: target,
               message: prompt,

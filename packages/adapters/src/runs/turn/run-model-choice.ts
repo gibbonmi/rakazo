@@ -1,6 +1,6 @@
 import type { AgentRunModel } from "@rakazo/adapter-kit";
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
-import type { NextRunModel, SpacePolicy } from "@rakazo/contracts";
+import type { ModelRoleSettings, NextRunModel, SpacePolicy } from "@rakazo/contracts";
 import { readSpacePolicy } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { approvedModelCreditOffering } from "../../model-credits/offerings.js";
@@ -124,11 +124,12 @@ export async function startSelectedRunModel(
     selected: Omit<Parameters<typeof startRunModel>[2], "adminSettings">;
     modelLocked: boolean;
     restored?: { main: AgentRunModel; computer?: AgentRunModel };
+    mainRole?: ModelRoleSettings;
   },
   defaults: DeploymentModelDefaults,
   registerSecrets: (values: string[]) => void,
 ) {
-  const { selected, modelLocked, restored } = choice;
+  const { selected, modelLocked, restored, mainRole } = choice;
   const runtimeFallback = runtimeFallbackModel(deps.runtime);
   const { scripted } = deps.runtime.describe().capabilities;
   const backups = runModelBackups(
@@ -140,6 +141,7 @@ export async function startSelectedRunModel(
     modelLocked ||
       selected.fixedPersonalConnection ||
       selected.connectionId?.startsWith(ORGANIZATION_MODEL_CONNECTION_PREFIX),
+    mainRole,
   );
   const started = await startRunModel(
     deps,

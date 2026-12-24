@@ -48,6 +48,7 @@ import {
   attachFileWithScreenshot,
   shellDescription,
 } from "../../tools/builtin-computer.tool-definition.js";
+import { messageUserFromDelegatedTurn } from "../../tools/builtin-conversation.tool-definition.js";
 import {
   EMAIL_ADDRESS_SETUP,
   searchHistoryThisChat,
@@ -70,7 +71,7 @@ import {
   groupMessageBotUnavailableReason,
   routineRunToolUnavailableReason,
 } from "./run-tool-selection.prompt.js";
-import { USER_COMPUTER_SCREEN_TOOLS, USER_COMPUTER_TOOLS } from "./run-tools-user-computer.js";
+import { USER_COMPUTER_SCREEN_TOOLS } from "./run-tools-user-computer.js";
 
 export const READ_ONLY_AGENT_TOOLS = new Set([
   "computer_observe",
@@ -114,20 +115,6 @@ export const READ_ONLY_AGENT_TOOLS = new Set([
   "cloud_agent_status",
   "purchase_status",
   ...DEV_WORKSPACE_READ_ONLY_TOOL_NAMES,
-]);
-
-/**
- * All a routine with its owner's computer is offered: the owner's computer, the web and the owner's
- * own answers. Everything else could hand it text the owner did not approve (mail, files, memory,
- * history, tickets, skills, connectors, other bots) or reach stored state. Once the run reads the
- * web, the owner's computer asks before every call (see userComputerGate).
- */
-const OWN_PROMPT_ONLY_TOOLS: ReadonlySet<string> = new Set([
-  "user_computer_list",
-  ...USER_COMPUTER_TOOLS,
-  "web_search",
-  "web_fetch",
-  "ask_user",
 ]);
 
 /** The bot's own inbox, offered only in its owner's runs outside groups and channels. */
@@ -193,7 +180,7 @@ const CREATED_RUN_TOOL_NAMES = new Set(["ask_user", "update_bot"]);
 const BACKGROUND_DROPPED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "message_user",
   "message_bot",
-  "handoff_to_bot",
+  "message_group",
   "message_agent",
   "generate_image",
   "generate_video",
@@ -238,8 +225,7 @@ export function offersAgentConnectionTools(options: {
 
 /** Tools that would carry a private chat's words into a place other members read. */
 export const PRIVATE_CHAT_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
-  "post_to_group",
-  "handoff_to_bot",
+  "message_group",
   "spawn_bot",
   "ticket_create",
   "ticket_update",
@@ -259,8 +245,6 @@ export function selectBuiltinToolsForRun(options: {
   historyRetrievalEnabled?: boolean;
   /** See historyMyChatsAllowed; otherwise search_history offers only this chat. */
   historyMyChats?: boolean;
-  /** A routine with its owner's computer: only OWN_PROMPT_ONLY_TOOLS. */
-  ownPromptOnly?: boolean;
   meetingTranscriptsAvailable?: boolean;
   /** What the team chat conversation this run answers in supports; absent outside one. */
   teamChatCapabilities?: {
@@ -349,12 +333,10 @@ export function selectBuiltinToolsForRun(options: {
     options.trigger !== BACKGROUND_HELPER_TRIGGER &&
     !isBackgroundRunTrigger(options.trigger);
   const builtins = builtinAgentTools.map((tool) => {
-    if (
-      (tool.name === "message_bot" || tool.name === "message_user") &&
-      options.onlyRequester &&
-      (options.peerIntent === "request" || options.peerIntent === "question")
-    )
-      return { ...tool, deferred: true };
+    if (options.peerIntent === "request" || options.peerIntent === "question") {
+      if (tool.name === "message_bot" && options.onlyRequester) return { ...tool, deferred: true };
+      if (tool.name === "message_user") return messageUserFromDelegatedTurn;
+    }
     if (tool.name === "send_email" && emailClaimOffered)
       return { ...tool, description: `${EMAIL_ADDRESS_SETUP} ${tool.description}` };
     if (tool.name === "search_history" && !options.historyMyChats) return searchHistoryThisChat;
@@ -409,13 +391,15 @@ export function selectBuiltinToolsForRun(options: {
       // Alone in its Space a bot has nobody to message. A bot it creates gets its first task
       // from spawn_bot, and its reply starts a run that offers message_bot.
       (options.hasTeammates !== false || tool.name !== "message_bot") &&
-      (options.hasGroups === true || tool.name !== "post_to_group") &&
-      // Outside a group a handoff names one of the bot's groups, so it needs a group the bot is in
-      // or can create.
+      // Space events can always be published (even with no teammates or subscribers yet), except
+      // inside inbound webhook/event runs to prevent recursive event chains.
+      (options.trigger !== "webhook" || tool.name !== "emit_event") &&
+      // Outside a group message_group names one of the bot's groups, so it needs a group the bot
+      // is in or can create.
       (Boolean(options.groupId) ||
         options.hasGroups === true ||
         fleetToolsOffered ||
-        tool.name !== "handoff_to_bot") &&
+        tool.name !== "message_group") &&
       (!options.privateChat || !PRIVATE_CHAT_HIDDEN_TOOLS.has(tool.name)) &&
       (options.privateChat || tool.name !== "suggest_team_learning") &&
       (options.ticketBoardEnabled ||
@@ -443,7 +427,6 @@ export function selectBuiltinToolsForRun(options: {
       (options.readPhoneCallsEnabled || tool.name !== "read_phone_call") &&
       (options.historyRetrievalEnabled ||
         !["search_history", "read_history"].includes(tool.name)) &&
-      (!options.ownPromptOnly || OWN_PROMPT_ONLY_TOOLS.has(tool.name)) &&
       (options.meetingTranscriptsAvailable || tool.name !== READ_MEETING_TRANSCRIPT) &&
       (options.teamChatCapabilities?.broadcastReply || tool.name !== BROADCAST_TEAM_CHAT_REPLY) &&
       (options.teamChatCapabilities?.messageLinks || tool.name !== GET_TEAM_CHAT_MESSAGE_LINK) &&
@@ -543,7 +526,7 @@ export function unavailableBuiltinToolReasons(
     } else if (name === DEV_SANDBOX_TOOL && options.sandboxProviderWithoutConnection) {
       reasons[name] = devSandboxUnavailableReason(options.sandboxProviderWithoutConnection);
     } else if (options.groupId && name === "message_bot") {
-      reasons[name] = groupMessageBotUnavailableReason(offeredNames.has("handoff_to_bot"));
+      reasons[name] = groupMessageBotUnavailableReason(offeredNames.has("message_group"));
     } else if (isBackgroundRunTrigger(options.trigger) && BACKGROUND_DROPPED_TOOL_NAMES.has(name)) {
       reasons[name] = backgroundRunToolUnavailableReason(name, offeredNames.has("ticket_comment"));
     } else if (options.trigger === "routine" && ROUTINE_RUN_HIDDEN_TOOLS.has(name)) {

@@ -1,12 +1,12 @@
-import { terminatingToolResult } from "../../approvals/approval-effect.js";
-import type { RequiredSkillProblem } from "../../dev-workspace/dev-workspace.prompt.js";
+import { terminatingToolResult } from "../../../approvals/approval-effect.js";
+import type { RequiredSkillProblem } from "../../../dev-workspace/dev-workspace.prompt.js";
 import {
   requiredSkillBlock,
   requiredSkillRefusal,
-} from "../../dev-workspace/dev-workspace.prompt.js";
-import { skillNameInNfc, skillReadFromTool } from "../../tools/skill-tools.js";
-import type { RunContext } from "../assembly/run-context.js";
-import { refusal } from "../turn/tool-refusal.js";
+} from "../../../dev-workspace/dev-workspace.prompt.js";
+import { skillNameInNfc, skillReadFromTool } from "../../../tools/skill-tools.js";
+import type { RunContext } from "../../assembly/run-context.js";
+import { refusal } from "../../turn/tool-refusal.js";
 
 const MAX_PLAN_REFUSALS = 3;
 

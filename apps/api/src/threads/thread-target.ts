@@ -270,7 +270,7 @@ export function devTaskPinnedModel(target: ThreadTarget) {
         thinkingLevel: target.thinkingLevel ?? undefined,
         modelPinned: true as const,
       }
-    : {};
+    : undefined;
 }
 
 export async function resolveThreadTarget(

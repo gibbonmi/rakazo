@@ -2,7 +2,7 @@
 
 Look for `devWorkspace` in the [RPC contract](../../packages/contracts/src/dev-workspace/dev-workspace-rpc.ts).
 [API routes](../../apps/api/src/routes/dev-workspace.ts) and
-[agent tools](../../packages/adapters/src/runs/tools/run-tools-dev-workspace.ts) share the
+[agent tools](../../packages/adapters/src/runs/tools/dev-workspace/run-tools-dev-workspace.ts) share the
 [workspace services](../../packages/adapters/src/dev-workspace/workspace-service.ts).
 
 ## Connections across modules
@@ -17,7 +17,7 @@ Look for `devWorkspace` in the [RPC contract](../../packages/contracts/src/dev-w
   use the same [grant policy](../../packages/adapters/src/dev-workspace/workspace-plan-grants.ts)
   with distinct operations.
 - **Required skill.** Before a bot's plan is saved,
-  [`refusePlanWithoutSkill`](../../packages/adapters/src/runs/tools/run-required-skill.ts) compares the
+  [`refusePlanWithoutSkill`](../../packages/adapters/src/runs/tools/dev-workspace/run-required-skill.ts) compares the
   project's `requiredSkill` with the skills its own turn loaded. Those names travel in the turn
   checkpoint, beside the messages that hold the skill's text. A plan saved on the page skips this.
   A load counts once the runtime says the model may have read it (`onToolResultsRead`). Pi says so

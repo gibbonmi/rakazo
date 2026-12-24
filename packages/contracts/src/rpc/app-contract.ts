@@ -23,7 +23,7 @@ import { skillsRpc } from "../skills/skills-rpc.js";
 import { spacesRpc } from "../spaces/spaces-rpc.js";
 import { threadsRpc } from "../threads/threads-rpc.js";
 
-export const appContract = {
+const productContract = {
   ...accountRpc,
   ...billingRpc,
   ...spacesRpc,
@@ -42,6 +42,11 @@ export const appContract = {
   ...skillsRpc,
   ...integrationsRpc,
   ...runsRpc,
+};
+
+/** Projects joins separately: in one object, the inferred type is too long for the compiler to emit. */
+export const appContract: typeof productContract & typeof devWorkspaceRpc = {
+  ...productContract,
   ...devWorkspaceRpc,
 };
 
