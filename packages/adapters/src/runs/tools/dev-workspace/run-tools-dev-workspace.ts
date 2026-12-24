@@ -3,7 +3,7 @@ import * as z from "zod";
 import {
   DEV_TASK_HELPER_WRITE_DISABLED_REASON,
   DEV_TASK_PLAN_SAVED_NOTE,
-} from "../../dev-workspace/dev-workspace.prompt.js";
+} from "../../../dev-workspace/dev-workspace.prompt.js";
 import {
   WORKSPACE_DELETE_FILE_TOOL,
   WORKSPACE_LIST_FILES_TOOL,
@@ -14,13 +14,13 @@ import {
   WORKSPACE_SEARCH_FILES_TOOL,
   WORKSPACE_STATUS_TOOL,
   WORKSPACE_WRITE_FILE_TOOL,
-} from "../../dev-workspace/dev-workspace.tool-definition.js";
+} from "../../../dev-workspace/dev-workspace.tool-definition.js";
 import {
   listWorkspaceFiles,
   readWorkspaceFile,
   searchWorkspaceFiles,
-} from "../../dev-workspace/workspace-git.js";
-import { workspaceRootsForSpace } from "../../dev-workspace/workspace-security.js";
+} from "../../../dev-workspace/workspace-git.js";
+import { workspaceRootsForSpace } from "../../../dev-workspace/workspace-security.js";
 import {
   applyApprovedTaskEdit,
   assertAuthorizedDevTask,
@@ -28,10 +28,10 @@ import {
   runDevTaskCheck,
   saveDevPlanRevision,
   workspaceStateDir,
-} from "../../dev-workspace/workspace-service.js";
-import type { RunContext } from "../assembly/run-context.js";
-import { argsError } from "../turn/tool-args.js";
-import type { ToolCall, ToolHandlers } from "./run-tool-gate.js";
+} from "../../../dev-workspace/workspace-service.js";
+import type { RunContext } from "../../assembly/run-context.js";
+import { argsError } from "../../turn/tool-args.js";
+import type { ToolCall, ToolHandlers } from "../run-tool-gate.js";
 
 const ListFilesArgsSchema = z.object({
   prefix: z.string().trim().max(260).optional(),

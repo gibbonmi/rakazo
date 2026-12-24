@@ -12,7 +12,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@rakazo/ui-web";
-import { Clock, Eye, GitBranch, Globe, Mail, MessageSquare, Plus } from "lucide-react";
+import { Clock, Eye, GitBranch, Globe, Mail, MessageSquare, Plus, Radio } from "lucide-react";
 import { cronFreqLabel } from "../../../lib/routines/cron";
 import type { RoutineDraftState } from "../../../lib/routines/routine-draft";
 import { emptyWatchDraft } from "../../../lib/routines/routine-draft";
@@ -47,23 +47,22 @@ export function AddTriggerMenu({
     onChange({ ...draft, schedules: [...draft.schedules, next] });
   }
 
-  // A bot that outside events start never gets the owner's computer, nor does a watch's run.
   async function addWebhook() {
-    onChange({ ...draft, webhookEnabled: true, useComputer: false });
+    onChange({ ...draft, webhookEnabled: true });
     if (!webhookConfigured) {
       await onEnsureWebhook();
     }
   }
 
   async function addGithub() {
-    onChange({ ...draft, githubEnabled: true, useComputer: false });
+    onChange({ ...draft, githubEnabled: true });
     if (!webhookConfigured) {
       await onEnsureWebhook();
     }
   }
 
   function addMessageProvider(provider: string) {
-    onChange({ ...draft, messageProvider: provider, useComputer: false });
+    onChange({ ...draft, messageProvider: provider });
   }
 
   return (
@@ -112,7 +111,7 @@ export function AddTriggerMenu({
 
         <DropdownMenuItem
           disabled={Boolean(draft.watch) || draft.schedules.length > 0}
-          onClick={() => onChange({ ...draft, watch: emptyWatchDraft(), useComputer: false })}
+          onClick={() => onChange({ ...draft, watch: emptyWatchDraft() })}
         >
           <Eye />
           <Trans>When something changes</Trans>
@@ -121,7 +120,7 @@ export function AddTriggerMenu({
         {emailAvailable ? (
           <DropdownMenuItem
             disabled={Boolean(draft.emailSenders)}
-            onClick={() => onChange({ ...draft, emailSenders: "owner", useComputer: false })}
+            onClick={() => onChange({ ...draft, emailSenders: "owner" })}
           >
             <Mail />
             {t({ message: "Email", context: "routine trigger" })}
@@ -136,6 +135,19 @@ export function AddTriggerMenu({
         <DropdownMenuItem disabled={draft.webhookEnabled} onClick={() => void addWebhook()}>
           <Globe />
           <Trans>Webhook</Trans>
+        </DropdownMenuItem>
+
+        <DropdownMenuItem
+          onClick={() =>
+            onChange({
+              ...draft,
+              spaceEvents: [...draft.spaceEvents, { topic: "" }],
+              useComputer: false,
+            })
+          }
+        >
+          <Radio />
+          <Trans>Space event</Trans>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

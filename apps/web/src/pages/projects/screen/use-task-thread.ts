@@ -1,5 +1,5 @@
 import { useLingui } from "@lingui/react/macro";
-import type { DevTaskDetail, LoginFieldInput, ThreadSnapshot } from "@rakazo/contracts";
+import type { CardAnswer, DevTaskDetail, LoginFieldInput, ThreadSnapshot } from "@rakazo/contracts";
 import {
   isThreadSnapshotEvent,
   needsThreadSnapshotAfterEvent,
@@ -162,13 +162,18 @@ export function useTaskThread(task: DevTaskDetail, onTaskUpdated: () => void) {
     }
   };
 
-  const answer = async (runId: string, messageId: string, text: string, extra?: AnswerExtra) => {
+  const answer = async (
+    runId: string,
+    messageId: string,
+    given: CardAnswer["answer"],
+    extra?: AnswerExtra,
+  ) => {
     await queries.threads.answer.call({
       devTaskId: task.id,
       expectedThreadId: task.threadId,
       runId,
       messageId,
-      answer: text,
+      answer: given,
       ...extra,
     });
     await moved();

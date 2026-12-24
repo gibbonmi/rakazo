@@ -1,6 +1,6 @@
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
-import { APP_USAGE_TODAY, disabledBuiltinToolSet } from "@rakazo/contracts";
+import { disabledBuiltinToolSet } from "@rakazo/contracts";
 import {
   chatAppConnectNote,
   isAppConnectionFollowUp,
@@ -12,10 +12,8 @@ import {
   nonOwnerChatPrivacyBlock,
 } from "@rakazo/core";
 import { PrivateChatComputerOffError, parseComputerMode } from "@rakazo/db";
-import { bestEffort, getLogger } from "@rakazo/logging";
+import { getLogger } from "@rakazo/logging";
 import { loadGroupContext } from "../../bots/group-handoff.js";
-import { USER_CLOUD_AGENT_KEY_PREFIX } from "../../cloud-agents/cloud-agent-factory.js";
-import { cloudAgentAccess } from "../../cloud-agents/cloud-agent-service.js";
 import { recordComputerDisk } from "../../computers/computer-disk.js";
 import { routineSleepNotAfter, scheduleComputerSleep } from "../../computers/computer-idle.js";
 import {
@@ -26,14 +24,11 @@ import {
 import { resolveComputerRunModel } from "../../computers/computer-model-settings.js";
 import { checkpointRunComputerWorkspace } from "../../computers/computer-workspace.js";
 import { sandboxKindCapabilities } from "../../computers/sandbox/sandbox-kind-capabilities.js";
-import { grantedPhones } from "../../devices/registry/paired-phones.js";
-import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
 import { findConnectedModelCredential } from "../../models/model-selection.js";
 import { modelAcceptsImageInput } from "../../models/model-vision.js";
 import { paymentWalletConnected } from "../../payments/payment-wallets.js";
 import { backOffRoutineAfterAccountError } from "../../routines/routine-backoff.js";
 import { pauseRoutineAfterRepeatedFailures } from "../../routines/routine-failure-pause.js";
-import { routineComputerFingerprint } from "../../routines/routine-owner-computer.js";
 import {
   createEarlierFileQueue,
   listCurrentTurnFiles,
@@ -49,12 +44,6 @@ import {
 import type { RunExecutorServices, RunHold } from "../lifecycle/run-attempt.js";
 import { createRunWorkspaceCheckpoint, failRunBeforeTurn } from "../lifecycle/run-lifecycle.js";
 import { BUILTIN_AGENT_TOOL_NAMES } from "../tools/run-tool-selection.js";
-import type { UserComputerState } from "../tools/run-tools-user-computer.js";
-import {
-  hasScreenControl,
-  USER_COMPUTER_SHELL_TOOL,
-  userComputerOwner,
-} from "../tools/run-tools-user-computer.js";
 import { resolvedModelRunFields } from "../turn/run-model.js";
 import {
   runModelDefaults,
@@ -72,6 +61,7 @@ import {
   saveSignal,
   workspaceSaveTarget,
 } from "./run-computer.js";
+import type { loadDeviceAccess } from "./run-device-access.js";
 import { runReplyMode } from "./run-replies.prompt.js";
 
 /** Undefined when the run cannot start its model: it was failed instead of starting a turn. */
@@ -79,10 +69,14 @@ export async function startTurnModel(
   hold: RunHold,
   parts: { saved: SavedTurn; records: RunRecords },
 ) {
-  const { deps, run, runId, workerId, fence, attempt, secrets: runSecrets } = hold;
+  const { run, runId, workerId, fence, attempt, secrets: runSecrets } = hold;
   const { pinnedTurnFailure, pinnedTurnModels } = parts.saved;
   const { bot, main, modelChoice, modelLocked, lockedTurnError, overrideCredential, settings } =
     parts.records;
+  const deps = {
+    ...hold.deps,
+    billingEnabled: hold.deps.billingEnabled ?? settings?.modelCreditsEnabled === true,
+  };
   const defaults = await runModelDefaults(deps, run, settings);
   // A missing or refused connection of the user's own fails every scheduled run alike.
   const failRunBeforeModel = async (message: string, accountFailure = false) => {
@@ -131,7 +125,12 @@ export async function startTurnModel(
   const { scripted, backups, started } = await startSelectedRunModel(
     deps,
     run,
-    { selected, modelLocked, restored: pinnedTurnModels },
+    {
+      selected,
+      modelLocked,
+      restored: pinnedTurnModels,
+      mainRole: parts.records.mainRole,
+    },
     defaults,
     (values) => runSecrets.push(...values),
   );
@@ -327,13 +326,10 @@ export async function prepareRunComputer(
   let recentThreadFiles: Awaited<ReturnType<typeof listRecentThreadFiles>> = [];
   try {
     if (artifacts && computerAvailable) {
-      currentTurnFiles = await listCurrentTurnFiles(deps, turnBlocks, context);
-      recentThreadFiles = await listRecentThreadFiles(
-        deps,
-        history,
-        historyMessages,
-        recentFilesInput,
-      );
+      [currentTurnFiles, recentThreadFiles] = await Promise.all([
+        listCurrentTurnFiles(deps, turnBlocks, context),
+        listRecentThreadFiles(deps, history, historyMessages, recentFilesInput),
+      ]);
     }
   } catch (error) {
     await workspaceCheckpoint.flush().catch(() => undefined);
@@ -381,7 +377,7 @@ export async function resolveRunCapabilities(
   parts: {
     saved: SavedTurn;
     records: RunRecords;
-    connected: ConnectedRun;
+    deviceAccess: ReturnType<typeof loadDeviceAccess>;
     thread: ThreadHistory;
     model: StartedTurnModel;
     computer: PreparedRunComputer;
@@ -393,27 +389,23 @@ export async function resolveRunCapabilities(
     parts.saved;
   const { bot, messagingChannelRun, nonOwnerChatRun, conversationRun, conversationThread, origin } =
     parts.records;
-  const { cloudAgentPromise } = parts.connected;
   const { people } = parts.thread;
   const { credential, resolved, runModelId, runModelProvider, scripted, thinkingLevel } =
     parts.model;
   const { computerAvailable, graphical, modelSeesImages } = parts.computer;
-  const groupContext = conversationThread.groupId
-    ? await loadGroupContext(
-        deps.prisma,
-        conversationThread.groupId,
-        { id: bot.id, name: bot.name },
-        Boolean(people),
-      )
-    : undefined;
   const isDevTask = Boolean(parts.records.devTask);
-  const chatMember = parts.records.privateMemberUserId;
-  const hasMessagingIdentity = isDevTask
-    ? false
-    : ((await deps.messaging?.hasIdentity(bot, chatMember)) ?? false);
-  const paymentWalletEnabled =
+  const [groupContext, hasMessagingIdentity, paymentWalletEnabled, emailName] = await Promise.all([
+    conversationThread.groupId
+      ? loadGroupContext(
+          deps.prisma,
+          conversationThread.groupId,
+          { id: bot.id, name: bot.name },
+          Boolean(people),
+        )
+      : undefined,
+    (!isDevTask && deps.messaging?.hasIdentity(bot, parts.records.privateMemberUserId)) || false,
     !isDevTask && deps.paymentWallet
-      ? await paymentWalletConnected(
+      ? paymentWalletConnected(
           {
             prisma: deps.prisma,
             secretStore: deps.secretStore,
@@ -422,7 +414,14 @@ export async function resolveRunCapabilities(
           },
           run.userId,
         )
-      : false;
+      : false,
+    !isDevTask && deps.inboundEmailDomain
+      ? deps.prisma.botEmailAddress.findUnique({
+          where: { botId: bot.id },
+          select: { name: true },
+        })
+      : null,
+  ]);
   // Only a turn in the app can carry a request to connect one.
   const chatApps =
     !isDevTask &&
@@ -500,7 +499,7 @@ export async function resolveRunCapabilities(
     (origin?.sourceMessage ?? sourceMessage)?.role === "user",
     nonOwnerChatRun,
   );
-  // A hang-up run has no source message: its own nonce carries the call it closes.
+  // compat-shim(after v0.41.0): old hang-up runs carry the call they close in their own nonce.
   const callEndRun = run.trigger === "call_end";
   const callClientNonceForRun = callEndRun ? run.clientNonce : sourceClientNonce;
   const voiceCall = callEndRun || isCallClientNonce(sourceClientNonce);
@@ -517,13 +516,6 @@ export async function resolveRunCapabilities(
     !heldForTakeover;
   const disabledBuiltinTools = disabledBuiltinToolSet(bot.disabledBuiltinTools);
   const replyMode = runReplyMode(run.trigger, bot.replyMode, disabledBuiltinTools);
-  const emailName =
-    !isDevTask && deps.inboundEmailDomain
-      ? await deps.prisma.botEmailAddress.findUnique({
-          where: { botId: bot.id },
-          select: { name: true },
-        })
-      : null;
   const botEmail = emailName ? `${emailName.name}@${deps.inboundEmailDomain}` : null;
   // The inbox is the owner's mail: read only in their own runs, never in a group or channel, and
   // never for another bot, which may be answering someone else.
@@ -534,79 +526,6 @@ export async function resolveRunCapabilities(
     run.trigger !== "bot_message" &&
     !conversationThread.groupId &&
     !nonOwnerChatRun;
-  const userComputerOwnerId = isDevTask
-    ? undefined
-    : userComputerOwner({
-        trigger: conversationRun.trigger,
-        sourceRole: (origin?.sourceMessage ?? sourceMessage)?.role,
-        messagingChannelRun: nonOwnerChatRun,
-        runUserId: run.userId,
-        botUserId: bot.userId,
-        // Keep the approved run isolated from new skill text even when that match
-        // turns the device switch off. The settings view checks the same fingerprint.
-        ownerComputerRoutine:
-          parts.records.ownerComputerRoutine &&
-          routineComputerFingerprint(parts.records.task.prompt, parts.records.agentSkills) !== null,
-      });
-  let userComputer: UserComputerState;
-  let userComputerShell = false;
-  let userComputerScreen = false;
-  let userComputerConnected: boolean | undefined;
-  if (
-    userComputerOwnerId &&
-    deps.userDevices &&
-    !disabledBuiltinTools.has(USER_COMPUTER_SHELL_TOOL)
-  ) {
-    // Offered by what is paired, never by what is connected now: a desktop connecting or
-    // disconnecting would otherwise change the tools and system prompt, the provider's whole
-    // cached prefix. Each call checks the connection again, and the turn says whether it is up.
-    const computers = await bestEffort(
-      "list the user's paired computers",
-      deps.userDevices.list(userComputerOwnerId),
-    );
-    if (computers?.length) {
-      userComputerShell = computers.some((computer) => !computer.screenOnly);
-      userComputerScreen = computers.some((computer) => hasScreenControl(computer.platform));
-      if (userComputerShell || userComputerScreen) {
-        userComputer = "paired";
-        userComputerConnected = computers.some((computer) => computer.connected);
-      }
-    } else if (computers) userComputer = "unpaired";
-  }
-  // Offered by the grant, like a paired computer: each call checks the phone again.
-  const phoneAppUsage = Boolean(
-    userComputerOwnerId &&
-      !disabledBuiltinTools.has(PHONE_APP_USAGE_TOOL) &&
-      (
-        await bestEffort(
-          "list the user's granted phones",
-          grantedPhones(deps.prisma, userComputerOwnerId, APP_USAGE_TODAY),
-        )
-      )?.length,
-  );
-  const access = isDevTask
-    ? { cloudAgent: null, cloudAgentEnabled: false as const }
-    : cloudAgentAccess(await cloudAgentPromise);
-  // Revocation blocks new instructions, but existing owned agents still need cleanup.
-  const cloudAgentCleanupEnabled =
-    !isDevTask &&
-    Boolean(
-      !access.cloudAgent &&
-        deps.userCloudAgents &&
-        (await deps.prisma.cloudAgent
-          .findFirst({
-            where: {
-              spaceId: run.spaceId,
-              userId: run.userId,
-              providerKey: { startsWith: USER_CLOUD_AGENT_KEY_PREFIX },
-            },
-            select: { id: true },
-          })
-          .catch((error: unknown) => {
-            getLogger().warn("cloud_agent.cleanup_lookup_failed", { error });
-            return null;
-          })),
-    );
   return {
     groupContext,
     hasMessagingIdentity,
@@ -630,14 +549,7 @@ export async function resolveRunCapabilities(
     emailName,
     botEmail,
     emailInbox,
-    userComputerOwnerId,
-    userComputer,
-    userComputerShell,
-    userComputerScreen,
-    userComputerConnected,
-    phoneAppUsage,
-    ...access,
-    cloudAgentCleanupEnabled,
+    ...(await parts.deviceAccess),
   };
 }
 

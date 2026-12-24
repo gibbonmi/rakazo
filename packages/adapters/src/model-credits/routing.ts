@@ -242,6 +242,7 @@ export async function approvedModelCreditCatalogEntry(
       settings.maxTokens,
       settings.contextWindow,
       secret.apiProtocol,
+      secret.listedModels?.[modelId]?.thinkingLevels,
     );
     return {
       ...base,
@@ -293,6 +294,7 @@ export async function approvedModelCreditMaterial(
       ? {
           baseUrl: secret.baseUrl,
           apiProtocol: secret.apiProtocol,
+          thinkingLevels: secret.listedModels?.[modelId]?.thinkingLevels,
           headers: secret.headers,
         }
       : {
