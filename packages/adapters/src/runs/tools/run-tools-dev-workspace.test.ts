@@ -74,7 +74,7 @@ describe("dev task prompt context and tool selection", () => {
     });
 
     expect(context).toContain(
-      "Current plan v2 (approved, revised by user): Update formatter and tests",
+      "Current plan v2: saved as a draft by the user, then approved by the user with the Approve button. The approval allows edits within its write scope. Saving the plan again withdraws the approval, so do that only when the work goes beyond this plan. Summary: Update formatter and tests",
     );
     expect(context).toContain("Plan steps:");
     expect(context).toContain("1. Handle KB units: Keep output rounded to 1 decimal");

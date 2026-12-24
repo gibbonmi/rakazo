@@ -2380,7 +2380,7 @@ describePostgres(
       {
         state: "approved",
         whileAsking: (ctx) => approveDraft(ctx, ctx.taskId),
-        told: "Current plan v1 (approved, revised by bot): Label petabyte sizes",
+        told: "Current plan v1: saved as a draft by the bot, then approved by the user with the Approve button. The approval allows edits within its write scope. Saving the plan again withdraws the approval, so do that only when the work goes beyond this plan. Summary: Label petabyte sizes",
         write: wrote,
       },
       {
@@ -2420,7 +2420,7 @@ describePostgres(
           await ctx.editOnDisk(ctx.taskId);
           await recoverTask(ctx, "capture_drift");
         },
-        told: "Current plan v1 (approved, revised by bot): Label petabyte sizes",
+        told: "Current plan v1: saved as a draft by the bot, then approved by the user with the Approve button. The approval allows edits within its write scope. Saving the plan again withdraws the approval, so do that only when the work goes beyond this plan. Summary: Label petabyte sizes",
         write: wrote,
       },
     ])("tells a resumed agent the truth about a plan that is $state", async (plan) => {
@@ -2431,9 +2431,9 @@ describePostgres(
       );
       await plan.whileAsking(ctx);
       const resumed = await ctx.answerThenWrite();
-      expect(
-        resumed.told.match(/(?:No current|Current) plan.*?sizes|Current plan.*formatter/)?.[0],
-      ).toBe(plan.told);
+      expect(resumed.told).toContain(
+        `Task status from Rakazo, separate from the user's answer. ${plan.told}`,
+      );
       expect(resumed.wrote).toEqual(plan.write);
     });
 
