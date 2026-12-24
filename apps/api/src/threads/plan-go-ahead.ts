@@ -40,11 +40,10 @@ export async function assertGoAhead(
   tx: Prisma.TransactionClient,
   goAhead: GoAhead,
   activeRuns: ReadonlyArray<{ status: string }>,
-  answeredRunId: string | undefined,
 ) {
   if (await unseenGoAheadKey(tx, goAhead))
     throw new ClientError("CONFLICT", "The agent already has this go-ahead.");
-  if (!answeredRunId && activeRuns.some((run) => isRunWaitingOnUser(run.status)))
+  if (activeRuns.some((run) => isRunWaitingOnUser(run.status)))
     throw new ClientError("CONFLICT", "The agent is waiting for you. Answer it first.");
   if (goAhead.seenSeq >= 0 && activeRuns.length > 0)
     throw new ClientError("CONFLICT", "The agent is already working on this task.");

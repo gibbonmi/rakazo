@@ -48,10 +48,7 @@ type PendingAcceptanceKey = {
   errorRevision: number | null;
 };
 
-const failedGoAheads = new Map<
-  string,
-  { errorRevision: number; seenSeq: number | null; besideQuestion: boolean }
->();
+const failedGoAheads = new Map<string, { errorRevision: number; seenSeq: number | null }>();
 const pendingAcceptanceKeys = new Map<string, PendingAcceptanceKey>();
 
 const UNCERTAIN_DELIVERY_STATUSES = new Set([408, 429, 502, 503, 504]);
@@ -175,13 +172,12 @@ export function useApprovePlan(task: DevTaskDetail, thread: TaskThread, phase: T
   useEffect(() => {
     const failed = failedGoAheads.get(task.id);
     if (!refusal || !failed) return;
-    const { errorRevision, seenSeq, besideQuestion } = failed;
-    const agentMovedOn =
-      phase === "planning" || phase === "working" || (phase === "asking" && !besideQuestion);
+    const { errorRevision, seenSeq } = failed;
+    const agentHasTurn = phase === "planning" || phase === "working" || phase === "asking";
     const arrived =
       seenSeq !== null &&
       snapshot?.messages.some((message) => message.role === "user" && message.seq > seenSeq);
-    if (agentMovedOn || arrived) clearRefusalIfCurrent(task.id, errorRevision);
+    if (agentHasTurn || arrived) clearRefusalIfCurrent(task.id, errorRevision);
   }, [phase, refusal, snapshot, task.id]);
 
   const approve = useSave({
@@ -213,17 +209,12 @@ export function useApprovePlan(task: DevTaskDetail, thread: TaskThread, phase: T
             grantKey(active, "workspace.write"),
             decision === "continue" ? seenSeq : null,
           ),
-          replyToMessageId: clicked.planApprovalWhileAsking?.replyToMessageId ?? undefined,
         });
       } catch (error) {
         const failed = sending ? t`Could not start implementation` : t`Could not approve plan`;
         setRefusal(taskId, errorText(error, failed));
         if (sending) {
-          failedGoAheads.set(taskId, {
-            errorRevision: refusalRevision(taskId),
-            seenSeq,
-            besideQuestion: clicked.phase === "asking",
-          });
+          failedGoAheads.set(taskId, { errorRevision: refusalRevision(taskId), seenSeq });
         }
         throw error;
       } finally {
