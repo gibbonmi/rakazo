@@ -275,6 +275,7 @@ export async function approvedModelCreditMaterial(
   provider: string,
   modelId: string,
   reads?: CatalogReads,
+  { pricing = true }: { pricing?: boolean } = {},
 ) {
   if (!modelCreditOfferings()) return undefined;
   const offering = approvedModelCreditOffering(provider, modelId);
@@ -283,7 +284,7 @@ export async function approvedModelCreditMaterial(
   const { connection, secret } = await loadCreditConnection(prisma, secrets, offering, reads);
   const settings = connectionModelSettings(secret, provider, modelId, connection);
   const cost =
-    secret.kind === "openai_compatible" && !offering.price
+    pricing && secret.kind === "openai_compatible" && !offering.price
       ? await compatibleModelPricing(secret.baseUrl, modelId, secret.apiKey, secret.headers)
       : undefined;
   return {

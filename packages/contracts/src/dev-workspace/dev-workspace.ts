@@ -309,7 +309,7 @@ export const DevWorkspaceReconciliationSchema = z.object({
 });
 export type DevWorkspaceReconciliation = z.infer<typeof DevWorkspaceReconciliationSchema>;
 
-const NextRunModelSchema = z.object({
+const ChosenRunModelSchema = z.object({
   provider: z.string().nullable(),
   modelId: z.string().nullable(),
   /** Who chose it. "member_default" is the person's own main model, or a backup standing in. */
@@ -321,6 +321,13 @@ const NextRunModelSchema = z.object({
     "deployment_default",
     "none",
   ]),
+});
+const NextRunModelSchema = ChosenRunModelSchema.extend({
+  /**
+   * Set only with source "none": the next turn is due to try this model, but whether it starts
+   * could not be found out in time. Its names are null when even the choice is unknown.
+   */
+  unconfirmed: ChosenRunModelSchema.optional(),
 });
 export type NextRunModel = z.infer<typeof NextRunModelSchema>;
 

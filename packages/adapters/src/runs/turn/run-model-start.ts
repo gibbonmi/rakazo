@@ -1,5 +1,5 @@
 import type { AgentRunModel, AgentRunRequest } from "@rakazo/adapter-kit";
-import { isModelCredentialRejected } from "@rakazo/adapter-kit";
+import { isModelCredentialRejected, SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import type { ModelRoleChoice } from "@rakazo/contracts";
 import { creditOfferingFromConnectionId, modelRoleConnectionId } from "@rakazo/contracts";
 import { MISSING_MODEL_RUN_ERROR, MODEL_ACCESS_REQUIRED_RUN_ERROR } from "@rakazo/core";
@@ -50,6 +50,7 @@ export function runModelBackups(
   const startOnBackup = async () => {
     if (run.modelPinned) return undefined;
     for (const choice of await load()) {
+      deps.previewModel?.onBackup(choice);
       try {
         const backup = await resolveConnectedModelKey(
           deps,
@@ -75,7 +76,8 @@ export function runModelBackups(
           resolved: backup.resolved,
           isBackup: true,
         };
-      } catch {
+      } catch (error) {
+        if (error instanceof SecretStoreUnavailableError) deps.previewModel?.onUndecided();
         // Resolver errors can carry credential details, so only the outcome is kept.
         unavailable.add(choice);
       }

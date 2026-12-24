@@ -39,7 +39,8 @@ Look for `devWorkspace` in the [RPC contract](../../packages/contracts/src/dev-w
 - **Task model.** What a task's page and `capabilities.newTaskModels` name, and what the turn runs,
   come from the same steps in
   [`run-model-choice.ts`](../../packages/adapters/src/runs/turn/run-model-choice.ts). A task's own
-  model is pinned, so its turn fails rather than fall back.
+  model is pinned, so its turn fails rather than fall back. The report writes nothing and answers
+  within 1.5 seconds; a model it could not check by then is `unconfirmed`, not reported as running.
 - **Stale web or desktop state.** Follow the `projects` signal from
   [the Projects screen's reads](../../apps/web/src/pages/projects/screen/use-projects-data.ts) to
   [query invalidation](../../apps/web/src/lib/query/space-changes.ts).

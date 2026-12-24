@@ -24,6 +24,7 @@ import {
 import {
   HostedModelCreditsRequiredError,
   hostedModelCreditObserver,
+  requireHostedModelCredits,
 } from "../../models/credits/model-credit-observer.js";
 import type { SavedDeploymentModel } from "../../models/deployment-model.js";
 import {
@@ -251,8 +252,10 @@ export async function resolveModelKey(...args: Parameters<typeof resolveModelKey
   }
   const apiKey = material.apiKey ?? runtimeKey;
   if (apiKey) args[6]?.([apiKey]);
+  const metered = !credential && billingEnabled;
+  if (metered && deps.previewModel) await requireHostedModelCredits(deps.prisma, scope);
   const callObserver =
-    !credential && billingEnabled
+    metered && !deps.previewModel
       ? await hostedModelCreditObserver(deps.prisma, scope, deps.analytics)
       : undefined;
   const fundingOfferingId =
@@ -272,7 +275,7 @@ export async function resolveModelKey(...args: Parameters<typeof resolveModelKey
 }
 
 export async function resolveOrganizationModelKey(
-  deps: Pick<ExecutorDeps, "prisma" | "secretStore" | "mcpAllowPrivateEndpoint">,
+  deps: Pick<ExecutorDeps, "prisma" | "secretStore" | "mcpAllowPrivateEndpoint" | "previewModel">,
   scope: { userId: string; spaceId: string },
   connectionId: string,
   provider: string,
@@ -301,7 +304,7 @@ export async function resolveOrganizationModelKey(
     deps.secretStore,
     row.ciphertext,
     row.secretId,
-    "run",
+    deps.previewModel ? "selection" : "run",
   );
   const secret = parseModelSecret(plaintext);
   const redact = secretValuesToRedact(secret);
@@ -501,7 +504,9 @@ async function resolveModelKeyMaterial(
             userId,
             resolved.secret,
             modelId,
-            deps.previewModel ? undefined : { waitMs: CODEX_LIVE_RUN_WAIT_MS },
+            deps.previewModel
+              ? { onUnanswered: deps.previewModel.onUndecided }
+              : { waitMs: CODEX_LIVE_RUN_WAIT_MS },
           );
         }
         if (!liveCodex) throw new UnavailableModelForAuthError(authError);
@@ -578,6 +583,8 @@ async function resolveModelKeyMaterial(
       deps.secretStore,
       provider,
       modelId,
+      undefined,
+      { pricing: !deps.previewModel },
     );
     registerSecrets?.(material!.redact);
     return material!;
@@ -690,7 +697,12 @@ export async function resolveConnectedModelKey(
     scope,
     provider,
     modelId,
-    { hostedProvider, credentialId, codexCatalog: deps.codexCatalog },
+    {
+      hostedProvider,
+      credentialId,
+      codexCatalog: deps.codexCatalog,
+      onUnansweredCatalog: deps.previewModel?.onUndecided,
+    },
   );
   if (validationError === PINNED_PROVIDER_NOT_CONNECTED && !credentialId && !billingEnabled) {
     const adminSettings = await deps.prisma.deploymentSettings.findUnique({

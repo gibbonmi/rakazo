@@ -84,10 +84,14 @@ export interface ExecutorDeps {
   /** The deployment default model can run; see resolveDeploymentModel. */
   deploymentModelConfigured?: boolean;
   /**
-   * Only report whether a model would start: take a saved sign-in as it is, without refreshing it
-   * or waiting for a run that holds it.
+   * Only report whether a model would start: take a saved sign-in as it is, without refreshing it,
+   * waiting for a run that holds it, or writing anything.
    */
-  previewModel?: true;
+  previewModel?: {
+    onBackup: (choice: { provider: string; modelId: string }) => void;
+    /** Whether the model starts depends on a service that did not answer. */
+    onUndecided: () => void;
+  };
   dataDir?: string;
   /** A run's Space uses its entry in `authorizedRootsBySpace` in place of `authorizedRoots`. */
   devWorkspace?: DevWorkspaceConfig & {

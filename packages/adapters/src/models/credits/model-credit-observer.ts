@@ -28,6 +28,25 @@ export class ModelCreditAccountUnavailableError extends Error {
   }
 }
 
+/** Refuses where the observer would, without opening the account that a run opens. */
+export async function requireHostedModelCredits(
+  prisma: PrismaClient,
+  scope: { userId: string; spaceId: string },
+): Promise<void> {
+  const membership = await organizationForMember(prisma, scope);
+  if (!membership) throw new ModelCreditAccountUnavailableError();
+  requireSpendable(
+    await prisma.modelCreditAccount.findUnique({
+      where: { organizationId: membership.organizationId },
+    }),
+  );
+}
+
+function requireSpendable(account: { mode: string | null; balanceMicros: bigint } | null) {
+  if (account?.mode !== "credits" && (account?.balanceMicros ?? 0n) <= 0n)
+    throw new HostedModelCreditsRequiredError(HOSTED_MODEL_CREDITS_REQUIRED_ERROR);
+}
+
 /** Only deployment credentials are metered; a personal connection never reaches this boundary. */
 export async function hostedModelCreditObserver(
   prisma: PrismaClient,
@@ -37,8 +56,7 @@ export async function hostedModelCreditObserver(
   const membership = await organizationForMember(prisma, scope);
   if (!membership) throw new ModelCreditAccountUnavailableError();
   const account = await creditAccount(prisma, membership.organizationId);
-  if (account.mode !== "credits" && account.balanceMicros <= 0n)
-    throw new HostedModelCreditsRequiredError(HOSTED_MODEL_CREDITS_REQUIRED_ERROR);
+  requireSpendable(account);
   // Only an own-key plan's balance can be a grant; checked until its first spend is recorded.
   let grantUnspent = Boolean(analytics) && account.mode === "byok" && !account.grantSpentAt;
   const configuration = modelCreditOfferings();
