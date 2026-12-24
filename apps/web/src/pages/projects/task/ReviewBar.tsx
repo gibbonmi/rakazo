@@ -121,7 +121,7 @@ export function ReviewBar({
   const acceptRef = useRef<HTMLButtonElement>(null);
   const taskRef = useRef(task);
   taskRef.current = task;
-  const [confirming, setConfirming] = useState(false);
+  const [startingOver, setStartingOver] = useState<DevTaskDetail | null>(null);
   const [pendingFocus, setPendingFocus] = useState<PendingFocus | null>(null);
   const asked = useRef(false);
   const busy =
@@ -239,7 +239,7 @@ export function ReviewBar({
         <DropdownMenuItem onClick={goToBox}>
           <Trans>Ask for changes</Trans>
         </DropdownMenuItem>
-        <DropdownMenuItem variant="destructive" onClick={() => setConfirming(true)}>
+        <DropdownMenuItem variant="destructive" onClick={() => setStartingOver(task)}>
           <Trans>Start over</Trans>
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -349,7 +349,7 @@ export function ReviewBar({
                 size="sm"
                 variant="destructive-secondary"
                 disabled={busy}
-                onClick={() => setConfirming(true)}
+                onClick={() => setStartingOver(task)}
               >
                 <Trans>Start over</Trans>
               </Button>
@@ -435,16 +435,16 @@ export function ReviewBar({
         </FormActions>
       ) : null}
       <ConfirmDialog
-        open={confirming}
-        onCancel={() => setConfirming(false)}
+        open={startingOver !== null}
+        onCancel={() => setStartingOver(null)}
         title={t`Start over from ${task.baseRef}?`}
         description={t`Everything changed in this task's worktree is discarded, and the plan needs approving again.`}
         confirmLabel={t`Start over`}
         finalFocus={finalFocus}
         onConfirm={() => {
           goToBox();
-          setConfirming(false);
-          recover.run("reset_to_base");
+          setStartingOver(null);
+          if (startingOver) recover.run("reset_to_base", startingOver);
         }}
       />
     </section>

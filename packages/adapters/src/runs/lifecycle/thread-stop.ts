@@ -1,6 +1,11 @@
 import type { SandboxProvider } from "@rakazo/adapter-kit";
 import type { Actor, MessageBlock } from "@rakazo/contracts";
-import { BACKGROUND_HELPER_TRIGGER, parseMessagingCommand, runStatusSources } from "@rakazo/core";
+import {
+  BACKGROUND_HELPER_TRIGGER,
+  ClientError,
+  parseMessagingCommand,
+  runStatusSources,
+} from "@rakazo/core";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   appendEventInTransaction,
@@ -67,9 +72,10 @@ export async function stopThreadRuns(
   actor: Actor,
   target: StopTarget,
   scope?: StopScope,
+  expectedRunId?: string,
 ) {
   const stop = await deps.prisma.$transaction(
-    cancelThreadRuns(actor, target, undefined, scope),
+    cancelThreadRuns(actor, target, undefined, scope, expectedRunId),
     THREAD_LOCK_TRANSACTION_OPTIONS,
   );
   await finishThreadStop(deps, actor, target, stop);
@@ -79,13 +85,15 @@ export async function stopThreadRuns(
  * Stop's database half, run in the caller's transaction: cancels the thread's active runs, and
  * the background helpers it started, and clears its pending steering under the thread lock.
  * `note` says so in the chat when anything was cancelled. A scope limits Stop to the named
- * helper or routine run. Call finishThreadStop after commit.
+ * helper or routine run. Refused when `expectedRunId` has ended and work other than the helpers it
+ * started would be cancelled. Call finishThreadStop after commit.
  */
 export function cancelThreadRuns(
   actor: Pick<Actor, "spaceId">,
   target: StopTarget,
   note?: { botId: string },
   scope?: StopScope,
+  expectedRunId?: string,
 ) {
   // Background helpers this chat started work in threads of their own.
   const helpers = {
@@ -107,6 +115,19 @@ export function cancelThreadRuns(
   return async (tx: Prisma.TransactionClient) => {
     await tx.$queryRaw`SELECT id FROM threads WHERE id = ${target.threadId} FOR UPDATE`;
     const where = { ...work, status: runStatusSources("cancelled") };
+    if (expectedRunId) {
+      const active = await tx.run.findMany({
+        where,
+        select: { id: true, delegatedFromRunId: true },
+      });
+      const stillGoing = active.some((run) => run.id === expectedRunId);
+      if (!stillGoing && active.some((run) => run.delegatedFromRunId !== expectedRunId)) {
+        throw new ClientError(
+          "CONFLICT",
+          "The run you chose to stop has already ended and other work is going on, so nothing was stopped.",
+        );
+      }
+    }
     const stoppedAt = new Date();
     const cancelled = routineRun
       ? await cancelRunsInTransaction(

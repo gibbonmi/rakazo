@@ -163,6 +163,8 @@ export const devWorkspaceRpc = {
             taskId: Id,
             action: DevRecoveryActionSchema,
             operationKey: OperationKeySchema,
+            /** The task version the person saw. Refused once the task has moved on. */
+            expectedVersion: z.number().int().positive().optional(),
           }),
         )
         .output(DevTaskDetailSchema),
@@ -196,7 +198,15 @@ export const devWorkspaceRpc = {
         .input(z.object({ taskId: Id, candidateId: Id, operationKey: OperationKeySchema }))
         .output(DevTaskDetailSchema),
       undoAccept: oc
-        .input(z.object({ taskId: Id, candidateId: Id, operationKey: OperationKeySchema }))
+        .input(
+          z.object({
+            taskId: Id,
+            candidateId: Id,
+            operationKey: OperationKeySchema,
+            /** The change's `acceptedAt` the person saw. Refused once it was undone or accepted again. */
+            expectedAcceptedAt: z.iso.datetime().nullable().optional(),
+          }),
+        )
         .output(
           DevTaskDetailSchema.extend({
             /** What this call did to the branch; null when it changed nothing. */

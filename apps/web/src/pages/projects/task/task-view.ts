@@ -186,6 +186,7 @@ function nextStepOf(
   acceptance: AcceptanceView,
 ): NextStep | null {
   if (phase === "new" && planBeforeStartOver(task)) return "approve";
+  if (phase === "stopped" && !latestPlanRevision(task)) return "message";
   if (phase === "accepted") {
     if (acceptance.kind === "accepted" && acceptance.refState === "gone") return "accept";
     return "copy";

@@ -111,6 +111,32 @@ it.each<[string, Facts, DevTaskPhase]>([
     "failed",
   ],
   [
+    "a run stopped before the task has a plan",
+    amend(
+      { plans: [], grants: [], candidate: null, turn: { kind: "stopped" } },
+      {
+        status: "planning",
+        activePlanVersion: 0,
+        approvedPlanVersion: null,
+        approvedWorkspaceGeneration: null,
+      },
+    ),
+    "stopped",
+  ],
+  [
+    "a reset after a stopped run, with the earlier plan still to offer",
+    amend(
+      { candidate: null, turn: { kind: "stopped" } },
+      {
+        status: "planning",
+        workspaceGeneration: 2,
+        approvedPlanVersion: null,
+        approvedWorkspaceGeneration: null,
+      },
+    ),
+    "new",
+  ],
+  [
     "the agent asks while a check runs",
     amend({
       checks: [check("test", "running", 6)],
@@ -321,6 +347,7 @@ describe("every combination of a task's facts", () => {
     working: { kind: "working" },
     "failed before the last action": failedAt(0),
     "failed after it": failedAt(30),
+    stopped: { kind: "stopped" },
     idle: { kind: "idle" },
   };
   const statuses = DevTaskStatusSchema.options;
@@ -381,7 +408,7 @@ describe("every combination of a task's facts", () => {
       .map(({ name, phase }) => `${name}: ${phase}`);
 
   it("tries every combination", () => {
-    expect(combinations).toHaveLength(statuses.length * 2 * 5 * 6 * 6 * 5 * 2);
+    expect(combinations).toHaveLength(statuses.length * 2 * 5 * 6 * 6 * 6 * 2);
   });
 
   it("I1: an archived task is archived", () => {

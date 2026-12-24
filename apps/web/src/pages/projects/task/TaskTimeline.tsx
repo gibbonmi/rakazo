@@ -2,7 +2,7 @@ import { i18n } from "@lingui/core";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type { DevTaskDetail } from "@rakazo/contracts";
-import { canRetryRun, normalizeRunError, runErrorOffersRetry } from "@rakazo/core";
+import { canRetryRun, isRunWorking, normalizeRunError, runErrorOffersRetry } from "@rakazo/core";
 import { translateRunError } from "@rakazo/i18n/run-error";
 import { Button, Disclosure, FormActions, Spinner } from "@rakazo/ui-web";
 import { CircleSlash, RotateCw, StepForward } from "lucide-react";
@@ -218,6 +218,8 @@ export function TaskTimeline({
     approval.run(decision);
     composer.current?.focus();
   };
+  const run = thread.snapshot?.run;
+  const runSeen = run && isRunWorking(run.status) ? run.id : undefined;
   const stoppedEmpty = view.phase === "stopped" && task.activeCandidate === null;
   useEffect(() => {
     if (stoppedEmpty && document.activeElement === document.body) composer.current?.focus();
@@ -286,7 +288,7 @@ export function TaskTimeline({
           inputRef={composer}
           stop={
             view.turn === "agent" && view.phase !== "checking"
-              ? { run: () => thread.stop.run(undefined), pending: thread.stop.pending }
+              ? { run: () => thread.stop.run(runSeen), pending: thread.stop.pending }
               : undefined
           }
         />
