@@ -57,6 +57,13 @@ for (const theme of ["dark", "light"] as const) {
       expect(errors, scenario).toEqual([]);
     }
 
+    await open(page, "projects-task-asking-beside-draft", theme);
+    await expect(page.getByText("Approve plan v1?", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Approve plan", exact: true })).toBeVisible();
+    await expect(spinners(page)).toHaveCount(0);
+    await picture(page, testInfo, "projects-task-asking-beside-draft", theme);
+    expect(errors, "projects-task-asking-beside-draft").toEqual([]);
+
     await open(page, "projects-task-accepted-moved", theme);
     await expect(
       page.locator("main header").getByText("Accepted, branch moved", { exact: true }),

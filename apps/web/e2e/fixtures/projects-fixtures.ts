@@ -647,6 +647,31 @@ export const TASK_PHASE_FIXTURES: Record<TaskPhase, TaskFixture> = {
   ),
 };
 
+export const ASKING_BESIDE_DRAFT_FIXTURE = fixture(
+  "asking",
+  {
+    ...planSaved,
+    hasPendingApproval: true,
+    planApprovalWhileAsking: { replyToMessageId: "msg-3" },
+  },
+  [
+    request,
+    planReply,
+    message(3, "bot", [
+      {
+        kind: "ask",
+        text: "Approve plan v1?",
+        status: "pending",
+        actions: [
+          { id: "approve", label: "Approve plan v1" },
+          { id: "revise", label: "Revise the plan" },
+        ],
+      },
+    ]),
+  ],
+  run("waiting_input"),
+);
+
 export type SetupState =
   | "space-not-enabled"
   | "no-workspace-roots"

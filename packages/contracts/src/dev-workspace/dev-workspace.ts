@@ -339,8 +339,8 @@ export const DevTaskDetailSchema = DevTaskSummarySchema.extend({
   effectiveModel: NextRunModelSchema,
   /**
    * Set only in phase "asking", when the current draft plan can be approved beside the open
-   * question. The go-ahead sent after the approval names this message as its replyToMessageId,
-   * which answers the question. Null when a helper asks: its question stays open.
+   * question. The go-ahead must send this replyToMessageId, which answers the question. Null when
+   * only a helper asks: the go-ahead names no message and the helper's question stays open.
    */
   planApprovalWhileAsking: z.object({ replyToMessageId: Id.nullable() }).optional(),
   plans: z.array(DevPlanRevisionSchema),
