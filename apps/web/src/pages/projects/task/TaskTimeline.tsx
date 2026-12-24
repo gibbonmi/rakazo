@@ -219,7 +219,7 @@ export function TaskTimeline({
     composer.current?.focus();
   };
   const run = thread.snapshot?.run;
-  const runSeen = run && isRunWorking(run.status) ? run.id : null;
+  const runSeen = run && isRunWorking(run.status) ? run.id : undefined;
   const stoppedEmpty = view.phase === "stopped" && task.activeCandidate === null;
   useEffect(() => {
     if (stoppedEmpty && document.activeElement === document.body) composer.current?.focus();
@@ -287,7 +287,7 @@ export function TaskTimeline({
           error={null}
           inputRef={composer}
           stop={
-            runSeen && view.turn === "agent" && view.phase !== "checking"
+            view.turn === "agent" && view.phase !== "checking"
               ? { run: () => thread.stop.run(runSeen), pending: thread.stop.pending }
               : undefined
           }

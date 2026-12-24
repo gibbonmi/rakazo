@@ -389,11 +389,6 @@ const formatTask: DevTaskDetail = {
   title: "Format counts",
 };
 
-const queued = {
-  ...sampleSnapshot,
-  run: { id: "run-1", status: "queued", trigger: "user", userId: "user-1" },
-} as unknown as ThreadSnapshot;
-
 function serveTasks(...tasks: DevTaskDetail[]) {
   answer("devWorkspace/tasks/list", tasks.map(summaryOf));
   answer("devWorkspace/tasks/get", ({ taskId }: Input) => tasks.find((task) => task.id === taskId));
@@ -2196,7 +2191,6 @@ describe("Approving a plan", () => {
 
   it("drops a lost go-ahead's error once a later read finds the agent working", async () => {
     const server = servePlanned();
-    answer("threads/get", queued);
     dropNext("threads/send");
     await open();
 
@@ -2618,7 +2612,6 @@ describe("Approving a plan", () => {
         ? { ...firstPlan, id: "plan-3", version: 3, workspaceGeneration: 2, status: "draft" }
         : conflict("Plan v2 has already replaced this one. Review the current plan."),
     );
-    answer("threads/get", queued);
     await open();
     serveTasks({ ...secondChange, phase: "working" });
 
@@ -2844,6 +2837,11 @@ describe("Approving a plan", () => {
 describe("Watching a run", () => {
   const working: DevTaskDetail = { ...plannedTask, phase: "working" };
 
+  const queued = {
+    ...sampleSnapshot,
+    run: { id: "run-1", status: "queued", trigger: "user", userId: "user-1" },
+  } as unknown as ThreadSnapshot;
+
   it("offers Stop where Send was as soon as a run is queued", async () => {
     serveTasks(working);
     answer("threads/get", queued);
@@ -2855,16 +2853,15 @@ describe("Watching a run", () => {
     expect(sentTo("threads/stop")).toEqual([{ devTaskId: "task-1", expectedRunId: "run-1" }]);
   });
 
-  it("holds Stop until the chat says which run is working", async () => {
-    const chat = deferred<ThreadSnapshot>();
+  it("still offers Stop when the chat never loads", async () => {
     serveTasks(working);
-    answer("threads/get", () => chat.promise);
+    answer("threads/get", () => deferred<ThreadSnapshot>().promise);
+    answer("threads/stop", { ok: true });
     await open();
-    expect(control("Stop", composerForm())).toBeUndefined();
 
-    chat.resolve(queued);
-    await settle();
-    expect(control("Stop", composerForm())).toBeTruthy();
+    await click("Stop", composerForm());
+
+    expect(sentTo("threads/stop")).toEqual([{ devTaskId: "task-1" }]);
   });
 
   it("still sends words typed while the agent works", async () => {
@@ -2896,7 +2893,6 @@ describe("Watching a run", () => {
 
   it("reads the open task again when a run changes, and no other", async () => {
     serveTasks(working, formatTask);
-    answer("threads/get", queued);
     await open();
     await openTask(formatTask.title);
     await openTask(working.title);

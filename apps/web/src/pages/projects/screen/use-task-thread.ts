@@ -138,7 +138,7 @@ export function useTaskThread(task: DevTaskDetail, onTaskUpdated: () => void) {
   });
 
   const stop = useSave({
-    save: async (expectedRunId: string, client) => {
+    save: async (expectedRunId: string | undefined, client) => {
       await client.threads.stop({ devTaskId: task.id, expectedRunId });
       await moved();
     },
