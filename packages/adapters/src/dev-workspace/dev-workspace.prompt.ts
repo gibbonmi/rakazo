@@ -57,7 +57,7 @@ function planLine(plan: PromptPlan): string {
     return `No current plan. Plan v${plan.version} was for the workspace before it was reset: ${plan.summary}`;
   }
   if (plan.standing === "approved") {
-    return `Current plan v${plan.version}: saved as a draft by the ${plan.createdByActor}, then approved by the user with the Approve button. The approval allows edits within its write scope. Summary: ${plan.summary}`;
+    return `Current plan v${plan.version}: saved as a draft by the ${plan.createdByActor}, then approved by the user with the Approve button. The approval allows edits within its write scope. Saving the plan again withdraws the approval, so do that only when the work goes beyond this plan. Summary: ${plan.summary}`;
   }
   return `Current plan v${plan.version} (${plan.standing}, revised by ${plan.createdByActor}): ${plan.summary}`;
 }
