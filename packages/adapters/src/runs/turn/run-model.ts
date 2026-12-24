@@ -487,7 +487,7 @@ async function resolveModelKeyMaterial(
           credential,
           plaintext,
           credential.provider,
-          deps.previewModel ? { now: BEFORE_ANY_REFRESH_IS_DUE } : {},
+          deps.previewModel && { now: BEFORE_ANY_REFRESH_IS_DUE },
         );
       let resolved: Awaited<ReturnType<typeof resolveAuth>> | undefined;
       let liveCodex: Awaited<ReturnType<typeof codexLiveModel>> | undefined;
@@ -584,7 +584,7 @@ async function resolveModelKeyMaterial(
       provider,
       modelId,
       undefined,
-      { pricing: !deps.previewModel },
+      deps.previewModel && { pricing: false },
     );
     registerSecrets?.(material!.redact);
     return material!;
@@ -701,7 +701,7 @@ export async function resolveConnectedModelKey(
       hostedProvider,
       credentialId,
       codexCatalog: deps.codexCatalog,
-      onUnansweredCatalog: deps.previewModel?.onUndecided,
+      ...(deps.previewModel && { onUnansweredCatalog: deps.previewModel.onUndecided }),
     },
   );
   if (validationError === PINNED_PROVIDER_NOT_CONNECTED && !credentialId && !billingEnabled) {

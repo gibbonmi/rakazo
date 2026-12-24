@@ -314,7 +314,7 @@ export async function codexLiveModel(
   const account = codexAccountHandle(secret.credential, opts?.onExpiredToken);
   if (!account) return undefined;
   const models = await catalog.read(userId, account, opts).catch(() => undefined);
-  if (!models && catalog.enabled !== false) opts?.onUnanswered?.();
+  if (!models && opts?.onUnanswered && catalog.enabled !== false) opts.onUnanswered();
   return models?.find((model) => model.slug === modelId);
 }
 

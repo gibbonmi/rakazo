@@ -87,7 +87,7 @@ async function credentialLiveListsModel(
   modelId: string,
   codex?: CodexLiveCatalog,
   reads?: CatalogReads,
-  onUnanswered?: () => void,
+  live?: Pick<CodexLiveReadOptions, "onUnanswered">,
 ): Promise<boolean> {
   if (
     await providerLiveListsModel(
@@ -99,13 +99,13 @@ async function credentialLiveListsModel(
       modelId,
       undefined,
       reads,
-      onUnanswered,
+      live?.onUnanswered,
     )
   )
     return true;
   if (provider !== "openai-codex" || !codex || !liveCatalogEntry(provider, modelId)) return false;
   const secret = await loadModelSecret(prisma, secrets, userId, secretId, reads);
-  return secret ? codexLiveListsModel(codex, userId, secret, modelId, { onUnanswered }) : false;
+  return secret ? codexLiveListsModel(codex, userId, secret, modelId, live) : false;
 }
 
 /**
@@ -1150,6 +1150,7 @@ async function validateSelectedModelChoice(
   // connection enables that id. Only legacy connections keep that exception.
   if (provider !== OPENAI_COMPATIBLE_PROVIDER_ID) {
     let unanswered = false;
+    const live = resolution.onUnansweredCatalog && { onUnanswered: () => (unanswered = true) };
     if (
       isCatalogModelChoice(provider, modelId) ||
       (await credentialLiveListsModel(
@@ -1161,9 +1162,7 @@ async function validateSelectedModelChoice(
         modelId,
         resolution.codexCatalog,
         resolution.reads,
-        () => {
-          unanswered = true;
-        },
+        live,
       ))
     ) {
       return undefined;
