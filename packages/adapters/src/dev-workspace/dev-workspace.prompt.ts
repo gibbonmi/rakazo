@@ -19,7 +19,7 @@ export const DEV_TASK_BOT_SETTINGS_DISABLED_REASON =
   "Bot settings and global defaults cannot be changed from inside a development task.";
 
 export const DEV_TASK_PLAN_SAVED_NOTE =
-  "Plan saved as draft. End your turn without asking for approval. The user can approve the plan with its Approve button when the task page offers it. An answer or chat message does not approve the plan.";
+  "Plan saved as draft. End your turn without asking for approval. The user can approve the plan with its Approve button when the task page offers it. An answer or chat message does not approve the plan. After the user approves it, Rakazo tells you so in a line that starts with Current plan.";
 
 export type RequiredSkillProblem = "not_loaded" | "missing" | "skill_read_off";
 
@@ -57,9 +57,13 @@ export function planLine(plan: PromptPlan): string {
     return `No current plan. Plan v${plan.version} was for the workspace before it was reset: ${plan.summary}`;
   }
   if (plan.standing === "approved") {
-    return `Current plan v${plan.version}: saved as a draft by the ${plan.createdByActor}, then approved by the user. The approval allows edits within its write scope. Summary: ${plan.summary}`;
+    return `Current plan v${plan.version}: saved as a draft by the ${plan.createdByActor}, then approved by the user with the Approve button. The approval allows edits within its write scope. Summary: ${plan.summary}`;
   }
   return `Current plan v${plan.version} (${plan.standing}, revised by ${plan.createdByActor}): ${plan.summary}`;
+}
+
+export function resumePlanNote(plan: PromptPlan): string {
+  return `Task status from Rakazo, separate from the user's answer. ${planLine(plan)}`;
 }
 
 export function devTaskSystemContext(input: {

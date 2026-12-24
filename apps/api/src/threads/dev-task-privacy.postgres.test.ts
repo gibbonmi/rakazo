@@ -867,7 +867,7 @@ describePostgres(
 
       const editReq = capturedRequests.at(-1)!;
       expect(editReq.prompt).toContain(
-        "Current plan v2: saved as a draft by the user, then approved by the user. The approval allows edits within its write scope. Summary: Add triple helper per user review",
+        "Current plan v2: saved as a draft by the user, then approved by the user with the Approve button. The approval allows edits within its write scope. Summary: Add triple helper per user review",
       );
       expect(editReq.prompt).toContain(
         "1. Export triple(value): Return value * 3 without touching double",

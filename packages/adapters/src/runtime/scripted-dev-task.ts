@@ -10,7 +10,7 @@ export function devTaskScript(prompt: string): NonNullable<AgentRunRequest["scri
   const change = /\bcreate (\S+) containing "([^"\n]+)"/i.exec(prompt);
   if (!change) return [{ assistant: "Which file should this task create?", complete: true }];
   const [, filePath, line] = change;
-  if (/^Current plan v\d+: .*, then approved by the user\./m.test(prompt)) {
+  if (/^Current plan v\d+: .*, then approved by the user /m.test(prompt)) {
     const write = { path: filePath, content: `${line}\n`, summary: `Create ${filePath}` };
     return [
       {
