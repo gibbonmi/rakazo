@@ -2206,6 +2206,138 @@ describePostgres(
       expect(await unsent.question()).toMatchObject({ status: "pending" });
     });
 
+    async function seedDraftAndQuestion() {
+      const ctx = await seedTaskList();
+      const { client, createTask, send, savePlan, taskRow } = ctx;
+      const taskId = await createTask("Label petabyte sizes");
+      await send(taskId, "Label petabyte sizes.");
+      const { threadId } = await taskRow(taskId);
+      const run = await newestRun(threadId);
+      await savePlan(taskId, []);
+      await askPerson(run);
+      const asked = async () => {
+        const { messages } = await client.threads.get({ devTaskId: taskId });
+        const message = messages.find(({ blocks }) => blocks.some(({ kind }) => kind === "ask"))!;
+        return { messageId: message.id, ask: message.blocks.find(({ kind }) => kind === "ask") };
+      };
+      const operationKey = "approve:v1:g1:write";
+      return {
+        ...ctx,
+        taskId,
+        threadId,
+        run,
+        asked,
+        offered: async () =>
+          (await client.devWorkspace.tasks.get({ taskId })).planApprovalWhileAsking,
+        approveDraft: () =>
+          client.devWorkspace.plans.approve({
+            taskId,
+            planVersion: 1,
+            workspaceGeneration: 1,
+            operation: "workspace.write",
+            operationKey,
+          }),
+        goAhead: (replyToMessageId?: string) =>
+          client.threads.send({
+            devTaskId: taskId,
+            expectedThreadId: threadId,
+            text: "Plan v1 is approved.",
+            clientNonce: `continue:${operationKey}`,
+            replyToMessageId,
+          }),
+      };
+    }
+
+    it("approves a draft plan beside an open question, which the approval answers", async () => {
+      const ctx = await seedDraftAndQuestion();
+      const { taskId, threadId, run, asked, offered, approveDraft, goAhead, expectPhase } = ctx;
+      await expectPhase(taskId, "asking");
+      const { messageId } = await asked();
+      expect(await offered()).toEqual({ replyToMessageId: messageId });
+
+      await approveDraft();
+      expect(await offered()).toBeUndefined();
+      await refusedGoAhead(goAhead());
+      expect((await asked()).ask).toMatchObject({ status: "pending" });
+
+      const started = await goAhead(messageId);
+      expect(started.runId).toBe(run.id);
+      expect(await goAhead(messageId)).toEqual(started);
+      expect((await asked()).ask).toMatchObject({
+        status: "answered",
+        answer: "Plan v1 is approved.",
+      });
+      expect((await newestRun(threadId)).id).toBe(run.id);
+      await expectPhase(taskId, "working");
+      await ctx.edit(taskId, 1, cleanEdit);
+    });
+
+    it("leaves a draft plan a draft when the person answers the question instead", async () => {
+      const ctx = await seedDraftAndQuestion();
+      const { taskId, run, client, asked, settleRun, expectPhase, offered } = ctx;
+      const { messageId } = await asked();
+      await client.threads.answer({
+        devTaskId: taskId,
+        runId: run.id,
+        messageId,
+        answer: "The formatter.",
+      });
+      await expectPhase(taskId, "planning");
+      expect(await offered()).toBeUndefined();
+      await settleRun(taskId, "completed");
+      await expectPhase(taskId, "plan_ready");
+    });
+
+    it("starts an approved plan beside a helper's question, which stays open", async () => {
+      const ctx = await seedDraftAndQuestion();
+      const { taskId, threadId, run, send, asked, offered, approveDraft, goAhead } = ctx;
+      await send(taskId, "The formatter.");
+      await ctx.settleRun(taskId, "completed");
+      const helper = await startHelper(ctx, threadId, "queued", run.id);
+      await askPerson(helper, threadId);
+      await ctx.expectPhase(taskId, "asking");
+      expect(await offered()).toEqual({ replyToMessageId: null });
+
+      await approveDraft();
+      const started = await goAhead();
+      expect((await newestRun(threadId)).id).toBe(started.runId);
+      expect(started.runId).not.toBe(run.id);
+      const helperRun = await runAsSystem("read the helper's run", () =>
+        system.run.findUniqueOrThrow({ where: { id: helper.id } }),
+      );
+      expect(helperRun.status).toBe("waiting_input");
+      expect((await asked()).ask).toMatchObject({ answer: "The formatter." });
+    });
+
+    it.each(["drifted", "interrupted", "a new workspace", "a click"])(
+      "offers no approval beside a question when the task has or needs %s",
+      async (reason) => {
+        const ctx = await seedDraftAndQuestion();
+        const { taskId, run, offered, expectPhase } = ctx;
+        expect(await offered()).toBeTruthy();
+        if (reason === "drifted") await ctx.editOnDisk(taskId);
+        else
+          await runAsSystem("change what stands behind the question", async () => {
+            if (reason === "interrupted")
+              await system.devTask.update({ where: { id: taskId }, data: { status: reason } });
+            else if (reason === "a new workspace")
+              await system.devTask.update({
+                where: { id: taskId },
+                data: { workspaceGeneration: 2 },
+              });
+            else
+              await system.message.updateMany({
+                where: { runId: run.id, role: "bot" },
+                data: {
+                  blocks: [{ kind: "ask", text: "Token", input: "secret", status: "pending" }],
+                },
+              });
+          });
+        await expectPhase(taskId, "asking");
+        expect(await offered()).toBeUndefined();
+      },
+    );
+
     it.each([
       { change: "a new plan", workspaceGeneration: 1 },
       { change: "a workspace reset", workspaceGeneration: 2 },
