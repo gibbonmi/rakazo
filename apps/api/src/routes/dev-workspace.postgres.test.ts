@@ -2380,7 +2380,7 @@ describePostgres(
       {
         state: "approved",
         whileAsking: (ctx) => approveDraft(ctx, ctx.taskId),
-        told: "Current plan v1 (approved, revised by bot): Label petabyte sizes",
+        told: "Current plan v1: saved as a draft by the bot, then approved by the user. The approval allows edits within its write scope. Summary: Label petabyte sizes",
         write: wrote,
       },
       {
@@ -2420,7 +2420,7 @@ describePostgres(
           await ctx.editOnDisk(ctx.taskId);
           await recoverTask(ctx, "capture_drift");
         },
-        told: "Current plan v1 (approved, revised by bot): Label petabyte sizes",
+        told: "Current plan v1: saved as a draft by the bot, then approved by the user. The approval allows edits within its write scope. Summary: Label petabyte sizes",
         write: wrote,
       },
     ])("tells a resumed agent the truth about a plan that is $state", async (plan) => {
